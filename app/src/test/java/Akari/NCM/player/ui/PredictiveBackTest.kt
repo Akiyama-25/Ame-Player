@@ -166,4 +166,105 @@ class PredictiveBackTest {
         composeTestRule.onNodeWithText("预见性测试歌单").assertIsDisplayed()
         assertFalse("Playlists list root should hand back control to AOSP Back-to-Home", dispatcher.hasEnabledCallbacks())
     }
+
+    @Test
+    @Config(qualifiers = "w400dp-h1200dp")
+    fun testPredictiveBack_twoLevelSettingsNavigation() {
+        composeTestRule.setContent {
+            MainScreen(playerEngine = playerEngine)
+        }
+        composeTestRule.waitForIdle()
+
+        val dispatcher = composeTestRule.activity.onBackPressedDispatcher
+
+        // 1. Open Settings Level 1
+        composeTestRule.onNodeWithContentDescription("设置").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("播放").assertIsDisplayed()
+        composeTestRule.onNodeWithText("调试功能").assertIsDisplayed()
+
+        // 2. Drill down into Playback Level 2
+        composeTestRule.onNodeWithText("播放").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("在线播放音质").assertIsDisplayed()
+
+        // 3. Cancel predictive back on Level 2 -> stays on Level 2
+        composeTestRule.runOnUiThread {
+            dispatcher.dispatchOnBackStarted(BackEventCompat(10f, 400f, 0f, BackEventCompat.EDGE_LEFT))
+            dispatcher.dispatchOnBackProgressed(BackEventCompat(120f, 410f, 0.45f, BackEventCompat.EDGE_LEFT))
+            dispatcher.dispatchOnBackCancelled()
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("在线播放音质").assertIsDisplayed()
+
+        // 4. Commit predictive back on Level 2 -> returns to Settings Level 1 (not MainScreen)
+        composeTestRule.runOnUiThread {
+            dispatcher.dispatchOnBackStarted(BackEventCompat(10f, 400f, 0f, BackEventCompat.EDGE_LEFT))
+            dispatcher.dispatchOnBackProgressed(BackEventCompat(220f, 420f, 0.7f, BackEventCompat.EDGE_LEFT))
+            dispatcher.onBackPressed()
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("外观与主题").assertIsDisplayed()
+        assertTrue("Settings Level 1 should still have PredictiveBackHandler enabled", dispatcher.hasEnabledCallbacks())
+
+        // 5. Commit predictive back on Level 1 -> returns to MainScreen
+        composeTestRule.runOnUiThread {
+            dispatcher.dispatchOnBackStarted(BackEventCompat(10f, 400f, 0f, BackEventCompat.EDGE_LEFT))
+            dispatcher.dispatchOnBackProgressed(BackEventCompat(220f, 420f, 0.7f, BackEventCompat.EDGE_LEFT))
+            dispatcher.onBackPressed()
+        }
+        composeTestRule.waitForIdle()
+        assertFalse("Root MainScreen should hand back control to AOSP Back-to-Home", dispatcher.hasEnabledCallbacks())
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h1200dp")
+    fun testPullDownDrawer_predictiveBackCommit_doesNotBounceEffectiveProgress() {
+        var isOpenState = androidx.compose.runtime.mutableStateOf(true)
+        var latestEffectiveProgress = 0f
+
+        composeTestRule.setContent {
+            val drawerState = Akari.NCM.player.ui.component.rememberPullDownDrawerState(
+                isOpen = isOpenState.value,
+                isLandscape = false,
+                backEnabled = isOpenState.value,
+                onDismiss = { isOpenState.value = false }
+            )
+            latestEffectiveProgress = drawerState.effectiveProgress
+        }
+        composeTestRule.mainClock.advanceTimeBy(500)
+        composeTestRule.waitForIdle()
+        assertEquals("Drawer should be fully open before back gesture", 1f, latestEffectiveProgress, 0.01f)
+
+        val dispatcher = composeTestRule.activity.onBackPressedDispatcher
+        composeTestRule.mainClock.autoAdvance = false
+
+        composeTestRule.runOnUiThread {
+            dispatcher.dispatchOnBackStarted(BackEventCompat(10f, 500f, 0f, BackEventCompat.EDGE_LEFT))
+            dispatcher.dispatchOnBackProgressed(BackEventCompat(180f, 500f, 0.5f, BackEventCompat.EDGE_LEFT))
+        }
+        composeTestRule.mainClock.advanceTimeByFrame()
+        val duringDragProgress = latestEffectiveProgress
+        assertTrue("Background should partially reveal during drag", duringDragProgress in 0.05f..0.7f)
+
+        // Commit back gesture and monitor effectiveProgress across commit and post-dismissal frames
+        composeTestRule.runOnUiThread {
+            dispatcher.onBackPressed()
+        }
+
+        var prevProgress = duringDragProgress
+        var bounced = false
+        for (i in 0 until 45) {
+            composeTestRule.mainClock.advanceTimeBy(16)
+            val current = latestEffectiveProgress
+            if (current > prevProgress + 0.02f) {
+                bounced = true
+            }
+            prevProgress = current
+        }
+
+        assertFalse("isOpen should be false after predictive back commit", isOpenState.value)
+        assertFalse("effectiveProgress must monotonically decrease to 0 without bouncing back up", bounced)
+        assertEquals("effectiveProgress should settle at 0f after dismissal", 0f, latestEffectiveProgress, 0.001f)
+    }
 }

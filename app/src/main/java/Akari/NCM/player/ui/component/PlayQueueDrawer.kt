@@ -294,6 +294,7 @@ class PullDownDrawerState(
     val effectiveProgress: Float,
     val effectiveHeightPx: Float,
     val isDismissedByPullDown: Boolean,
+    val isDismissedByPredictiveBack: Boolean = false,
     val onUpdateContainerHeight: (Float) -> Unit,
     val onPullDelta: (Float) -> Unit,
     val onPullSettle: (Float) -> Unit
@@ -304,40 +305,64 @@ fun rememberPullDownDrawerState(
     isOpen: Boolean,
     isLandscape: Boolean,
     backEnabled: Boolean = isOpen,
-    label: String = "DrawerParallax",
+    @Suppress("UNUSED_PARAMETER") label: String = "DrawerParallax",
     onDismiss: () -> Unit
 ): PullDownDrawerState {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val pullOffsetPx = remember { Animatable(0f) }
     var isDismissedByPullDown by remember { mutableStateOf(false) }
+    var isDismissedByPredictiveBack by remember { mutableStateOf(false) }
     var containerHeightPx by remember { mutableFloatStateOf(0f) }
     val fallbackHeightPx = with(density) { 640.dp.toPx() }
     val effectiveHeightPx = containerHeightPx.takeIf { it > 0f } ?: fallbackHeightPx
 
-    val openProgress by animateFloatAsState(
-        targetValue = if (isOpen && !isLandscape) 1f else 0f,
-        animationSpec = tween(450, easing = DrawerEaseInOut),
-        label = label
-    )
+    val openProgressAnim = remember { Animatable(if (isOpen && !isLandscape) 1f else 0f) }
 
     val backState = rememberPredictiveBackState(enabled = backEnabled) {
+        isDismissedByPredictiveBack = true
         onDismiss()
     }
 
-    LaunchedEffect(isOpen) {
-        if (isOpen) {
+    LaunchedEffect(isOpen, isLandscape) {
+        if (isOpen && !isLandscape) {
             isDismissedByPullDown = false
+            isDismissedByPredictiveBack = false
             pullOffsetPx.snapTo(0f)
+            openProgressAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(450, easing = DrawerEaseInOut)
+            )
+        } else {
+            if (isDismissedByPullDown || isDismissedByPredictiveBack || backState.isDismissedByGesture) {
+                openProgressAnim.snapTo(0f)
+                pullOffsetPx.snapTo(0f)
+            } else {
+                openProgressAnim.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(450, easing = DrawerEaseInOut)
+                )
+                pullOffsetPx.snapTo(0f)
+            }
         }
     }
 
     val pullDismissFraction = (pullOffsetPx.value / effectiveHeightPx).coerceIn(0f, 1f)
-    val effectiveProgress = (
-        openProgress *
-            (1f - PredictiveBackEasing.transform(backState.progress.coerceIn(0f, 1f)) * 0.85f) *
-            (1f - pullDismissFraction)
-        ).coerceIn(0f, 1f)
+    val effectiveProgress = if (
+        isDismissedByPullDown ||
+        isDismissedByPredictiveBack ||
+        (backState.isDismissedByGesture && !backState.isCommitting)
+    ) {
+        0f
+    } else {
+        val easedBack = PredictiveBackEasing.transform(backState.progress.coerceIn(0f, 1f))
+        val backRevealFactor = if (backState.isCommitting) {
+            (1f - easedBack * 0.85f) * (1f - backState.commitProgress.coerceIn(0f, 1f))
+        } else {
+            1f - easedBack * 0.85f
+        }
+        (openProgressAnim.value * backRevealFactor * (1f - pullDismissFraction)).coerceIn(0f, 1f)
+    }
 
     val handlePullDelta: (Float) -> Unit = { deltaY ->
         val nextOffset = (pullOffsetPx.value + deltaY).coerceAtLeast(0f)
@@ -384,6 +409,7 @@ fun rememberPullDownDrawerState(
         effectiveProgress = effectiveProgress,
         effectiveHeightPx = effectiveHeightPx,
         isDismissedByPullDown = isDismissedByPullDown,
+        isDismissedByPredictiveBack = isDismissedByPredictiveBack,
         onUpdateContainerHeight = { containerHeightPx = it },
         onPullDelta = handlePullDelta,
         onPullSettle = handlePullSettle
@@ -456,7 +482,11 @@ fun PortraitPullDownDrawerOverlay(
             initialOffsetY = { fullHeight -> fullHeight },
             animationSpec = tween(450, easing = DrawerEaseInOut)
         ) + fadeIn(tween(300)),
-        exit = if (drawerState.backState.isDismissedByGesture || drawerState.isDismissedByPullDown) {
+        exit = if (
+            drawerState.backState.isDismissedByGesture ||
+            drawerState.isDismissedByPredictiveBack ||
+            drawerState.isDismissedByPullDown
+        ) {
             ExitTransition.None
         } else {
             slideOutVertically(

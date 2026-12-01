@@ -217,7 +217,9 @@ class IslandAndMetadataTest {
         }
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithText("灵动岛与实时播放控制").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_category_live_island").performClick()
+        composeTestRule.waitForIdle()
+
         composeTestRule.onNodeWithTag("setting_live_island").assertIsDisplayed()
         assertFalse(ThemePrefs.liveIslandEnabled)
 
@@ -249,6 +251,9 @@ class IslandAndMetadataTest {
                 onBack = {}
             )
         }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("settings_category_live_island").performClick()
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithText("发送上岛测试通知").assertIsDisplayed()

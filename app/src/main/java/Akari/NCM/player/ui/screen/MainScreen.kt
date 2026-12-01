@@ -175,12 +175,12 @@ fun MainScreen(
         showSettingsScreen = false
     }
 
-    val searchBackState = rememberPredictiveBackState(enabled = showSearchScreen && !showSettingsScreen && !showLogScreen && !showWebLoginScreen) {
+    val searchBackState = rememberPredictiveBackState(enabled = showSearchScreen && !showPlayerScreen && !showSettingsScreen && !showLogScreen && !showWebLoginScreen) {
         showSearchScreen = false
     }
 
     val playerBackState = rememberPredictiveBackState(
-        enabled = showPlayerScreen && !showSettingsScreen && !showSearchScreen && !showLogScreen && !showWebLoginScreen
+        enabled = showPlayerScreen && !showSettingsScreen && !showLogScreen && !showWebLoginScreen
     ) {
         showPlayerScreen = false
     }
@@ -321,18 +321,18 @@ fun MainScreen(
         else -> TopLevelScreen.MAIN
     }
 
-    val isTopBackActive = (showPlayerScreen && playerBackState.isVisibleInBackground) ||
+    val isTopBackActive = (showPlayerScreen && !showSearchScreen && playerBackState.isVisibleInBackground) ||
         (showSettingsScreen && !showLogScreen && !showWebLoginScreen && settingsBackState.isVisibleInBackground) ||
-        (showSearchScreen && searchBackState.isVisibleInBackground)
+        (showSearchScreen && !showPlayerScreen && searchBackState.isVisibleInBackground)
     val activeTopBackProgress = when {
         showSettingsScreen -> settingsBackState.progress
-        showSearchScreen -> searchBackState.progress
-        else -> playerBackState.progress
+        showPlayerScreen -> playerBackState.progress
+        else -> searchBackState.progress
     }
     val activeTopBackEdge = when {
         showSettingsScreen -> settingsBackState.swipeEdge
-        showSearchScreen -> searchBackState.swipeEdge
-        else -> playerBackState.swipeEdge
+        showPlayerScreen -> playerBackState.swipeEdge
+        else -> searchBackState.swipeEdge
     }
 
     val configuration = LocalConfiguration.current
@@ -1132,7 +1132,16 @@ fun MainScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .predictiveBackForeground(state = searchBackState, pullDownDp = 12f)
+                    .then(
+                        if (showPlayerScreen && playerBackState.isVisibleInBackground) {
+                            Modifier.predictiveBackBackground(
+                                progress = playerBackState.progress,
+                                swipeEdge = playerBackState.swipeEdge
+                            )
+                        } else {
+                            Modifier.predictiveBackForeground(state = searchBackState, pullDownDp = 12f)
+                        }
+                    )
             ) {
                 SearchScreen(
                     playerState = playerEngine,
@@ -1278,6 +1287,7 @@ fun MainScreen(
                     audioDownloadManager = audioDownloadManager,
                     onOpenLog = { showLogScreen = true },
                     onOpenWebLogin = { showWebLoginScreen = true },
+                    backHandlerEnabled = !showLogScreen && !showWebLoginScreen,
                     onBack = { showSettingsScreen = false }
                 )
             }

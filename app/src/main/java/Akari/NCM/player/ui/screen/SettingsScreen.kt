@@ -21,17 +21,24 @@ import Akari.NCM.player.data.UserSessionManager
 import Akari.NCM.player.ui.component.AdaptiveButtonGroup
 import Akari.NCM.player.ui.component.AdaptiveButtonSpec
 import Akari.NCM.player.ui.component.ExpressiveButtonStyle
+import Akari.NCM.player.ui.component.PredictiveBackEasing
 import Akari.NCM.player.ui.component.UpdateResultDialog
+import Akari.NCM.player.ui.component.predictiveBackBackground
+import Akari.NCM.player.ui.component.predictiveBackForeground
+import Akari.NCM.player.ui.component.rememberPredictiveBackState
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -40,10 +47,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -80,6 +85,23 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/**
+ * 设置一级菜单类别定义；调试功能固定位于最底部。
+ */
+enum class SettingsCategory(
+    val title: String,
+    val testTag: String
+) {
+    ACCOUNT("账号", "settings_category_account"),
+    PLAYBACK("播放", "settings_category_playback"),
+    APPEARANCE("外观与主题", "settings_category_appearance"),
+    LOCAL_MUSIC("本地音乐", "settings_category_local_music"),
+    DOWNLOAD("下载与离线", "settings_category_download"),
+    LIVE_ISLAND("灵动岛与实时控制", "settings_category_live_island"),
+    UPDATE("软件更新", "settings_category_update"),
+    DEBUG("调试功能", "settings_category_debug")
+}
+
 @UnstableApi
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -90,6 +112,8 @@ fun SettingsScreen(
     audioDownloadManager: Akari.NCM.player.data.AudioDownloadManager? = null,
     onOpenLog: () -> Unit = {},
     onOpenWebLogin: (() -> Unit)? = null,
+    initialCategory: SettingsCategory? = null,
+    backHandlerEnabled: Boolean = true,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -234,975 +258,1199 @@ fun SettingsScreen(
         }
     }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        "设置",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.Rounded.ArrowBack, contentDescription = "返回")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                )
-            )
-        }
-    ) { padding ->
-        val settingsCols = when (androidx.compose.material3.adaptive.currentWindowAdaptiveInfo().windowSizeClass.windowWidthSizeClass) {
-            androidx.window.core.layout.WindowWidthSizeClass.COMPACT -> 1
-            else -> 2
-        }
-        val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val themeMode by ThemePrefs.themeFlow.collectAsState()
+    val themeModeDesc = when (themeMode) {
+        ThemePrefs.THEME_LIGHT -> "浅色模式"
+        ThemePrefs.THEME_DARK -> "深色模式"
+        else -> "跟随系统"
+    }
+    val modeDesc = when (homepageMode) {
+        Akari.NCM.player.core.HomepageMode.APP_LIKE -> "类官方 APP 首页体验"
+        Akari.NCM.player.core.HomepageMode.DAILY_ONLY -> "仅获取每日推荐歌单"
+        Akari.NCM.player.core.HomepageMode.HIGH_QUALITY_ONLY -> "仅获取精品歌单 / 网友精选碟"
+    }
+    val currentPkgVariant = remember { AppPackageVariant.fromContext(context) }
+    val currentVersion = remember {
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        }.getOrNull() ?: BuildConfig.VERSION_NAME
+    }
 
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(settingsCols),
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
-                .padding(top = padding.calculateTopPadding()),
-            contentPadding = PaddingValues(bottom = navBarBottom + 32.dp)
-        ) {
-            // ── 账号与网易云 API 服务 ──
-            if (hasApi) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        SectionHeader("网易云账号")
-                        SettingsGroupCard {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        if (isLoggedIn) {
-                                            showProfileDetailDialog = true
-                                        } else {
-                                            openWebLogin()
-                                        }
-                                    }
-                                    .padding(horizontal = 18.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (isLoggedIn) {
-                                    if (!userProfile?.avatarUrl.isNullOrBlank()) {
-                                        AsyncImage(
-                                            model = userProfile?.avatarUrl,
-                                            contentDescription = "用户头像",
-                                            modifier = Modifier
-                                                .size(48.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.primaryContainer),
-                                            contentScale = ContentScale.Crop
-                                        )
+    var selectedCategory by remember(initialCategory) { mutableStateOf(initialCategory) }
+    var lastNonNullCategory by remember(initialCategory) { mutableStateOf(initialCategory) }
+    LaunchedEffect(selectedCategory) {
+        if (selectedCategory != null) {
+            lastNonNullCategory = selectedCategory
+        }
+    }
+
+    val subPageBackState = rememberPredictiveBackState(
+        enabled = backHandlerEnabled && selectedCategory != null,
+        resetKey = selectedCategory
+    ) {
+        selectedCategory = null
+    }
+
+    val categoryListState = rememberLazyListState()
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        // ── 一级菜单：设置类别列表（在二级页面预见性返回时作为底层透出） ──
+        if (selectedCategory == null || subPageBackState.isVisibleInBackground) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (selectedCategory != null && subPageBackState.isVisibleInBackground) {
+                            Modifier.predictiveBackBackground(
+                                progress = subPageBackState.progress,
+                                swipeEdge = subPageBackState.swipeEdge
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
+            ) {
+                Scaffold(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                    topBar = {
+                        TopAppBar(
+                            title = {
+                                Text(
+                                    "设置",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            },
+                            navigationIcon = {
+                                IconButton(onClick = onBack) {
+                                    Icon(Icons.Rounded.ArrowBack, contentDescription = "返回")
+                                }
+                            },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = MaterialTheme.colorScheme.background
+                            )
+                        )
+                    }
+                ) { padding ->
+                    LazyColumn(
+                        state = categoryListState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background)
+                            .padding(top = padding.calculateTopPadding())
+                            .wrapContentWidth(Alignment.CenterHorizontally)
+                            .widthIn(max = 840.dp)
+                            .testTag("settings_category_list"),
+                        contentPadding = PaddingValues(top = 8.dp, bottom = navBarBottom + 32.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        // ── 核心设置组：账号、播放、外观与主题 ──
+                        item(key = "group_core") {
+                            SettingsGroupCard {
+                                if (hasApi) {
+                                    val accountSubtitle = if (isLoggedIn) {
+                                        val nick = userProfile?.nickname?.takeIf { it.isNotBlank() } ?: "已登录网易云用户"
+                                        val vipSuffix = if (userVipTier != VipTier.NONE) " (${userVipTier.badgeText})" else ""
+                                        "$nick$vipSuffix · $modeDesc"
                                     } else {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(48.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.primaryContainer),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = (userProfile?.nickname?.firstOrNull() ?: 'U').toString(),
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                                            )
-                                        }
+                                        "未登录网易云账号 · 登录与首页展示模式"
                                     }
-                                    Spacer(modifier = Modifier.width(14.dp))
-                                    Row(
-                                        modifier = Modifier.weight(1f),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            userProfile?.nickname?.takeIf { it.isNotBlank() } ?: "已登录网易云用户",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (userVipTier != VipTier.NONE) {
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            SuggestionChip(
-                                                onClick = { showProfileDetailDialog = true },
-                                                label = { Text(userVipTier.badgeText, fontSize = 10.sp, fontWeight = FontWeight.Bold) },
-                                                modifier = Modifier.height(24.dp)
-                                            )
-                                        }
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            if (!isRefreshingProfile) {
-                                                isRefreshingProfile = true
-                                                scope.launch {
-                                                    val profile = ncmApi.getUserProfile()
-                                                    if (profile != null) {
-                                                        sessionManager.saveUserProfile(profile)
-                                                        Toast.makeText(context, "用户信息已更新", Toast.LENGTH_SHORT).show()
+                                    SettingsCategoryRow(
+                                        category = SettingsCategory.ACCOUNT,
+                                        subtitle = accountSubtitle,
+                                        icon = Icons.Rounded.AccountCircle,
+                                        avatarUrl = if (isLoggedIn) userProfile?.avatarUrl else null,
+                                        avatarFallbackChar = if (isLoggedIn) (userProfile?.nickname?.firstOrNull() ?: 'U') else null,
+                                        onClick = { selectedCategory = SettingsCategory.ACCOUNT }
+                                    )
+                                    SettingsInnerDivider()
+                                }
+
+                                SettingsCategoryRow(
+                                    category = SettingsCategory.PLAYBACK,
+                                    subtitle = "${effectiveQuality.label} · 音量均衡${if (volumeNormalizationEnabled) "已开" else "已关"} · 淡入淡出${if (playbackFadeEnabled) "已开" else "已关"}",
+                                    icon = Icons.Rounded.PlayCircle,
+                                    onClick = { selectedCategory = SettingsCategory.PLAYBACK }
+                                )
+
+                                SettingsInnerDivider()
+
+                                SettingsCategoryRow(
+                                    category = SettingsCategory.APPEARANCE,
+                                    subtitle = "$themeModeDesc · ${colorVariant.label} · ${selectedFontInfo?.displayName ?: "系统默认"}",
+                                    icon = Icons.Rounded.Palette,
+                                    onClick = { selectedCategory = SettingsCategory.APPEARANCE }
+                                )
+                            }
+                        }
+
+                        // ── 曲库与系统联动组：本地音乐、下载与离线、灵动岛与实时控制 ──
+                        item(key = "group_media_system") {
+                            SettingsGroupCard {
+                                SettingsCategoryRow(
+                                    category = SettingsCategory.LOCAL_MUSIC,
+                                    subtitle = if (folderDirsList.isEmpty()) {
+                                        "添加本地文件夹 · 扫描与元数据匹配"
+                                    } else {
+                                        "已添加 ${folderDirsList.size} 个文件夹 · 扫描与元数据匹配"
+                                    },
+                                    icon = Icons.Rounded.FolderOpen,
+                                    onClick = { selectedCategory = SettingsCategory.LOCAL_MUSIC }
+                                )
+
+                                SettingsInnerDivider()
+
+                                SettingsCategoryRow(
+                                    category = SettingsCategory.DOWNLOAD,
+                                    subtitle = "${effectiveDownloadQuality.label} · 收藏自动下载${if (autoDownloadOnFavorite) "已开" else "已关"}",
+                                    icon = Icons.Rounded.Download,
+                                    onClick = { selectedCategory = SettingsCategory.DOWNLOAD }
+                                )
+
+                                SettingsInnerDivider()
+
+                                SettingsCategoryRow(
+                                    category = SettingsCategory.LIVE_ISLAND,
+                                    subtitle = if (liveIslandEnabled) {
+                                        "实时播放控制窗已开启 · 灵动岛与上岛测试"
+                                    } else {
+                                        "实时播放控制窗已关闭 · 灵动岛与上岛测试"
+                                    },
+                                    icon = Icons.Rounded.NotificationsActive,
+                                    onClick = { selectedCategory = SettingsCategory.LIVE_ISLAND }
+                                )
+                            }
+                        }
+
+                        // ── 应用与更新组 ──
+                        item(key = "group_update") {
+                            SettingsGroupCard {
+                                SettingsCategoryRow(
+                                    category = SettingsCategory.UPDATE,
+                                    subtitle = "$currentVersion · ${updateChannel.label} · 关于 AmePlayer",
+                                    icon = Icons.Rounded.SystemUpdate,
+                                    onClick = { selectedCategory = SettingsCategory.UPDATE }
+                                )
+                            }
+                        }
+
+                        // ── 调试功能（固定位于最底部） ──
+                        item(key = "group_debug") {
+                            SettingsGroupCard {
+                                SettingsCategoryRow(
+                                    category = SettingsCategory.DEBUG,
+                                    subtitle = "运行日志 (${currentLogLevel.label}) · 歌曲匹配列表${if (showMatchStatus) "已开" else "已关"}",
+                                    icon = Icons.Rounded.BugReport,
+                                    iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    onClick = { selectedCategory = SettingsCategory.DEBUG }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (selectedCategory != null && subPageBackState.isVisibleInBackground) {
+                    val scrimAlpha = 0.35f * (1f - PredictiveBackEasing.transform(subPageBackState.progress.coerceIn(0f, 1f)))
+                    if (scrimAlpha > 0.005f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = scrimAlpha))
+                        )
+                    }
+                }
+            }
+        }
+
+        // ── 二级菜单：所选设置类别下的详细选项 ──
+        AnimatedVisibility(
+            visible = selectedCategory != null,
+            enter = slideInHorizontally(initialOffsetX = { it }, animationSpec = tween(300)) + fadeIn(tween(240)),
+            exit = if (subPageBackState.isDismissedByGesture) {
+                ExitTransition.None
+            } else {
+                slideOutHorizontally(targetOffsetX = { it }, animationSpec = tween(260)) + fadeOut(tween(200))
+            },
+            modifier = Modifier.fillMaxSize()
+        ) {
+            val displayCategory = selectedCategory ?: lastNonNullCategory ?: return@AnimatedVisibility
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .predictiveBackForeground(state = subPageBackState, pullDownDp = 12f)
+                    .background(MaterialTheme.colorScheme.background)
+            ) {
+                Scaffold(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                    topBar = {
+                        TopAppBar(
+                            title = {
+                                Text(
+                                    displayCategory.title,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            },
+                            navigationIcon = {
+                                IconButton(
+                                    onClick = { selectedCategory = null },
+                                    modifier = Modifier.testTag("btn_settings_subpage_back")
+                                ) {
+                                    Icon(Icons.Rounded.ArrowBack, contentDescription = "返回")
+                                }
+                            },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = MaterialTheme.colorScheme.background
+                            )
+                        )
+                    }
+                ) { padding ->
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background)
+                            .padding(top = padding.calculateTopPadding())
+                            .wrapContentWidth(Alignment.CenterHorizontally)
+                            .widthIn(max = 840.dp)
+                            .testTag("settings_subpage_${displayCategory.name.lowercase()}"),
+                        contentPadding = PaddingValues(top = 4.dp, bottom = navBarBottom + 32.dp)
+                    ) {
+                        when (displayCategory) {
+                            SettingsCategory.ACCOUNT -> {
+                                if (hasApi) {
+                                    item(key = "account_section") {
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            SectionHeader("网易云账号")
+                                            SettingsGroupCard {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clickable {
+                                                            if (isLoggedIn) {
+                                                                showProfileDetailDialog = true
+                                                            } else {
+                                                                openWebLogin()
+                                                            }
+                                                        }
+                                                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    if (isLoggedIn) {
+                                                        if (!userProfile?.avatarUrl.isNullOrBlank()) {
+                                                            AsyncImage(
+                                                                model = userProfile?.avatarUrl,
+                                                                contentDescription = "用户头像",
+                                                                modifier = Modifier
+                                                                    .size(48.dp)
+                                                                    .clip(CircleShape)
+                                                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                                                contentScale = ContentScale.Crop
+                                                            )
+                                                        } else {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .size(48.dp)
+                                                                    .clip(CircleShape)
+                                                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                                                contentAlignment = Alignment.Center
+                                                            ) {
+                                                                Text(
+                                                                    text = (userProfile?.nickname?.firstOrNull() ?: 'U').toString(),
+                                                                    style = MaterialTheme.typography.titleMedium,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                                                )
+                                                            }
+                                                        }
+                                                        Spacer(modifier = Modifier.width(14.dp))
+                                                        Row(
+                                                            modifier = Modifier.weight(1f),
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Text(
+                                                                userProfile?.nickname?.takeIf { it.isNotBlank() } ?: "已登录网易云用户",
+                                                                style = MaterialTheme.typography.titleMedium,
+                                                                fontWeight = FontWeight.Bold,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                            if (userVipTier != VipTier.NONE) {
+                                                                Spacer(modifier = Modifier.width(8.dp))
+                                                                SuggestionChip(
+                                                                    onClick = { showProfileDetailDialog = true },
+                                                                    label = { Text(userVipTier.badgeText, fontSize = 10.sp, fontWeight = FontWeight.Bold) },
+                                                                    modifier = Modifier.height(24.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                        IconButton(
+                                                            onClick = {
+                                                                if (!isRefreshingProfile) {
+                                                                    isRefreshingProfile = true
+                                                                    scope.launch {
+                                                                        val profile = ncmApi.getUserProfile()
+                                                                        if (profile != null) {
+                                                                            sessionManager.saveUserProfile(profile)
+                                                                            Toast.makeText(context, "用户信息已更新", Toast.LENGTH_SHORT).show()
+                                                                        } else {
+                                                                            Toast.makeText(context, "获取用户信息失败", Toast.LENGTH_SHORT).show()
+                                                                        }
+                                                                        isRefreshingProfile = false
+                                                                    }
+                                                                }
+                                                            }
+                                                        ) {
+                                                            if (isRefreshingProfile) {
+                                                                CircularProgressIndicator(
+                                                                    modifier = Modifier.size(18.dp),
+                                                                    strokeWidth = 2.dp,
+                                                                    color = MaterialTheme.colorScheme.primary
+                                                                )
+                                                            } else {
+                                                                Icon(
+                                                                    Icons.Rounded.Refresh,
+                                                                    contentDescription = "重新获取用户信息",
+                                                                    tint = MaterialTheme.colorScheme.primary
+                                                                )
+                                                            }
+                                                        }
+                                                        Icon(
+                                                            Icons.Rounded.ChevronRight,
+                                                            contentDescription = "查看个人信息",
+                                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
                                                     } else {
-                                                        Toast.makeText(context, "获取用户信息失败", Toast.LENGTH_SHORT).show()
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(
+                                                                "未登录网易云账号",
+                                                                style = MaterialTheme.typography.titleMedium,
+                                                                fontWeight = FontWeight.Bold
+                                                            )
+                                                            Spacer(modifier = Modifier.height(2.dp))
+                                                            Text(
+                                                                "登录后解锁无损/VIP音质及个人歌单",
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                        }
+                                                        Spacer(modifier = Modifier.width(12.dp))
+                                                        Button(
+                                                            onClick = openWebLogin,
+                                                            shape = RoundedCornerShape(20.dp),
+                                                            modifier = Modifier.testTag("btn_web_login")
+                                                        ) {
+                                                            Text("网页登录", fontWeight = FontWeight.Bold)
+                                                        }
                                                     }
-                                                    isRefreshingProfile = false
+                                                }
+
+                                                SettingsInnerDivider()
+
+                                                SettingItem(
+                                                    title = "首页展示模式",
+                                                    subtitle = modeDesc,
+                                                    onClick = { showHomepageModeDialog = true }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            SettingsCategory.PLAYBACK -> {
+                                item(key = "playback_section") {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        SectionHeader("音频与声音")
+                                        SettingsGroupCard {
+                                            SettingItem(
+                                                title = "在线播放音质",
+                                                subtitle = "${effectiveQuality.label} · ${userVipTier.label} (${effectiveQuality.description})",
+                                                onClick = { showQualityDialog = true },
+                                                modifier = Modifier.testTag("setting_playback_quality")
+                                            )
+
+                                            SettingsInnerDivider()
+
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { showLoudnessDialog = true }
+                                                    .padding(horizontal = 18.dp, vertical = 12.dp)
+                                                    .testTag("setting_volume_normalization"),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "音量均衡 (EBU R128 / ITU-R BS.1770)",
+                                                        style = MaterialTheme.typography.bodyLarge,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                    Spacer(modifier = Modifier.height(2.dp))
+                                                    val targetDesc = when (targetLoudnessLufs) {
+                                                        -11.0f -> "响亮 (-11.0 LUFS)"
+                                                        -16.0f -> "柔和 (-16.0 LUFS)"
+                                                        -23.0f -> "广电参考 (-23.0 LUFS)"
+                                                        else -> "标准 (-14.0 LUFS)"
+                                                    }
+                                                    val negTag = if (loudnessNegativeGainOnly) " · 仅降不升" else ""
+                                                    Text(
+                                                        text = if (volumeNormalizationEnabled) "已启用 · $targetDesc$negTag · -1.0 dBTP 限幅"
+                                                        else "云端元数据 + 11×3s 稀疏抽样 + 实时前瞻 AGC 三级响度均衡，自动拉平曲目音量差异",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                Switch(
+                                                    checked = volumeNormalizationEnabled,
+                                                    onCheckedChange = { ThemePrefs.volumeNormalizationEnabled = it },
+                                                    modifier = Modifier.testTag("switch_volume_normalization")
+                                                )
+                                            }
+
+                                            SettingsInnerDivider()
+
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { ThemePrefs.playbackFadeEnabled = !playbackFadeEnabled }
+                                                    .padding(horizontal = 18.dp, vertical = 12.dp)
+                                                    .testTag("setting_playback_fade"),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "播放淡入与淡出",
+                                                        style = MaterialTheme.typography.bodyLarge,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                    Spacer(modifier = Modifier.height(2.dp))
+                                                    Text(
+                                                        text = if (playbackFadeEnabled) "已启用 · 播放、暂停与切歌时平滑过渡音量，消除突兀爆音"
+                                                        else "已关闭 · 播放与暂停立即响应，不做音量渐变",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                Switch(
+                                                    checked = playbackFadeEnabled,
+                                                    onCheckedChange = { ThemePrefs.playbackFadeEnabled = it },
+                                                    modifier = Modifier.testTag("switch_playback_fade")
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            SettingsCategory.APPEARANCE -> {
+                                item(key = "appearance_section") {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        SectionHeader("主题与外观")
+                                        SettingsGroupCard {
+                                            SettingItem(
+                                                title = "应用主题",
+                                                subtitle = themeModeDesc,
+                                                onClick = { showThemeModeDialog = true }
+                                            )
+
+                                            SettingsInnerDivider()
+
+                                            SettingItem(
+                                                title = "色彩变体与对比度级别",
+                                                subtitle = "${colorVariant.label} · ${contrastLevel.label}",
+                                                onClick = { showExpressiveStyleDialog = true },
+                                                modifier = Modifier.testTag("setting_color_variant_contrast")
+                                            )
+
+                                            SettingsInnerDivider()
+
+                                            SettingItem(
+                                                title = "应用字体",
+                                                subtitle = selectedFontInfo?.displayName ?: "系统默认",
+                                                onClick = { showFontDialog = true },
+                                                modifier = Modifier.testTag("setting_app_font")
+                                            )
+
+                                            SettingsInnerDivider()
+
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { ThemePrefs.useMonetColors = !isMonet }
+                                                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        "动态取色 (Material You)",
+                                                        style = MaterialTheme.typography.bodyLarge,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                    Spacer(modifier = Modifier.height(2.dp))
+                                                    Text(
+                                                        if (isMonet) "非播放页使用系统壁纸取色，播放页基于歌曲封面取色"
+                                                        else "非播放页使用自定义颜色，播放页基于歌曲封面取色",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                val currentScheme = MaterialTheme.colorScheme
+                                                Switch(
+                                                    checked = isMonet,
+                                                    onCheckedChange = { newValue ->
+                                                        if (!newValue) {
+                                                            ThemePrefs.customAccentColor = currentScheme.primary.toArgb().toLong()
+                                                            ThemePrefs.customLightBgColor = currentScheme.surface.toArgb().toLong()
+                                                            ThemePrefs.customDarkBgColor = currentScheme.surface.toArgb().toLong()
+                                                        }
+                                                        ThemePrefs.useMonetColors = newValue
+                                                    }
+                                                )
+                                            }
+
+                                            AnimatedVisibility(
+                                                visible = !isMonet,
+                                                enter = fadeIn(tween(300)) + expandVertically(tween(300)),
+                                                exit = fadeOut(tween(200)) + shrinkVertically(tween(200))
+                                            ) {
+                                                Column {
+                                                    Text(
+                                                        "强调色",
+                                                        fontSize = 12.sp,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.padding(start = 18.dp, top = 4.dp, bottom = 2.dp)
+                                                    )
+
+                                                    val accentOptions = listOf(
+                                                        Color(0xFF388E3C), // Green
+                                                        Color(0xFF1976D2), // Blue
+                                                        Color(0xFF7B1FA2), // Purple
+                                                        Color(0xFFD32F2F), // Red
+                                                        Color(0xFFF57C00), // Orange
+                                                        Color(0xFF0097A7), // Cyan
+                                                        Color(0xFFC2185B), // Pink
+                                                        Color(0xFF303F9F)  // Indigo
+                                                    )
+
+                                                    ColorPickerRow(
+                                                        colors = accentOptions,
+                                                        selectedColor = Color(accentColorLong.toInt()),
+                                                        onColorSelected = {
+                                                            val hsl = Akari.NCM.player.ui.theme.colorToHsl(it)
+                                                            ThemePrefs.customAccentH = hsl.h
+                                                            ThemePrefs.customAccentS = hsl.s
+                                                            ThemePrefs.customAccentL = hsl.l
+                                                            ThemePrefs.customAccentColor = it.toArgb().toLong()
+                                                        },
+                                                        onCustomClick = { showCustomAccentDialog = true }
+                                                    )
+                                                }
+                                            }
+
+                                            SettingsInnerDivider()
+
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { ThemePrefs.useMaterialBackground = !useMaterialBg }
+                                                    .padding(horizontal = 18.dp, vertical = 12.dp)
+                                                    .testTag("setting_use_material_bg"),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        "Material 取色背景色",
+                                                        style = MaterialTheme.typography.bodyLarge,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                    Spacer(modifier = Modifier.height(2.dp))
+                                                    Text(
+                                                        if (useMaterialBg) "已开启 · APP 背景使用 Material 取色的背景色显示"
+                                                        else "已关闭 · APP 背景色显示为纯黑或纯白色，跟随浅色/深色模式",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                Switch(
+                                                    checked = useMaterialBg,
+                                                    onCheckedChange = { ThemePrefs.useMaterialBackground = it },
+                                                    modifier = Modifier.testTag("switch_use_material_bg")
+                                                )
+                                            }
+
+                                            SettingsInnerDivider()
+
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { ThemePrefs.playerBlurCoverBackground = !playerBlurCoverBg }
+                                                    .padding(horizontal = 18.dp, vertical = 12.dp)
+                                                    .testTag("setting_player_blur_cover_bg"),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        "播放界面模糊封面背景",
+                                                        style = MaterialTheme.typography.bodyLarge,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                    Spacer(modifier = Modifier.height(2.dp))
+                                                    Text(
+                                                        if (playerBlurCoverBg) "已开启 · 播放界面以模糊处理后的歌曲封面作为背景"
+                                                        else "已关闭 · 播放界面使用应用背景色（取色背景或纯黑/纯白）",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                Switch(
+                                                    checked = playerBlurCoverBg,
+                                                    onCheckedChange = { ThemePrefs.playerBlurCoverBackground = it },
+                                                    modifier = Modifier.testTag("switch_setting_player_blur_cover_bg")
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            SettingsCategory.LOCAL_MUSIC -> {
+                                item(key = "local_music_section") {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        SectionHeader("本地音乐扫描")
+                                        SettingsGroupCard {
+                                            SettingItem(
+                                                title = "添加本地文件夹",
+                                                subtitle = "选择目录并自动匹配网络元数据",
+                                                onClick = { folderPickerLauncher.launch(null) }
+                                            )
+                                            SettingsInnerDivider()
+                                            SettingItem(
+                                                title = "重新扫描本地文件",
+                                                subtitle = "更新本地增删变动，重新匹配网易云信息",
+                                                onClick = {
+                                                    scope.launch {
+                                                        Toast.makeText(context, "正在重新扫描...", Toast.LENGTH_SHORT).show()
+                                                        localFolderManager.scanAllFolders()
+                                                        Toast.makeText(context, "扫描完成", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                }
+                                            )
+                                            SettingsInnerDivider()
+                                            SettingItem(
+                                                title = "管理已添加的文件夹",
+                                                subtitle = "点击查看或移除",
+                                                onClick = { showFoldersDialog = true }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            SettingsCategory.DOWNLOAD -> {
+                                item(key = "download_section") {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        SectionHeader("下载与离线")
+                                        SettingsGroupCard {
+                                            SettingItem(
+                                                title = "默认下载音质",
+                                                subtitle = "${effectiveDownloadQuality.label} · ${userVipTier.label}（应用于收藏自动下载及手动下载默认预选）",
+                                                onClick = { showDownloadQualityDialog = true },
+                                                modifier = Modifier.testTag("setting_download_quality")
+                                            )
+
+                                            SettingsInnerDivider()
+
+                                            SettingItem(
+                                                title = "音频下载路径",
+                                                subtitle = UserSessionManager.formatDownloadPathForDisplay(downloadPath),
+                                                onClick = { showDownloadPathDialog = true },
+                                                modifier = Modifier.testTag("setting_download_path")
+                                            )
+
+                                            SettingsInnerDivider()
+
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable {
+                                                        sessionManager.setAutoDownloadOnFavoriteEnabled(!autoDownloadOnFavorite)
+                                                    }
+                                                    .padding(horizontal = 18.dp, vertical = 12.dp)
+                                                    .testTag("setting_auto_download_favorite"),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "收藏自动下载",
+                                                        style = MaterialTheme.typography.bodyLarge,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                    Spacer(modifier = Modifier.height(2.dp))
+                                                    Text(
+                                                        text = if (autoDownloadOnFavorite) {
+                                                            "已开启 · 收藏（喜欢或添加至歌单）时自动按「${effectiveDownloadQuality.label}」下载"
+                                                        } else {
+                                                            "已关闭 · 收藏歌曲时不会自动下载，需手动触发下载"
+                                                        },
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                Switch(
+                                                    checked = autoDownloadOnFavorite,
+                                                    onCheckedChange = { sessionManager.setAutoDownloadOnFavoriteEnabled(it) },
+                                                    modifier = Modifier.testTag("switch_auto_download_favorite")
+                                                )
+                                            }
+
+                                            SettingsInnerDivider()
+
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable {
+                                                        sessionManager.setAutoDownloadWifiOnlyEnabled(!autoDownloadWifiOnly)
+                                                    }
+                                                    .padding(horizontal = 18.dp, vertical = 12.dp)
+                                                    .testTag("setting_auto_download_wifi_only"),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "仅在 Wi-Fi 连接时自动下载",
+                                                        style = MaterialTheme.typography.bodyLarge,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                    Spacer(modifier = Modifier.height(2.dp))
+                                                    Text(
+                                                        text = if (autoDownloadWifiOnly) {
+                                                            "已开启 · 仅在 Wi-Fi 网络下执行收藏自动下载，避免消耗移动流量"
+                                                        } else {
+                                                            "已关闭 · 移动数据与 Wi-Fi 网络下均允许收藏自动下载"
+                                                        },
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                Switch(
+                                                    checked = autoDownloadWifiOnly,
+                                                    onCheckedChange = { sessionManager.setAutoDownloadWifiOnlyEnabled(it) },
+                                                    modifier = Modifier.testTag("switch_auto_download_wifi_only")
+                                                )
+                                            }
+
+                                            if (audioDownloadManager != null) {
+                                                val downloadedTracks by audioDownloadManager.downloadedTracks.collectAsState()
+                                                val totalBytes = remember(downloadedTracks) {
+                                                    audioDownloadManager.totalDownloadedSizeBytes()
+                                                }
+                                                val sizeSummary = remember(downloadedTracks, totalBytes) {
+                                                    if (downloadedTracks.isEmpty()) {
+                                                        "暂无已下载歌曲"
+                                                    } else {
+                                                        val mb = totalBytes / (1024f * 1024f)
+                                                        String.format("已下载 %d 首 · 共 %.2f MB", downloadedTracks.size, mb)
+                                                    }
+                                                }
+                                                SettingsInnerDivider()
+                                                SettingItem(
+                                                    title = "管理已下载音频",
+                                                    subtitle = sizeSummary,
+                                                    onClick = { showDownloadedTracksDialog = true },
+                                                    modifier = Modifier.testTag("setting_manage_downloads")
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            SettingsCategory.LIVE_ISLAND -> {
+                                item(key = "live_island_section") {
+                                    val toggleLiveIsland: (Boolean) -> Unit = { enabled ->
+                                        ThemePrefs.liveIslandEnabled = enabled
+                                        if (enabled && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                                            if (androidx.core.content.ContextCompat.checkSelfPermission(
+                                                    context,
+                                                    android.Manifest.permission.POST_NOTIFICATIONS
+                                                ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                                            ) {
+                                                notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                                            }
+                                        }
+                                    }
+                                    val triggerTestIsland: () -> Unit = {
+                                        if (android.os.Build.VERSION.SDK_INT >= 36 && !islandManager.canPostLiveUpdates()) {
+                                            Toast.makeText(context, "未开启实况通知权限，点击前往开启「实况通知」", Toast.LENGTH_SHORT).show()
+                                            islandManager.openPromotedNotificationSettings()
+                                        } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                                            androidx.core.content.ContextCompat.checkSelfPermission(
+                                                context,
+                                                android.Manifest.permission.POST_NOTIFICATIONS
+                                            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                                        ) {
+                                            notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                                        } else {
+                                            Toast.makeText(context, "正在模拟离开前台并发送实况通知，点击胶囊可返回应用", Toast.LENGTH_SHORT).show()
+                                            val activity = context as? android.app.Activity
+                                            activity?.moveTaskToBack(true)
+                                            islandManager.postTestIslandNotification()
+                                            scope.launch {
+                                                delay(400)
+                                                islandManager.postTestIslandNotification()
+                                            }
+                                        }
+                                    }
+
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        SectionHeader("灵动岛与实时播放控制")
+                                        SettingsGroupCard {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { toggleLiveIsland(!liveIslandEnabled) }
+                                                    .padding(horizontal = 18.dp, vertical = 12.dp)
+                                                    .testTag("setting_live_island"),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "启用播放状态与快捷控制实时窗",
+                                                        style = MaterialTheme.typography.bodyLarge,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                    Spacer(modifier = Modifier.height(2.dp))
+                                                    Text(
+                                                        text = "通过标准 MediaSession 实时同步高清专辑封面、播放进度条与上一首/暂停/下一首快捷控制（适配澎湃焦点岛、流体云、原子岛等）",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                Switch(
+                                                    checked = liveIslandEnabled,
+                                                    onCheckedChange = toggleLiveIsland,
+                                                    modifier = Modifier.testTag("switch_live_island")
+                                                )
+                                            }
+
+                                            SettingsInnerDivider()
+
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { triggerTestIsland() }
+                                                    .padding(horizontal = 18.dp, vertical = 12.dp)
+                                                    .testTag("setting_check_island_permission"),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "发送上岛测试通知",
+                                                        style = MaterialTheme.typography.bodyLarge,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                    Spacer(modifier = Modifier.height(2.dp))
+                                                    val subtitleText = if (android.os.Build.VERSION.SDK_INT >= 36 && !canPostPromoted) {
+                                                        "未开启实况通知权限，点击前往系统设置开启「实况通知 / 流体云」开关"
+                                                    } else {
+                                                        "模拟离开前台退至后台状态，触发一条实况通知以检测灵动岛/流体云/原子岛效果"
+                                                    }
+                                                    Text(
+                                                        text = subtitleText,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = if (android.os.Build.VERSION.SDK_INT >= 36 && !canPostPromoted) {
+                                                            MaterialTheme.colorScheme.error
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                                        }
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                FilledTonalButton(
+                                                    onClick = { triggerTestIsland() },
+                                                    shape = RoundedCornerShape(16.dp),
+                                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                                    modifier = Modifier.testTag("btn_check_island_permission")
+                                                ) {
+                                                    Text(
+                                                        text = if (android.os.Build.VERSION.SDK_INT >= 36 && !canPostPromoted) "去开启" else "发送测试",
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
                                                 }
                                             }
                                         }
-                                    ) {
-                                        if (isRefreshingProfile) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(18.dp),
-                                                strokeWidth = 2.dp,
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
-                                        } else {
-                                            Icon(
-                                                Icons.Rounded.Refresh,
-                                                contentDescription = "重新获取用户信息",
-                                                tint = MaterialTheme.colorScheme.primary
-                                            )
+                                    }
+                                }
+                            }
+
+                            SettingsCategory.UPDATE -> {
+                                item(key = "update_section") {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        SectionHeader("软件更新")
+                                        SettingsGroupCard {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { showUpdateChannelDialog = true }
+                                                    .padding(horizontal = 18.dp, vertical = 12.dp)
+                                                    .testTag("setting_update_channel"),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "更新通道",
+                                                        style = MaterialTheme.typography.bodyLarge,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                    Spacer(modifier = Modifier.height(2.dp))
+                                                    Text(
+                                                        text = "当前通道: ${updateChannel.label}",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                FilledTonalButton(
+                                                    onClick = { showUpdateChannelDialog = true },
+                                                    shape = RoundedCornerShape(16.dp),
+                                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                                    modifier = Modifier.testTag("btn_switch_update_channel")
+                                                ) {
+                                                    Text("切换", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                                }
+                                            }
+
+                                            SettingsInnerDivider()
+
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { ThemePrefs.autoCheckUpdate = !autoCheckUpdate }
+                                                    .padding(horizontal = 18.dp, vertical = 12.dp)
+                                                    .testTag("setting_auto_check_update"),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "启动时自动检查更新",
+                                                        style = MaterialTheme.typography.bodyLarge,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                    Spacer(modifier = Modifier.height(2.dp))
+                                                    Text(
+                                                        text = "应用启动时主动检测新版本，发现更新时弹窗提示",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                Switch(
+                                                    checked = autoCheckUpdate,
+                                                    onCheckedChange = { ThemePrefs.autoCheckUpdate = it },
+                                                    modifier = Modifier.testTag("switch_auto_check_update")
+                                                )
+                                            }
+
+                                            SettingsInnerDivider()
+
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable {
+                                                        if (!isCheckingUpdate) {
+                                                            isCheckingUpdate = true
+                                                            scope.launch {
+                                                                val res = AppUpdateManager.checkUpdate(context, updateChannel)
+                                                                isCheckingUpdate = false
+                                                                updateResult = res
+                                                                showUpdateResultDialog = true
+                                                            }
+                                                        }
+                                                    }
+                                                    .padding(horizontal = 18.dp, vertical = 12.dp)
+                                                    .testTag("setting_check_update"),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "检查更新",
+                                                        style = MaterialTheme.typography.bodyLarge,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                    Spacer(modifier = Modifier.height(2.dp))
+                                                    Text(
+                                                        text = "$currentVersion · ${currentPkgVariant.displayName} (${context.packageName})",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                if (isCheckingUpdate) {
+                                                    CircularProgressIndicator(
+                                                        modifier = Modifier.size(20.dp),
+                                                        strokeWidth = 2.dp
+                                                    )
+                                                } else {
+                                                    FilledTonalButton(
+                                                        onClick = {
+                                                            isCheckingUpdate = true
+                                                            scope.launch {
+                                                                val res = AppUpdateManager.checkUpdate(context, updateChannel)
+                                                                isCheckingUpdate = false
+                                                                updateResult = res
+                                                                showUpdateResultDialog = true
+                                                            }
+                                                        },
+                                                        shape = RoundedCornerShape(16.dp),
+                                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                                        modifier = Modifier.testTag("btn_check_update")
+                                                    ) {
+                                                        Text("检查", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
-                                    Icon(
-                                        Icons.Rounded.ChevronRight,
-                                        contentDescription = "查看个人信息",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                } else {
-                                    Column(modifier = Modifier.weight(1f)) {
+                                }
+
+                                item(key = "about_footer") {
+                                    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                try {
+                                                    uriHandler.openUri("https://github.com/Akiyama-25/Ame-Player")
+                                                } catch (_: Exception) {}
+                                            }
+                                            .padding(vertical = 28.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
                                         Text(
-                                            "未登录网易云账号",
+                                            text = "AmePlayer",
                                             style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.ExtraBold
                                         )
-                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Spacer(modifier = Modifier.height(4.dp))
                                         Text(
-                                            "登录后解锁无损/VIP音质及个人歌单",
+                                            text = "github.com/Akiyama-25/Ame-Player",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Button(
-                                        onClick = openWebLogin,
-                                        shape = RoundedCornerShape(20.dp),
-                                        modifier = Modifier.testTag("btn_web_login")
-                                    ) {
-                                        Text("网页登录", fontWeight = FontWeight.Bold)
-                                    }
                                 }
                             }
 
-                            SettingsInnerDivider()
+                            SettingsCategory.DEBUG -> {
+                                item(key = "debug_section") {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        SectionHeader("调试功能")
+                                        SettingsGroupCard {
+                                            val levelLabel = if (currentLogLevel == LogLevel.ERROR) {
+                                                "${currentLogLevel.label} (默认)"
+                                            } else {
+                                                currentLogLevel.label
+                                            }
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { onOpenLog() }
+                                                    .padding(horizontal = 18.dp, vertical = 12.dp)
+                                                    .testTag("setting_log_record"),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "运行日志",
+                                                        style = MaterialTheme.typography.bodyLarge,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                    Spacer(modifier = Modifier.height(2.dp))
+                                                    Text(
+                                                        text = "等级: $levelLabel · 上限: ${maxFileSizeKb} KB（点击进入独立页面查看与导出）",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                FilledTonalButton(
+                                                    onClick = onOpenLog,
+                                                    shape = RoundedCornerShape(16.dp),
+                                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                                    modifier = Modifier.testTag("btn_open_log_screen")
+                                                ) {
+                                                    Text("查看", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                                }
+                                            }
 
-                            val modeDesc = when (homepageMode) {
-                                Akari.NCM.player.core.HomepageMode.APP_LIKE -> "类官方 APP 首页体验"
-                                Akari.NCM.player.core.HomepageMode.DAILY_ONLY -> "仅获取每日推荐歌单"
-                                Akari.NCM.player.core.HomepageMode.HIGH_QUALITY_ONLY -> "仅获取精品歌单 / 网友精选碟"
-                            }
-                            SettingItem(
-                                title = "首页展示模式",
-                                subtitle = modeDesc,
-                                onClick = { showHomepageModeDialog = true }
-                            )
-                        }
-                    }
-                }
-            }
+                                            SettingsInnerDivider()
 
-            // ── 本地音乐扫描 ──
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    SectionHeader("本地音乐扫描")
-                    SettingsGroupCard {
-                        SettingItem(
-                            title = "添加本地文件夹",
-                            subtitle = "选择目录并自动匹配网络元数据",
-                            onClick = { folderPickerLauncher.launch(null) }
-                        )
-                        SettingsInnerDivider()
-                        SettingItem(
-                            title = "重新扫描本地文件",
-                            subtitle = "更新本地增删变动，重新匹配网易云信息",
-                            onClick = {
-                                scope.launch {
-                                    Toast.makeText(context, "正在重新扫描...", Toast.LENGTH_SHORT).show()
-                                    localFolderManager.scanAllFolders()
-                                    Toast.makeText(context, "扫描完成", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        )
-                        SettingsInnerDivider()
-                        SettingItem(
-                            title = "管理已添加的文件夹",
-                            subtitle = "点击查看或移除",
-                            onClick = { showFoldersDialog = true }
-                        )
-                    }
-                }
-            }
-
-            // ── 主题与外观 (Material 3 Expressive) ──
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                val themeMode by ThemePrefs.themeFlow.collectAsState()
-                val themeModeDesc = when (themeMode) {
-                    ThemePrefs.THEME_LIGHT -> "浅色模式"
-                    ThemePrefs.THEME_DARK -> "深色模式"
-                    else -> "跟随系统"
-                }
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    SectionHeader("主题与外观")
-                    SettingsGroupCard {
-                        SettingItem(
-                            title = "应用主题",
-                            subtitle = themeModeDesc,
-                            onClick = { showThemeModeDialog = true }
-                        )
-
-                        SettingsInnerDivider()
-
-                        SettingItem(
-                            title = "色彩变体与对比度级别",
-                            subtitle = "${colorVariant.label} · ${contrastLevel.label}",
-                            onClick = { showExpressiveStyleDialog = true },
-                            modifier = Modifier.testTag("setting_color_variant_contrast")
-                        )
-
-                        SettingsInnerDivider()
-
-                        SettingItem(
-                            title = "应用字体",
-                            subtitle = selectedFontInfo?.displayName ?: "系统默认",
-                            onClick = { showFontDialog = true },
-                            modifier = Modifier.testTag("setting_app_font")
-                        )
-
-                        SettingsInnerDivider()
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { ThemePrefs.useMonetColors = !isMonet }
-                                .padding(horizontal = 18.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    "动态取色 (Material You)",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    if (isMonet) "非播放页使用系统壁纸取色，播放页基于歌曲封面取色"
-                                    else "非播放页使用自定义颜色，播放页基于歌曲封面取色",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            val currentScheme = MaterialTheme.colorScheme
-                            Switch(
-                                checked = isMonet,
-                                onCheckedChange = { newValue ->
-                                    if (!newValue) {
-                                        ThemePrefs.customAccentColor = currentScheme.primary.toArgb().toLong()
-                                        ThemePrefs.customLightBgColor = currentScheme.surface.toArgb().toLong()
-                                        ThemePrefs.customDarkBgColor = currentScheme.surface.toArgb().toLong()
-                                    }
-                                    ThemePrefs.useMonetColors = newValue
-                                }
-                            )
-                        }
-
-                        AnimatedVisibility(
-                            visible = !isMonet,
-                            enter = fadeIn(tween(300)) + expandVertically(tween(300)),
-                            exit = fadeOut(tween(200)) + shrinkVertically(tween(200))
-                        ) {
-                            Column {
-                                Text(
-                                    "强调色",
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(start = 18.dp, top = 4.dp, bottom = 2.dp)
-                                )
-
-                                val accentOptions = listOf(
-                                    Color(0xFF388E3C), // Green
-                                    Color(0xFF1976D2), // Blue
-                                    Color(0xFF7B1FA2), // Purple
-                                    Color(0xFFD32F2F), // Red
-                                    Color(0xFFF57C00), // Orange
-                                    Color(0xFF0097A7), // Cyan
-                                    Color(0xFFC2185B), // Pink
-                                    Color(0xFF303F9F)  // Indigo
-                                )
-
-                                ColorPickerRow(
-                                    colors = accentOptions,
-                                    selectedColor = Color(accentColorLong.toInt()),
-                                    onColorSelected = {
-                                        val hsl = Akari.NCM.player.ui.theme.colorToHsl(it)
-                                        ThemePrefs.customAccentH = hsl.h
-                                        ThemePrefs.customAccentS = hsl.s
-                                        ThemePrefs.customAccentL = hsl.l
-                                        ThemePrefs.customAccentColor = it.toArgb().toLong()
-                                    },
-                                    onCustomClick = { showCustomAccentDialog = true }
-                                )
-                            }
-                        }
-
-                        SettingsInnerDivider()
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { ThemePrefs.useMaterialBackground = !useMaterialBg }
-                                .padding(horizontal = 18.dp, vertical = 12.dp)
-                                .testTag("setting_use_material_bg"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    "Material 取色背景色",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    if (useMaterialBg) "已开启 · APP 背景使用 Material 取色的背景色显示"
-                                    else "已关闭 · APP 背景色显示为纯黑或纯白色，跟随浅色/深色模式",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Switch(
-                                checked = useMaterialBg,
-                                onCheckedChange = { ThemePrefs.useMaterialBackground = it },
-                                modifier = Modifier.testTag("switch_use_material_bg")
-                            )
-                        }
-
-                        SettingsInnerDivider()
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { ThemePrefs.playerBlurCoverBackground = !playerBlurCoverBg }
-                                .padding(horizontal = 18.dp, vertical = 12.dp)
-                                .testTag("setting_player_blur_cover_bg"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    "播放界面模糊封面背景",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    if (playerBlurCoverBg) "已开启 · 播放界面以模糊处理后的歌曲封面作为背景"
-                                    else "已关闭 · 播放界面使用应用背景色（取色背景或纯黑/纯白）",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Switch(
-                                checked = playerBlurCoverBg,
-                                onCheckedChange = { ThemePrefs.playerBlurCoverBackground = it },
-                                modifier = Modifier.testTag("switch_setting_player_blur_cover_bg")
-                            )
-                        }
-                    }
-                }
-            }
-
-            // ── 音频与声音设置 ──
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    SectionHeader("音频与声音")
-                    SettingsGroupCard {
-                        SettingItem(
-                            title = "在线播放音质",
-                            subtitle = "${effectiveQuality.label} · ${userVipTier.label} (${effectiveQuality.description})",
-                            onClick = { showQualityDialog = true },
-                            modifier = Modifier.testTag("setting_playback_quality")
-                        )
-
-                        SettingsInnerDivider()
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { showLoudnessDialog = true }
-                                .padding(horizontal = 18.dp, vertical = 12.dp)
-                                .testTag("setting_volume_normalization"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "音量均衡 (EBU R128 / ITU-R BS.1770)",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                val targetDesc = when (targetLoudnessLufs) {
-                                    -11.0f -> "响亮 (-11.0 LUFS)"
-                                    -16.0f -> "柔和 (-16.0 LUFS)"
-                                    -23.0f -> "广电参考 (-23.0 LUFS)"
-                                    else -> "标准 (-14.0 LUFS)"
-                                }
-                                val negTag = if (loudnessNegativeGainOnly) " · 仅降不升" else ""
-                                Text(
-                                    text = if (volumeNormalizationEnabled) "已启用 · $targetDesc$negTag · -1.0 dBTP 限幅"
-                                    else "云端元数据 + 11×3s 稀疏抽样 + 实时前瞻 AGC 三级响度均衡，自动拉平曲目音量差异",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Switch(
-                                checked = volumeNormalizationEnabled,
-                                onCheckedChange = { ThemePrefs.volumeNormalizationEnabled = it },
-                                modifier = Modifier.testTag("switch_volume_normalization")
-                            )
-                        }
-
-                        SettingsInnerDivider()
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { ThemePrefs.playbackFadeEnabled = !playbackFadeEnabled }
-                                .padding(horizontal = 18.dp, vertical = 12.dp)
-                                .testTag("setting_playback_fade"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "播放淡入与淡出",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = if (playbackFadeEnabled) "已启用 · 播放、暂停与切歌时平滑过渡音量，消除突兀爆音"
-                                    else "已关闭 · 播放与暂停立即响应，不做音量渐变",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Switch(
-                                checked = playbackFadeEnabled,
-                                onCheckedChange = { ThemePrefs.playbackFadeEnabled = it },
-                                modifier = Modifier.testTag("switch_playback_fade")
-                            )
-                        }
-                    }
-                }
-            }
-
-            // ── 灵动岛与实时播放控制窗 ──
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                val toggleLiveIsland: (Boolean) -> Unit = { enabled ->
-                    ThemePrefs.liveIslandEnabled = enabled
-                    if (enabled && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                        if (androidx.core.content.ContextCompat.checkSelfPermission(
-                                context,
-                                android.Manifest.permission.POST_NOTIFICATIONS
-                            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
-                        ) {
-                            notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                        }
-                    }
-                }
-                val triggerTestIsland: () -> Unit = {
-                    if (android.os.Build.VERSION.SDK_INT >= 36 && !islandManager.canPostLiveUpdates()) {
-                        Toast.makeText(context, "未开启实况通知权限，点击前往开启「实况通知」", Toast.LENGTH_SHORT).show()
-                        islandManager.openPromotedNotificationSettings()
-                    } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
-                        androidx.core.content.ContextCompat.checkSelfPermission(
-                            context,
-                            android.Manifest.permission.POST_NOTIFICATIONS
-                        ) != android.content.pm.PackageManager.PERMISSION_GRANTED
-                    ) {
-                        notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                    } else {
-                        Toast.makeText(context, "正在模拟离开前台并发送实况通知，点击胶囊可返回应用", Toast.LENGTH_SHORT).show()
-                        val activity = context as? android.app.Activity
-                        activity?.moveTaskToBack(true)
-                        islandManager.postTestIslandNotification()
-                        scope.launch {
-                            delay(400)
-                            islandManager.postTestIslandNotification()
-                        }
-                    }
-                }
-
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    SectionHeader("灵动岛与实时播放控制")
-                    SettingsGroupCard {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { toggleLiveIsland(!liveIslandEnabled) }
-                                .padding(horizontal = 18.dp, vertical = 12.dp)
-                                .testTag("setting_live_island"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "启用播放状态与快捷控制实时窗",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = "通过标准 MediaSession 实时同步高清专辑封面、播放进度条与上一首/暂停/下一首快捷控制（适配澎湃焦点岛、流体云、原子岛等）",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Switch(
-                                checked = liveIslandEnabled,
-                                onCheckedChange = toggleLiveIsland,
-                                modifier = Modifier.testTag("switch_live_island")
-                            )
-                        }
-
-                        SettingsInnerDivider()
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { triggerTestIsland() }
-                                .padding(horizontal = 18.dp, vertical = 12.dp)
-                                .testTag("setting_check_island_permission"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "发送上岛测试通知",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                val subtitleText = if (android.os.Build.VERSION.SDK_INT >= 36 && !canPostPromoted) {
-                                    "未开启实况通知权限，点击前往系统设置开启「实况通知 / 流体云」开关"
-                                } else {
-                                    "模拟离开前台退至后台状态，触发一条实况通知以检测灵动岛/流体云/原子岛效果"
-                                }
-                                Text(
-                                    text = subtitleText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (android.os.Build.VERSION.SDK_INT >= 36 && !canPostPromoted) {
-                                        MaterialTheme.colorScheme.error
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    }
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            FilledTonalButton(
-                                onClick = { triggerTestIsland() },
-                                shape = RoundedCornerShape(16.dp),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                                modifier = Modifier.testTag("btn_check_island_permission")
-                            ) {
-                                Text(
-                                    text = if (android.os.Build.VERSION.SDK_INT >= 36 && !canPostPromoted) "去开启" else "发送测试",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // ── 软件更新 ──
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                val currentPkgVariant = remember { AppPackageVariant.fromContext(context) }
-                val currentVersion = remember {
-                    runCatching {
-                        context.packageManager.getPackageInfo(context.packageName, 0).versionName
-                    }.getOrNull() ?: BuildConfig.VERSION_NAME
-                }
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    SectionHeader("软件更新")
-                    SettingsGroupCard {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { showUpdateChannelDialog = true }
-                                .padding(horizontal = 18.dp, vertical = 12.dp)
-                                .testTag("setting_update_channel"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "更新通道",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = "当前通道: ${updateChannel.label}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            FilledTonalButton(
-                                onClick = { showUpdateChannelDialog = true },
-                                shape = RoundedCornerShape(16.dp),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                                modifier = Modifier.testTag("btn_switch_update_channel")
-                            ) {
-                                Text("切换", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-
-                        SettingsInnerDivider()
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { ThemePrefs.autoCheckUpdate = !autoCheckUpdate }
-                                .padding(horizontal = 18.dp, vertical = 12.dp)
-                                .testTag("setting_auto_check_update"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "启动时自动检查更新",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = "应用启动时主动检测新版本，发现更新时弹窗提示",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Switch(
-                                checked = autoCheckUpdate,
-                                onCheckedChange = { ThemePrefs.autoCheckUpdate = it },
-                                modifier = Modifier.testTag("switch_auto_check_update")
-                            )
-                        }
-
-                        SettingsInnerDivider()
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    if (!isCheckingUpdate) {
-                                        isCheckingUpdate = true
-                                        scope.launch {
-                                            val res = AppUpdateManager.checkUpdate(context, updateChannel)
-                                            isCheckingUpdate = false
-                                            updateResult = res
-                                            showUpdateResultDialog = true
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { ThemePrefs.showMatchStatus = !showMatchStatus }
+                                                    .padding(horizontal = 18.dp, vertical = 12.dp)
+                                                    .testTag("setting_show_match_status"),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "歌曲匹配列表查看",
+                                                        style = MaterialTheme.typography.bodyLarge,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                    Spacer(modifier = Modifier.height(2.dp))
+                                                    Text(
+                                                        text = "开启后在歌单详情页快速过滤已匹配/未匹配本地源的歌曲",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                Switch(
+                                                    checked = showMatchStatus,
+                                                    onCheckedChange = { ThemePrefs.showMatchStatus = it },
+                                                    modifier = Modifier.testTag("switch_show_match_status")
+                                                )
+                                            }
                                         }
                                     }
                                 }
-                                .padding(horizontal = 18.dp, vertical = 12.dp)
-                                .testTag("setting_check_update"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "检查更新",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = "$currentVersion · ${currentPkgVariant.displayName} (${context.packageName})",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            if (isCheckingUpdate) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                FilledTonalButton(
-                                    onClick = {
-                                        isCheckingUpdate = true
-                                        scope.launch {
-                                            val res = AppUpdateManager.checkUpdate(context, updateChannel)
-                                            isCheckingUpdate = false
-                                            updateResult = res
-                                            showUpdateResultDialog = true
-                                        }
-                                    },
-                                    shape = RoundedCornerShape(16.dp),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                                    modifier = Modifier.testTag("btn_check_update")
-                                ) {
-                                    Text("检查", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                }
                             }
                         }
                     }
-                }
-            }
-
-            // ── 调试功能 ──
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    SectionHeader("调试功能")
-                    SettingsGroupCard {
-                        val levelLabel = if (currentLogLevel == LogLevel.ERROR) {
-                            "${currentLogLevel.label} (默认)"
-                        } else {
-                            currentLogLevel.label
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onOpenLog() }
-                                .padding(horizontal = 18.dp, vertical = 12.dp)
-                                .testTag("setting_log_record"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "运行日志",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = "等级: $levelLabel · 上限: ${maxFileSizeKb} KB（点击进入独立页面查看与导出）",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            FilledTonalButton(
-                                onClick = onOpenLog,
-                                shape = RoundedCornerShape(16.dp),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                modifier = Modifier.testTag("btn_open_log_screen")
-                            ) {
-                                Text("查看", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-
-                        SettingsInnerDivider()
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { ThemePrefs.showMatchStatus = !showMatchStatus }
-                                .padding(horizontal = 18.dp, vertical = 12.dp)
-                                .testTag("setting_show_match_status"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "歌曲匹配列表查看",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = "开启后在歌单详情页快速过滤已匹配/未匹配本地源的歌曲",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Switch(
-                                checked = showMatchStatus,
-                                onCheckedChange = { ThemePrefs.showMatchStatus = it },
-                                modifier = Modifier.testTag("switch_show_match_status")
-                            )
-                        }
-                    }
-                }
-            }
-
-            // ── 下载与离线设置 ──
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    SectionHeader("下载与离线")
-                    SettingsGroupCard {
-                        SettingItem(
-                            title = "默认下载音质",
-                            subtitle = "${effectiveDownloadQuality.label} · ${userVipTier.label}（应用于收藏自动下载及手动下载默认预选）",
-                            onClick = { showDownloadQualityDialog = true },
-                            modifier = Modifier.testTag("setting_download_quality")
-                        )
-
-                        SettingsInnerDivider()
-
-                        SettingItem(
-                            title = "音频下载路径",
-                            subtitle = UserSessionManager.formatDownloadPathForDisplay(downloadPath),
-                            onClick = { showDownloadPathDialog = true },
-                            modifier = Modifier.testTag("setting_download_path")
-                        )
-
-                        SettingsInnerDivider()
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    sessionManager.setAutoDownloadOnFavoriteEnabled(!autoDownloadOnFavorite)
-                                }
-                                .padding(horizontal = 18.dp, vertical = 12.dp)
-                                .testTag("setting_auto_download_favorite"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "收藏自动下载",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = if (autoDownloadOnFavorite) {
-                                        "已开启 · 收藏（喜欢或添加至歌单）时自动按「${effectiveDownloadQuality.label}」下载"
-                                    } else {
-                                        "已关闭 · 收藏歌曲时不会自动下载，需手动触发下载"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Switch(
-                                checked = autoDownloadOnFavorite,
-                                onCheckedChange = { sessionManager.setAutoDownloadOnFavoriteEnabled(it) },
-                                modifier = Modifier.testTag("switch_auto_download_favorite")
-                            )
-                        }
-
-                        SettingsInnerDivider()
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    sessionManager.setAutoDownloadWifiOnlyEnabled(!autoDownloadWifiOnly)
-                                }
-                                .padding(horizontal = 18.dp, vertical = 12.dp)
-                                .testTag("setting_auto_download_wifi_only"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "仅在 Wi-Fi 连接时自动下载",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = if (autoDownloadWifiOnly) {
-                                        "已开启 · 仅在 Wi-Fi 网络下执行收藏自动下载，避免消耗移动流量"
-                                    } else {
-                                        "已关闭 · 移动数据与 Wi-Fi 网络下均允许收藏自动下载"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Switch(
-                                checked = autoDownloadWifiOnly,
-                                onCheckedChange = { sessionManager.setAutoDownloadWifiOnlyEnabled(it) },
-                                modifier = Modifier.testTag("switch_auto_download_wifi_only")
-                            )
-                        }
-
-                        if (audioDownloadManager != null) {
-                            val downloadedTracks by audioDownloadManager.downloadedTracks.collectAsState()
-                            val totalBytes = remember(downloadedTracks) {
-                                audioDownloadManager.totalDownloadedSizeBytes()
-                            }
-                            val sizeSummary = remember(downloadedTracks, totalBytes) {
-                                if (downloadedTracks.isEmpty()) {
-                                    "暂无已下载歌曲"
-                                } else {
-                                    val mb = totalBytes / (1024f * 1024f)
-                                    String.format("已下载 %d 首 · 共 %.2f MB", downloadedTracks.size, mb)
-                                }
-                            }
-                            SettingsInnerDivider()
-                            SettingItem(
-                                title = "管理已下载音频",
-                                subtitle = sizeSummary,
-                                onClick = { showDownloadedTracksDialog = true },
-                                modifier = Modifier.testTag("setting_manage_downloads")
-                            )
-                        }
-                    }
-                }
-            }
-
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            try {
-                                uriHandler.openUri("https://github.com/Akiyama-25/Ame-Player")
-                            } catch (_: Exception) {}
-                        }
-                        .padding(vertical = 28.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "AmePlayer",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "github.com/Akiyama-25/Ame-Player",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
             }
         }
@@ -2115,6 +2363,100 @@ fun SettingsScreen(
             result = updateResult!!,
             onDismiss = { showUpdateResultDialog = false }
         )
+    }
+}
+
+@Composable
+private fun SettingsCategoryRow(
+    category: SettingsCategory,
+    subtitle: String,
+    icon: ImageVector,
+    iconContainerColor: Color = MaterialTheme.colorScheme.primaryContainer,
+    iconTint: Color = MaterialTheme.colorScheme.onPrimaryContainer,
+    avatarUrl: String? = null,
+    avatarFallbackChar: Char? = null,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        color = Color.Transparent,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(category.testTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (!avatarUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = avatarUrl,
+                    contentDescription = category.title,
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(iconContainerColor),
+                    contentScale = ContentScale.Crop
+                )
+            } else if (avatarFallbackChar != null) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(iconContainerColor),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = avatarFallbackChar.toString(),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = iconTint
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(iconContainerColor),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = category.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 

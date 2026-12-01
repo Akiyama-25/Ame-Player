@@ -739,6 +739,11 @@ class DownloadAndQualityDisplayTest {
                 onBack = {}
             )
         }
+        composeTestRule.waitForIdle()
+
+        // Navigate into second-level Download & Offline settings
+        composeTestRule.onNodeWithTag("settings_category_download").performClick()
+        composeTestRule.waitForIdle()
 
         // Default states: auto-download OFF, Wi-Fi-only ON
         composeTestRule.onNodeWithTag("switch_auto_download_favorite").assertIsOff()

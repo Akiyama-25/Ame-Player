@@ -88,11 +88,21 @@ class DebugFeaturesAndMatchFilterTest {
         }
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithText("调试功能").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithTag("setting_log_record").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithTag("setting_show_match_status").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("开启后在歌单详情页快速过滤已匹配/未匹配本地源的歌曲").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithTag("btn_open_log_screen").performScrollTo().assertIsDisplayed()
+        // Verify Debug category sits at the very bottom below Update & Download categories
+        val updateBounds = composeTestRule.onNodeWithTag("settings_category_update").fetchSemanticsNode().boundsInRoot
+        val downloadBounds = composeTestRule.onNodeWithTag("settings_category_download").fetchSemanticsNode().boundsInRoot
+        val debugBounds = composeTestRule.onNodeWithTag("settings_category_debug").fetchSemanticsNode().boundsInRoot
+        assertTrue("调试功能应位于下载与离线下方", debugBounds.top > downloadBounds.bottom)
+        assertTrue("调试功能应位于软件更新下方（最底部）", debugBounds.top > updateBounds.bottom)
+
+        // Enter second-level Debug settings page
+        composeTestRule.onNodeWithTag("settings_category_debug").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("setting_log_record").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("setting_show_match_status").assertIsDisplayed()
+        composeTestRule.onNodeWithText("开启后在歌单详情页快速过滤已匹配/未匹配本地源的歌曲").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("btn_open_log_screen").assertIsDisplayed()
     }
 
     @Test
@@ -108,6 +118,9 @@ class DebugFeaturesAndMatchFilterTest {
                 onBack = {}
             )
         }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("settings_category_debug").performClick()
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("setting_log_record").performClick()
@@ -169,8 +182,11 @@ class DebugFeaturesAndMatchFilterTest {
         }
         composeTestRule.waitForIdle()
 
+        composeTestRule.onNodeWithTag("settings_category_debug").performClick()
+        composeTestRule.waitForIdle()
+
         assertFalse(ThemePrefs.showMatchStatus)
-        composeTestRule.onNodeWithTag("switch_show_match_status").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("switch_show_match_status").performClick()
         composeTestRule.waitForIdle()
         assertTrue(ThemePrefs.showMatchStatus)
 

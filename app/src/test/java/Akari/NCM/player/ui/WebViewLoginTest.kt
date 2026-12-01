@@ -129,6 +129,9 @@ class WebViewLoginTest {
         }
         composeTestRule.waitForIdle()
 
+        composeTestRule.onNodeWithTag("settings_category_account").performClick()
+        composeTestRule.waitForIdle()
+
         composeTestRule.onNodeWithText("网页登录").assertIsDisplayed()
         composeTestRule.onNodeWithTag("btn_web_login").performClick()
         composeTestRule.waitForIdle()

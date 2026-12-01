@@ -95,7 +95,10 @@ fun SearchScreen(
 
     // 内部详情页返回栈（支持歌手/专辑多级跳转且保留搜索现场）
     var detailStack by remember { mutableStateOf<List<OnlinePlaylistTarget>>(emptyList()) }
-    val detailBackState = rememberPredictiveBackState(enabled = detailStack.isNotEmpty()) {
+    val detailBackState = rememberPredictiveBackState(
+        enabled = detailStack.isNotEmpty(),
+        resetKey = detailStack.size
+    ) {
         detailStack = detailStack.dropLast(1)
     }
 

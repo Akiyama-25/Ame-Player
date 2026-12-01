@@ -19,6 +19,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
@@ -38,6 +39,8 @@ val PredictiveBackEasing = CubicBezierEasing(0.1f, 0.1f, 0f, 1f)
  */
 @Stable
 class PredictiveBackState {
+    private var gestureToken: Int = 0
+
     var progress by mutableFloatStateOf(0f)
         internal set
 
@@ -66,6 +69,7 @@ class PredictiveBackState {
         get() = isActive || isCommitting || isDismissedByGesture || progress > 0.001f
 
     fun onGestureStarted() {
+        gestureToken++
         isActive = true
         isCommitting = false
         isDismissedByGesture = false
@@ -89,7 +93,9 @@ class PredictiveBackState {
     }
 
     suspend fun animateCommit() {
+        val token = gestureToken
         withContext(NonCancellable) {
+            if (gestureToken != token) return@withContext
             isCommitting = true
             isDismissedByGesture = true
             val startProgress = progress
@@ -103,19 +109,26 @@ class PredictiveBackState {
                             easing = PredictiveBackEasing
                         )
                     ) { value, _ ->
-                        commitProgress = value
-                        progress = startProgress + (1f - startProgress) * value
+                        if (gestureToken == token) {
+                            commitProgress = value
+                            progress = startProgress + (1f - startProgress) * value
+                        }
                     }
                 }
             }
-            commitProgress = 1f
-            progress = 1f
-            isCommitting = false
+            if (gestureToken == token) {
+                commitProgress = 1f
+                progress = 1f
+                isActive = false
+                isCommitting = false
+            }
         }
     }
 
     suspend fun animateCancelSpringBack() {
+        val token = gestureToken
         withContext(NonCancellable) {
+            if (gestureToken != token) return@withContext
             val startProgress = progress
             if (startProgress > 0.001f && coroutineContext[MonotonicFrameClock] != null) {
                 runCatching {
@@ -127,15 +140,20 @@ class PredictiveBackState {
                             stiffness = Spring.StiffnessMediumLow
                         )
                     ) { value, _ ->
-                        progress = value
+                        if (gestureToken == token) {
+                            progress = value
+                        }
                     }
                 }
             }
-            reset()
+            if (gestureToken == token) {
+                reset()
+            }
         }
     }
 
     fun reset() {
+        gestureToken++
         progress = 0f
         isActive = false
         isCommitting = false
@@ -156,13 +174,24 @@ class PredictiveBackState {
 @Composable
 fun rememberPredictiveBackState(
     enabled: Boolean,
+    resetKey: Any? = Unit,
     onBack: () -> Unit
 ): PredictiveBackState {
     val state = remember { PredictiveBackState() }
     val currentOnBack by rememberUpdatedState(onBack)
 
-    LaunchedEffect(enabled) {
+    LaunchedEffect(enabled, resetKey) {
         if (!enabled && !state.isCommitting) {
+            if (state.isDismissedByGesture && coroutineContext[MonotonicFrameClock] != null) {
+                // 等待当前帧退出过渡完成后再重置，避免 AnimatedVisibility/AnimatedContent
+                // 卸载前因 isDismissedByGesture 提前清零引发的回弹或闪回
+                withFrameNanos { }
+            }
+            if (!state.isActive && !state.isCommitting) {
+                state.reset()
+            }
+        } else if (enabled && state.isDismissedByGesture && !state.isCommitting) {
+            // 同一处理器在多级返回栈弹出后仍处于 enabled 或快速重新打开时，立即复位状态
             state.reset()
         }
     }
