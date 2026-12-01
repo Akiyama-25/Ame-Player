@@ -102,6 +102,15 @@ fun SearchScreen(
         detailStack = detailStack.dropLast(1)
     }
 
+    // 听歌识曲子页面状态（支持预见性返回并保留当前搜索现场）
+    var showRecognitionScreen by remember { mutableStateOf(false) }
+    val recognitionBackState = rememberPredictiveBackState(
+        enabled = showRecognitionScreen && detailStack.isEmpty(),
+        resetKey = showRecognitionScreen
+    ) {
+        showRecognitionScreen = false
+    }
+
     // 输入焦点与实时预览状态
     var isSearchFieldFocused by remember { mutableStateOf(false) }
     var livePreviewSongs by remember { mutableStateOf<List<PlayableMedia.Online>>(emptyList()) }
@@ -112,7 +121,7 @@ fun SearchScreen(
     var searchError by remember { mutableStateOf<String?>(null) }
     var hasSearched by remember { mutableStateOf(false) }
 
-    val isInputInProgress = detailStack.isEmpty() && isSearchFieldFocused && !hasSearched
+    val isInputInProgress = detailStack.isEmpty() && ((isSearchFieldFocused && !hasSearched) || showRecognitionScreen)
     LaunchedEffect(isInputInProgress) {
         onInputProgressChanged(isInputInProgress)
     }
@@ -387,7 +396,9 @@ fun SearchScreen(
                             Text(
                                 "搜索歌曲、专辑、歌手、歌词...",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         },
                         leadingIcon = {
@@ -409,6 +420,21 @@ fun SearchScreen(
                                     categoryLyrics = emptyList()
                                 }) {
                                     Icon(Icons.Rounded.Close, contentDescription = "清空")
+                                }
+                            } else {
+                                IconButton(
+                                    onClick = {
+                                        keyboardController?.hide()
+                                        focusManager.clearFocus()
+                                        showRecognitionScreen = true
+                                    },
+                                    modifier = Modifier.testTag("search_recognition_topbar_btn")
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.GraphicEq,
+                                        contentDescription = "听歌识曲",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
                                 }
                             }
                         },
@@ -984,30 +1010,135 @@ fun SearchScreen(
                     }
                 }
             } else {
-                Box(
+                Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(32.dp),
-                    contentAlignment = Alignment.Center
+                        .padding(horizontal = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    // 听歌识曲功能入口卡片（与搜索页及全应用 Material 3 卡片风格统一）
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp)
+                            .testTag("search_recognition_entry_card")
+                            .clickable {
+                                keyboardController?.hide()
+                                focusManager.clearFocus()
+                                showRecognitionScreen = true
+                            },
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        )
                     ) {
-                        Icon(
-                            Icons.Rounded.Cloud,
-                            contentDescription = null,
-                            modifier = Modifier.size(48.dp),
-                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
-                        )
-                        Text(
-                            "输入关键词搜索网易云千万在线曲库",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.GraphicEq,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "听歌识曲",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "环境音 · 设备内录 · 音视频 15 秒内自由裁剪识别",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(32.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Cloud,
+                                contentDescription = null,
+                                modifier = Modifier.size(48.dp),
+                                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                            )
+                            Text(
+                                "输入关键词搜索网易云千万在线曲库",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
+        }
+    }
+
+    // 听歌识曲全屏覆层（支持预见性返回，返回后无缝回到搜索页）
+    AnimatedVisibility(
+        visible = showRecognitionScreen,
+        enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
+        exit = if (recognitionBackState.isDismissedByGesture) {
+            ExitTransition.None
+        } else {
+            slideOutHorizontally(targetOffsetX = { it }) + fadeOut()
+        },
+        modifier = Modifier.fillMaxSize()
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier
+                .fillMaxSize()
+                .predictiveBackForeground(state = recognitionBackState, pullDownDp = 12f)
+        ) {
+            AudioRecognitionScreen(
+                playerState = playerState,
+                playerController = playerController,
+                ncmApi = ncmApi,
+                playlistManager = playlistManager,
+                onBack = { showRecognitionScreen = false },
+                onSongActionClick = onSongActionClick,
+                onSearchRecognizedSong = { title ->
+                    showRecognitionScreen = false
+                    searchQuery = title
+                    selectedCategory = SearchCategory.MIXED
+                    executeSearch(title, SearchCategory.MIXED, false)
+                }
+            )
         }
     }
 

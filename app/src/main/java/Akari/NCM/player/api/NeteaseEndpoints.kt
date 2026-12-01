@@ -72,5 +72,8 @@ internal object NeteaseEndpoints {
     const val URL_WEAPI_RECOMMEND_RESOURCE = "$HOST_DEFAULT/weapi/v1/discovery/recommend/resource"
     const val URL_WEAPI_TOP_PLAYLIST_HIGHQUALITY = "$HOST_DEFAULT/weapi/playlist/highquality/list"
 
+    // Audio recognition (Shazam v2 audio fingerprint match)
+    const val URL_AUDIO_MATCH = "$HOST_SERVICE/api/music/audio/match"
+
     const val QR_LOGIN_URL_PREFIX = "https://music.163.com/login?codekey="
 }

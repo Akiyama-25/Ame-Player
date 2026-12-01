@@ -2599,6 +2599,141 @@ data class NcmPlaylistDetailResult(
         }
     }
 
+    /**
+     * 听歌识曲：将客户端本地生成的音频指纹直接 POST 至网易云官方匹配接口（无需登录、无需代理）。
+     *
+     * @param rawData Base64 编码的压缩加密声纹字符串
+     * @param durationSec 匹配服务端合法时长桶（2 / 3 / 4 / 6 / 9 / 12 / 15）
+     * @param sessionId 会话标识（默认随机 UUID）
+     * @param times 请求序号
+     */
+    suspend fun recognizeAudio(
+        rawData: String,
+        durationSec: Int,
+        sessionId: String = java.util.UUID.randomUUID().toString(),
+        times: Int = 2
+    ): Akari.NCM.player.core.recognition.AudioMatchApiResult {
+        val safeDuration = durationSec.coerceIn(2, 15)
+        val encodedForm = buildString {
+            append("sessionId=").append(java.net.URLEncoder.encode(sessionId, "UTF-8"))
+            append("&algorithmCode=shazam_v2")
+            append("&duration=").append(safeDuration)
+            append("&rawdata=").append(java.net.URLEncoder.encode(rawData, "UTF-8"))
+            append("&times=").append(times)
+            append("&decrypt=1")
+        }
+        return try {
+            val response = client.post(NeteaseEndpoints.URL_AUDIO_MATCH) {
+                header("Accept", "*/*")
+                header("Accept-Language", "zh-CN,zh-TW;q=0.9,zh;q=0.8")
+                header("Cache-Control", "no-cache")
+                header("Pragma", "no-cache")
+                header("Origin", "chrome-extension://pgphbbekcgpfaekhcbjamjjkegcclhhd")
+                header(
+                    "User-Agent",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                )
+                contentType(ContentType.Application.FormUrlEncoded.withCharset(Charsets.UTF_8))
+                setBody(encodedForm)
+            }
+            val statusCode = response.status.value
+            val body = response.bodyAsText()
+            val parsed = parseAudioMatchResponse(body, statusCode)
+            AppLogger.i(
+                "AME_AUDIO_MATCH",
+                "audio/match http=$statusCode code=${parsed.apiCode} duration=${safeDuration}s times=$times matches=${parsed.matches.size} msg=${parsed.message.orEmpty()}"
+            )
+
+            // 补全缺失的封面 URL（部分 audio/match 响应不含完整专辑封面）
+            val enrichedMatches = if (parsed.matches.any { it.song.coverUrl.isNullOrBlank() }) {
+                val missingIds = parsed.matches
+                    .filter { it.song.coverUrl.isNullOrBlank() }
+                    .map { it.song.id }
+                    .distinct()
+                val detailsMap = runCatching { getSongDetails(missingIds) }
+                    .getOrDefault(emptyList())
+                    .associateBy { it.id }
+                parsed.matches.map { match ->
+                    val detail = detailsMap[match.song.id]
+                    if (detail != null) {
+                        match.copy(
+                            song = match.song.copy(
+                                coverUrl = detail.coverUrl ?: match.song.coverUrl,
+                                album = detail.album.ifBlank { match.song.album },
+                                albumId = if (detail.albumId != 0L) detail.albumId else match.song.albumId,
+                                durationMs = if (detail.durationMs > 0L) detail.durationMs else match.song.durationMs,
+                                transName = detail.transName ?: match.song.transName,
+                                alias = detail.alias ?: match.song.alias
+                            )
+                        )
+                    } else {
+                        match
+                    }
+                }
+            } else {
+                parsed.matches
+            }
+            parsed.copy(matches = enrichedMatches)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            AppLogger.e("AME_AUDIO_MATCH", "audio/match request failed (duration=${safeDuration}s)", e)
+            Akari.NCM.player.core.recognition.AudioMatchApiResult(
+                matches = emptyList(),
+                httpStatus = -1,
+                apiCode = -1,
+                message = e.message ?: "网络请求失败"
+            )
+        }
+    }
+
+    internal fun parseAudioMatchResponse(
+        body: String,
+        httpStatus: Int
+    ): Akari.NCM.player.core.recognition.AudioMatchApiResult {
+        return try {
+            val root = Json.parseToJsonElement(body).asJsonObjectOrNull
+                ?: return Akari.NCM.player.core.recognition.AudioMatchApiResult(
+                    httpStatus = httpStatus,
+                    apiCode = -1,
+                    message = "响应格式异常 (HTTP $httpStatus)"
+                )
+            val code = root["code"]?.jsonPrimitive?.intOrNull ?: httpStatus
+            val msg = root["message"]?.jsonPrimitive?.contentOrNull
+                ?: root["msg"]?.jsonPrimitive?.contentOrNull
+            val resultArray = root["data"]?.asJsonObjectOrNull?.get("result")?.jsonArray
+                ?: emptyList()
+            val matches = resultArray.mapNotNull { el ->
+                val obj = el.asJsonObjectOrNull ?: return@mapNotNull null
+                val songObj = obj["song"]?.asJsonObjectOrNull ?: return@mapNotNull null
+                val parsedSong = parseSong(songObj) ?: return@mapNotNull null
+                val normalizedSong = parsedSong.coverUrl
+                    ?.takeIf { it.startsWith("http://") }
+                    ?.let { parsedSong.copy(coverUrl = it.replaceFirst("http://", "https://")) }
+                    ?: parsedSong
+                val startTimeMs = obj["startTime"]?.jsonPrimitive?.longOrNull ?: 0L
+                val score = obj["score"]?.jsonPrimitive?.doubleOrNull
+                Akari.NCM.player.core.recognition.RecognizedSongMatch(
+                    song = normalizedSong,
+                    startTimeMs = startTimeMs,
+                    score = score
+                )
+            }
+            Akari.NCM.player.core.recognition.AudioMatchApiResult(
+                matches = matches,
+                httpStatus = httpStatus,
+                apiCode = code,
+                message = msg
+            )
+        } catch (e: Exception) {
+            AppLogger.w("AME_AUDIO_MATCH", "parseAudioMatchResponse failed: ${e.message}")
+            Akari.NCM.player.core.recognition.AudioMatchApiResult(
+                httpStatus = httpStatus,
+                apiCode = -1,
+                message = "解析识别结果失败: ${e.message}"
+            )
+        }
+    }
+
     private fun parseSong(json: JsonObject?, matchedLyric: String? = null): PlayableMedia.Online? {
         if (json == null) return null
         return try {
