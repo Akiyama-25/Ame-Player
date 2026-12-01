@@ -180,7 +180,7 @@ cd Ame-Player
 ./gradle-9-bin/gradle-9.5.0/bin/gradle.bat assembleRelease -PcustomApplicationId=com.apple.android.music
 ```
 
-> **提示**：GitHub Actions 工作流（`.github/workflows/build-signed-apk.yml` 与 `release-signed-apk.yml`）依赖仓库配置的签名 Secrets，且运行在 [Instabox](instabox.sh) 上。在 Fork 仓库中构建请自行配置签名变量或使用未签名构建。
+> **提示**：GitHub Actions 工作流（`.github/workflows/build-signed-apk.yml` 与 `release-signed-apk.yml`）运行在 GitHub Actions 托管环境（`ubuntu-latest`）上，并依赖仓库配置的签名 Secrets。在 Fork 仓库中构建请自行配置签名变量或使用未签名构建。
 
 ---
 

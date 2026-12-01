@@ -14,29 +14,9 @@ permissions:
   contents: read
 
 jobs:
-  wake-runner:
-    name: Wake InstaBox Runner
-    runs-on: ubuntu-latest
-    steps:
-      - name: Wake runami machine via InstaBox API
-        continue-on-error: true
-        env:
-          INSTABOX_API_KEY: ${{ secrets.INSTABOX_API_KEY }}
-        run: |
-          if [ -n "$INSTABOX_API_KEY" ]; then
-            echo ">>> Sending wake request to InstaBox for runami (m_agqzg6p6up64vdycn4j2n4kpyu)..."
-            curl -s -X POST "https://api.instabox.sh/v1/machines/m_agqzg6p6up64vdycn4j2n4kpyu/wake" \
-              -H "Authorization: Bearer $INSTABOX_API_KEY" || true
-            echo ">>> Waiting 12s for runner daemon to connect..."
-            sleep 12
-          else
-            echo "INSTABOX_API_KEY is not set, skipping wake."
-          fi
-
   build:
     name: Build and test release variant
-    needs: wake-runner
-    runs-on: [self-hosted, android-builder]
+    runs-on: ubuntu-latest
     env:
       AME_BUILD_CHANNEL: action
       AME_GIT_BRANCH: ${{ github.head_ref || github.ref_name }}
@@ -180,7 +160,7 @@ jobs:
     name: Sign and verify APK
     needs: build
     if: github.event_name != 'pull_request'
-    runs-on: [self-hosted, android-builder]
+    runs-on: ubuntu-latest
     steps:
       - name: Download unsigned APK
         uses: actions/download-artifact@v4
@@ -342,37 +322,3 @@ jobs:
       - name: Remove temporary keystore
         if: always()
         run: rm -f "${{ runner.temp }}/ame-player-signing.p12"
-
-  cleanup-cache:
-    name: Clean up InstaBox build cache
-    needs: [build, sign]
-    if: always()
-    runs-on: [self-hosted, android-builder]
-    steps:
-      - name: Clean build caches and temporary workspace outputs
-        continue-on-error: true
-        run: |
-          echo ">>> Disk usage before cleanup:"
-          df -h . "$HOME" || true
-          rm -rf \
-            "$GITHUB_WORKSPACE/.gradle" \
-            "$GITHUB_WORKSPACE/build" \
-            "$GITHUB_WORKSPACE"/*/build \
-            "$GITHUB_WORKSPACE/build-outputs" \
-            "$GITHUB_WORKSPACE/dist" \
-            "$GITHUB_WORKSPACE/unsigned" \
-            "$GITHUB_WORKSPACE/signed" \
-            "$HOME/.gradle/caches/build-cache-"* \
-            "$HOME/.gradle/caches/transforms-"* \
-            "$HOME/.gradle/caches/journal-"* \
-            "$HOME/.gradle/caches/8."* \
-            "$HOME/.gradle/caches/9."* \
-            "$HOME/.gradle/daemon" \
-            "$HOME/.gradle/tmp" \
-            "$HOME/.android/build-cache" \
-            "${TMPDIR:-/tmp}"/gradle* \
-            "${TMPDIR:-/tmp}"/kotlin* \
-            "$RUNNER_TEMP/"* \
-            /tmp/gradle* /tmp/kotlin* /tmp/sdk.log 2>/dev/null || true
-          echo ">>> Disk usage after cleanup:"
-          df -h . "$HOME" || true
