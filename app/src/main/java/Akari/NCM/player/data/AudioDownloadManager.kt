@@ -390,9 +390,9 @@ class AudioDownloadManager(
             val target = _downloadedTracks.value.firstOrNull { it.songId == songId } ?: return false
             deleteRecordFile(target)
             val updated = _downloadedTracks.value.filterNot { it.songId == songId }
-            _downloadedTracks.value = updated
             saveRecordsLocked(updated)
             syncDownloadedPlaylist(updated)
+            _downloadedTracks.value = updated
             removeTask(songId)
             return true
         }
@@ -655,9 +655,9 @@ class AudioDownloadManager(
     private fun upsertRecord(record: DownloadedTrackRecord) {
         synchronized(recordsLock) {
             val updated = listOf(record) + _downloadedTracks.value.filterNot { it.songId == record.songId }
-            _downloadedTracks.value = updated
             saveRecordsLocked(updated)
             syncDownloadedPlaylist(updated)
+            _downloadedTracks.value = updated
         }
     }
 
