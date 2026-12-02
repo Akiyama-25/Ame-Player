@@ -19,6 +19,8 @@ import Akari.NCM.player.core.UsbDeviceDetails
 import Akari.NCM.player.core.UserProfile
 import Akari.NCM.player.core.VipTier
 import Akari.NCM.player.core.loudness.LoudnessNormalizationState
+import Akari.NCM.player.ui.component.PLAYER_BLUR_BG_TRANSITION_MS
+import Akari.NCM.player.ui.component.PlayerBackgroundLayer
 import Akari.NCM.player.ui.component.pickInitialDownloadQuality
 import Akari.NCM.player.ui.screen.PlayerScreen
 import Akari.NCM.player.ui.screen.SettingsScreen
@@ -32,6 +34,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
@@ -85,6 +88,8 @@ private class FakeDownloadTestPlayer(
     override val loudnessState = MutableStateFlow(LoudnessNormalizationState())
     override val playlistSourceType = MutableStateFlow(PlaylistSourceType.ONLINE)
 
+    val switchedQualities = CopyOnWriteArrayList<QualityLevel>()
+
     override fun load(media: PlayableMedia) {}
     override fun loadPlaylist(items: List<PlayableMedia>, startIndex: Int, sourceType: PlaylistSourceType) {}
     override fun play() {}
@@ -98,6 +103,9 @@ private class FakeDownloadTestPlayer(
     override fun toggleShuffle() {}
     override fun setVolume(volume: Float) {}
     override fun setUsbExclusiveMode(enabled: Boolean) {}
+    override fun switchCurrentTrackQuality(quality: QualityLevel) {
+        switchedQualities.add(quality)
+    }
     override fun insertAsNext(media: PlayableMedia) {}
     override fun clearUrlCache() {}
     override fun release() {}
@@ -250,8 +258,28 @@ class DownloadAndQualityDisplayTest {
 
         // VIP clamping applies independently to download quality
         sessionManager.saveDownloadQualityLevel(QualityLevel.JYMASTER)
-        assertEquals(QualityLevel.HIRES, sessionManager.getEffectiveDownloadQualityLevel())
+        assertEquals(QualityLevel.JYEFFECT, sessionManager.getEffectiveDownloadQualityLevel())
         assertEquals(QualityLevel.STANDARD, sessionManager.getEffectiveQualityLevel())
+
+        // Wi-Fi / Mobile Data playback quality isolation does NOT affect default download quality
+        assertFalse(sessionManager.isNetworkQualityIsolationEnabled())
+        sessionManager.setNetworkQualityIsolationEnabled(true)
+        sessionManager.saveWifiQualityLevel(QualityLevel.HIRES)
+        sessionManager.saveCellularQualityLevel(QualityLevel.STANDARD)
+        assertEquals(QualityLevel.HIRES, sessionManager.getEffectiveQualityLevel(isWifi = true))
+        assertEquals(QualityLevel.STANDARD, sessionManager.getEffectiveQualityLevel(isWifi = false))
+        assertEquals(QualityLevel.JYEFFECT, sessionManager.getEffectiveDownloadQualityLevel())
+
+        // Updating active playback quality on cellular updates cellular only
+        sessionManager.saveActivePlaybackQualityLevel(QualityLevel.LOSSLESS, isWifi = false)
+        assertEquals(QualityLevel.LOSSLESS, sessionManager.getCellularQualityLevel())
+        assertEquals(QualityLevel.HIRES, sessionManager.getWifiQualityLevel())
+        assertEquals(QualityLevel.JYMASTER, sessionManager.getDownloadQualityLevel())
+
+        // Special quality fallback target preference persists and validates allowed options
+        assertEquals(QualityLevel.HIRES, sessionManager.getSpecialQualityFallbackTarget())
+        sessionManager.saveSpecialQualityFallbackTarget(QualityLevel.LOSSLESS)
+        assertEquals(QualityLevel.LOSSLESS, sessionManager.getSpecialQualityFallbackTarget())
 
         // Persisting toggles works across manager instances
         sessionManager.setAutoDownloadOnFavoriteEnabled(true)
@@ -266,6 +294,10 @@ class DownloadAndQualityDisplayTest {
         val reloaded = UserSessionManager(context)
         assertTrue(reloaded.isAutoDownloadOnFavoriteEnabled())
         assertFalse(reloaded.isAutoDownloadWifiOnlyEnabled())
+        assertTrue(reloaded.isNetworkQualityIsolationEnabled())
+        assertEquals(QualityLevel.HIRES, reloaded.getWifiQualityLevel())
+        assertEquals(QualityLevel.LOSSLESS, reloaded.getCellularQualityLevel())
+        assertEquals(QualityLevel.LOSSLESS, reloaded.getSpecialQualityFallbackTarget())
         assertEquals(QualityLevel.JYMASTER, reloaded.getDownloadQualityLevel())
         assertEquals(QualityLevel.STANDARD, reloaded.getQualityLevel())
         assertEquals("/storage/emulated/0/Music/AmeCustom/", reloaded.getDownloadPath())
@@ -603,6 +635,7 @@ class DownloadAndQualityDisplayTest {
                 "h": {"br": 320000, "size": 7800000, "sr": 44100},
                 "sq": {"br": 950000, "size": 24000000, "sr": 44100},
                 "hr": {"br": 2304000, "size": 61000000, "sr": 96000},
+                "vi": {"br": 1920000, "size": 52000000, "sr": 48000},
                 "db": null,
                 "sk": {"br": 0, "size": 0, "sr": 0},
                 "jm": {"br": 3800000, "size": 115000000, "sr": 192000}
@@ -610,13 +643,15 @@ class DownloadAndQualityDisplayTest {
             }
         """.trimIndent()
         val parsed = NcmApi.parseAvailableQualitiesFromMusicDetailJson(musicDetailJson)
+        // Special qualities first (VIVID), followed by normal qualities ordered high-to-low
         assertEquals(
             listOf(
-                QualityLevel.STANDARD,
-                QualityLevel.EXHIGH,
-                QualityLevel.LOSSLESS,
+                QualityLevel.VIVID,
+                QualityLevel.JYMASTER,
                 QualityLevel.HIRES,
-                QualityLevel.JYMASTER
+                QualityLevel.LOSSLESS,
+                QualityLevel.EXHIGH,
+                QualityLevel.STANDARD
             ),
             parsed.map { it.quality }
         )
@@ -636,14 +671,14 @@ class DownloadAndQualityDisplayTest {
             }
         """.trimIndent()
         val fallbackParsed = NcmApi.parseAvailableQualitiesFromSongDetailJson(songDetailJson)
-        assertEquals(listOf(QualityLevel.STANDARD, QualityLevel.EXHIGH), fallbackParsed.map { it.quality })
+        assertEquals(listOf(QualityLevel.EXHIGH, QualityLevel.STANDARD), fallbackParsed.map { it.quality })
 
-        // VIP user prefers JYMASTER (SVIP only) -> falls back to highest unlocked available (HIRES)
+        // VIP user prefers JYMASTER (SVIP only) -> falls back to highest unlocked available (HIRES, since JYEFFECT absent)
         assertEquals(
             QualityLevel.HIRES,
             pickInitialDownloadQuality(parsed, preferredDefault = QualityLevel.JYMASTER, userVipTier = VipTier.VIP)
         )
-        // Free user (VipTier.NONE) prefers LOSSLESS (VIP) with STANDARD & EXHIGH available -> falls back to EXHIGH (highest unlocked)
+        // Free user (VipTier.NONE) prefers LOSSLESS (VIP) with EXHIGH & STANDARD available -> falls back to EXHIGH (highest unlocked)
         assertEquals(
             QualityLevel.EXHIGH,
             pickInitialDownloadQuality(fallbackParsed, preferredDefault = QualityLevel.LOSSLESS, userVipTier = VipTier.NONE)
@@ -760,7 +795,7 @@ class DownloadAndQualityDisplayTest {
         composeTestRule.onNodeWithTag("setting_download_quality").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("选择默认下载音质").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("quality_option_lossless").performClick()
+        composeTestRule.onNodeWithTag("quality_option_lossless").performScrollTo().performClick()
         composeTestRule.waitForIdle()
 
         assertEquals(QualityLevel.LOSSLESS, sessionManager.getDownloadQualityLevel())
@@ -774,6 +809,260 @@ class DownloadAndQualityDisplayTest {
         composeTestRule.onNodeWithTag("btn_save_download_path").performClick()
         composeTestRule.waitForIdle()
         assertEquals(UserSessionManager.DEFAULT_DOWNLOAD_PATH, sessionManager.getDownloadPath())
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h1600dp")
+    fun testPlayerScreen_progressQualityBadgeControl_showsDownloadedMarkerAndSwitchesQuality() = runBlocking {
+        sessionManager.saveCookie("MUSIC_U=test_svip_cookie;")
+        sessionManager.saveUserProfile(UserProfile(userId = 50L, nickname = "SvipUser", vipType = 11, isSvip = true))
+        sessionManager.saveQualityLevel(QualityLevel.HIRES)
+        sessionManager.saveDownloadQualityLevel(QualityLevel.JYMASTER)
+
+        // Pre-download track 7001 at LOSSLESS quality so "已下载" badge must appear on LOSSLESS option
+        val srcFile = File(context.cacheDir, "mock_dl_lossless.flac").apply {
+            writeBytes(buildSyntheticFlacBytes(sampleRate = 44100, channels = 2, bitsPerSample = 16, totalSamples = 44100L * 60L))
+        }
+        val downloadManager = AudioDownloadManager(
+            context = context,
+            ncmApi = ncmApi,
+            sessionManager = sessionManager,
+            playlistManager = playlistManager,
+            downloadsDirOverride = downloadsDir,
+            songUrlResolver = { _, q ->
+                ResolvedSongUrl(
+                    url = Uri.fromFile(srcFile).toString(),
+                    formatType = "flac",
+                    level = q.value,
+                    size = srcFile.length(),
+                    isFreeTrial = false
+                )
+            }
+        )
+        val onlineTrack = PlayableMedia.Online(
+            id = "7001",
+            title = "Switchable Quality Song",
+            artist = "Ame",
+            album = "Album",
+            durationMs = 200_000L
+        )
+        assertTrue(downloadManager.downloadSongBlocking(onlineTrack, QualityLevel.LOSSLESS).isSuccess)
+        assertEquals(setOf(QualityLevel.LOSSLESS), downloadManager.getDownloadedQualityLevels(onlineTrack.id))
+
+        val controller = FakeDownloadTestPlayer(
+            track = onlineTrack,
+            formatInfo = AudioFormatInfo(
+                bitrateKbps = 2304,
+                sampleRateHz = 96000,
+                bitDepthBits = 24,
+                mimeType = "audio/flac",
+                qualityLevel = "hires"
+            )
+        )
+
+        composeTestRule.setContent {
+            PlayerScreen(
+                playerState = controller,
+                playerController = controller,
+                ncmApi = ncmApi,
+                playlistManager = playlistManager,
+                sessionManager = sessionManager,
+                audioDownloadManager = downloadManager,
+                availableQualitiesProvider = {
+                    // Intentionally pass unsorted list to confirm dialog sorts special first, normal high-to-low
+                    listOf(
+                        AvailableSongQuality(QualityLevel.STANDARD, bitrateBps = 128_000, sampleRateHz = 44100, fileSizeBytes = 3_200_000L),
+                        AvailableSongQuality(QualityLevel.LOSSLESS, bitrateBps = 950_000, sampleRateHz = 44100, fileSizeBytes = 25_000_000L),
+                        AvailableSongQuality(QualityLevel.HIRES, bitrateBps = 2_304_000, sampleRateHz = 96000, fileSizeBytes = 62_000_000L),
+                        AvailableSongQuality(QualityLevel.DOLBY, bitrateBps = 768_000, sampleRateHz = 48000, fileSizeBytes = 20_000_000L)
+                    )
+                },
+                onBackClick = {},
+                onAddToPlaylistClick = {},
+                onToggleQueueClick = {}
+            )
+        }
+
+        // Click progress bar quality badge -> opens PlaybackQualitySelectionDialog
+        composeTestRule.onNodeWithTag("player_progress_quality_badge").assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("playback_quality_dialog").assertIsDisplayed()
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            composeTestRule.onAllNodesWithTag("playback_quality_option_lossless").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Verify ordering: DOLBY (special) sits above HIRES (normal high), which sits above LOSSLESS
+        val dolbyBounds = composeTestRule.onNodeWithTag("playback_quality_option_dolby").fetchSemanticsNode().boundsInRoot
+        val hiresBounds = composeTestRule.onNodeWithTag("playback_quality_option_hires").fetchSemanticsNode().boundsInRoot
+        val losslessBounds = composeTestRule.onNodeWithTag("playback_quality_option_lossless").fetchSemanticsNode().boundsInRoot
+        assertTrue("Special quality DOLBY should sit above normal HIRES", dolbyBounds.top < hiresBounds.top)
+        assertTrue("Higher normal quality HIRES should sit above LOSSLESS", hiresBounds.top < losslessBounds.top)
+
+        // Verify "当前" marker on HIRES and "已下载" extra marker on LOSSLESS
+        composeTestRule.onNodeWithTag("playback_quality_current_badge_hires", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("playback_quality_downloaded_badge_lossless", useUnmergedTree = true).assertIsDisplayed()
+
+        // Switch to LOSSLESS -> calls switchCurrentTrackQuality, updates default playback quality, leaves download quality untouched
+        composeTestRule.onNodeWithTag("playback_quality_option_lossless").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("btn_confirm_playback_quality").performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals(listOf(QualityLevel.LOSSLESS), controller.switchedQualities.toList())
+        assertEquals(QualityLevel.LOSSLESS, sessionManager.getQualityLevel())
+        assertEquals(QualityLevel.JYMASTER, sessionManager.getDownloadQualityLevel())
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h1600dp")
+    fun testDownloadQualityDialog_marksAlreadyDownloadedQuality() = runBlocking {
+        sessionManager.saveCookie("MUSIC_U=test_vip_cookie;")
+        sessionManager.saveUserProfile(UserProfile(userId = 51L, nickname = "VipUser", vipType = 11, isSvip = false))
+
+        val srcFile = File(context.cacheDir, "mock_dl_hires_badge.flac").apply {
+            writeBytes(buildSyntheticFlacBytes(sampleRate = 96000, channels = 2, bitsPerSample = 24, totalSamples = 96000L * 60L))
+        }
+        val downloadManager = AudioDownloadManager(
+            context = context,
+            ncmApi = ncmApi,
+            sessionManager = sessionManager,
+            playlistManager = playlistManager,
+            downloadsDirOverride = downloadsDir,
+            songUrlResolver = { _, q ->
+                ResolvedSongUrl(
+                    url = Uri.fromFile(srcFile).toString(),
+                    formatType = "flac",
+                    level = q.value,
+                    size = srcFile.length(),
+                    isFreeTrial = false
+                )
+            }
+        )
+        val onlineTrack = PlayableMedia.Online(
+            id = "7002",
+            title = "Downloaded Badge Track",
+            artist = "Ame",
+            album = "Album",
+            durationMs = 200_000L
+        )
+        assertTrue(downloadManager.downloadSongBlocking(onlineTrack, QualityLevel.HIRES).isSuccess)
+        val controller = FakeDownloadTestPlayer(onlineTrack)
+
+        composeTestRule.setContent {
+            PlayerScreen(
+                playerState = controller,
+                playerController = controller,
+                ncmApi = ncmApi,
+                playlistManager = playlistManager,
+                sessionManager = sessionManager,
+                audioDownloadManager = downloadManager,
+                availableQualitiesProvider = {
+                    listOf(
+                        AvailableSongQuality(QualityLevel.HIRES, bitrateBps = 2_304_000, sampleRateHz = 96000, fileSizeBytes = 62_000_000L),
+                        AvailableSongQuality(QualityLevel.LOSSLESS, bitrateBps = 950_000, sampleRateHz = 44100, fileSizeBytes = 25_000_000L)
+                    )
+                },
+                onBackClick = {},
+                onAddToPlaylistClick = {},
+                onToggleQueueClick = {}
+            )
+        }
+
+        composeTestRule.onNodeWithTag("btn_quick_functions").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("quick_card_download_audio").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            composeTestRule.onAllNodesWithTag("download_quality_option_hires").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("download_quality_downloaded_badge_hires", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("download_quality_downloaded_badge_lossless", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h3200dp")
+    fun testSettingsScreen_networkQualityIsolationAndSpecialFallbackSettings() {
+        sessionManager.saveCookie("MUSIC_U=test_svip_cookie;")
+        sessionManager.saveUserProfile(UserProfile(userId = 60L, nickname = "SvipUser", vipType = 11, isSvip = true))
+        sessionManager.saveDownloadQualityLevel(QualityLevel.JYMASTER)
+        val localFolderManager = LocalFolderManager(context, sessionManager, playlistManager, ncmApi)
+
+        composeTestRule.setContent {
+            SettingsScreen(
+                sessionManager = sessionManager,
+                ncmApi = ncmApi,
+                localFolderManager = localFolderManager,
+                onBack = {}
+            )
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("settings_category_playback").performClick()
+        composeTestRule.waitForIdle()
+
+        // Network isolation OFF initially -> unified playback quality item shown
+        composeTestRule.onNodeWithTag("switch_network_quality_isolation").assertIsOff()
+        composeTestRule.onNodeWithTag("setting_playback_quality").assertIsDisplayed()
+
+        // Enable Wi-Fi / Mobile Data isolation -> separate Wi-Fi & Cellular items shown
+        composeTestRule.onNodeWithTag("switch_network_quality_isolation").performClick()
+        composeTestRule.waitForIdle()
+        assertTrue(sessionManager.isNetworkQualityIsolationEnabled())
+        composeTestRule.onNodeWithTag("setting_wifi_playback_quality").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("setting_cellular_playback_quality").assertIsDisplayed()
+
+        // Pick Wi-Fi = HIRES
+        composeTestRule.onNodeWithTag("setting_wifi_playback_quality").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("quality_option_hires").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(QualityLevel.HIRES, sessionManager.getWifiQualityLevel())
+
+        // Pick Cellular = STANDARD
+        composeTestRule.onNodeWithTag("setting_cellular_playback_quality").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("quality_option_standard").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(QualityLevel.STANDARD, sessionManager.getCellularQualityLevel())
+
+        // Default download quality MUST remain completely unaffected
+        assertEquals(QualityLevel.JYMASTER, sessionManager.getDownloadQualityLevel())
+
+        // Configure Special Quality Fallback Target -> choose LOSSLESS
+        composeTestRule.onNodeWithTag("setting_special_quality_fallback").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("special_quality_fallback_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("special_fallback_option_lossless").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(QualityLevel.LOSSLESS, sessionManager.getSpecialQualityFallbackTarget())
+    }
+
+    @Test
+    fun testPlayerBackgroundLayer_blurCoverToggleTransitionsOver500ms() {
+        val blurEnabled = mutableStateOf(true)
+        val palette = buildPlayerExpressivePalette(
+            coverSeedColor = Color(0xFF4A90E2),
+            blurCoverBackground = true
+        )
+
+        composeTestRule.mainClock.autoAdvance = false
+        composeTestRule.setContent {
+            PlayerBackgroundLayer(
+                coverUrl = "https://example.com/cover.jpg",
+                blurCoverBg = blurEnabled.value,
+                palette = palette
+            )
+        }
+        composeTestRule.mainClock.advanceTimeByFrame()
+        composeTestRule.onNodeWithTag("player_blur_cover_overlay").assertExists()
+
+        // Toggle blurCoverBg OFF -> mid-way at 250ms (< 500ms) overlay must still be fading out
+        blurEnabled.value = false
+        composeTestRule.mainClock.advanceTimeBy(250L)
+        composeTestRule.onNodeWithTag("player_blur_cover_overlay").assertExists()
+
+        // After completing the full 500ms transition, overlay fades out cleanly
+        composeTestRule.mainClock.advanceTimeBy(PLAYER_BLUR_BG_TRANSITION_MS.toLong())
+        composeTestRule.onNodeWithTag("player_blur_cover_overlay").assertDoesNotExist()
     }
 
     // ── Synthetic binary audio header builders ──

@@ -6,6 +6,8 @@ import Akari.NCM.player.core.UserProfile
 import Akari.NCM.player.core.VipTier
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,11 +24,25 @@ class UserSessionManager @Inject constructor(
     private val prefs: SharedPreferences = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
+    internal var isWifiConnectedProvider: (() -> Boolean)? = null
+
     private val _cookieState = MutableStateFlow(getCookie())
     val cookieState: StateFlow<String> = _cookieState.asStateFlow()
 
     private val _qualityState = MutableStateFlow(getQualityLevel())
     val qualityState: StateFlow<QualityLevel> = _qualityState.asStateFlow()
+
+    private val _networkQualityIsolationState = MutableStateFlow(isNetworkQualityIsolationEnabled())
+    val networkQualityIsolationState: StateFlow<Boolean> = _networkQualityIsolationState.asStateFlow()
+
+    private val _wifiQualityState = MutableStateFlow(getWifiQualityLevel())
+    val wifiQualityState: StateFlow<QualityLevel> = _wifiQualityState.asStateFlow()
+
+    private val _cellularQualityState = MutableStateFlow(getCellularQualityLevel())
+    val cellularQualityState: StateFlow<QualityLevel> = _cellularQualityState.asStateFlow()
+
+    private val _specialQualityFallbackState = MutableStateFlow(getSpecialQualityFallbackTarget())
+    val specialQualityFallbackState: StateFlow<QualityLevel> = _specialQualityFallbackState.asStateFlow()
 
     private val _downloadQualityState = MutableStateFlow(getDownloadQualityLevel())
     val downloadQualityState: StateFlow<QualityLevel> = _downloadQualityState.asStateFlow()
@@ -85,18 +101,116 @@ class UserSessionManager @Inject constructor(
         return cookie.contains("MUSIC_U") || cookie.isNotBlank()
     }
 
+    fun isWifiConnected(): Boolean {
+        isWifiConnectedProvider?.let { return it.invoke() }
+        return runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return true
+            val activeNetwork = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(activeNetwork) ?: return false
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        }.getOrDefault(true)
+    }
+
     fun getQualityLevel(): QualityLevel {
         val value = prefs.getString(KEY_QUALITY, QualityLevel.EXHIGH.value) ?: QualityLevel.EXHIGH.value
         return QualityLevel.fromValue(value)
     }
 
-    fun getEffectiveQualityLevel(): QualityLevel {
-        return clampQualityByVipTier(getQualityLevel())
+    fun isNetworkQualityIsolationEnabled(): Boolean {
+        return prefs.getBoolean(KEY_NETWORK_QUALITY_ISOLATION, false)
+    }
+
+    fun setNetworkQualityIsolationEnabled(enabled: Boolean) {
+        val editor = prefs.edit().putBoolean(KEY_NETWORK_QUALITY_ISOLATION, enabled)
+        if (enabled && !prefs.contains(KEY_WIFI_QUALITY)) {
+            val currentUnified = getQualityLevel()
+            editor.putString(KEY_WIFI_QUALITY, currentUnified.value)
+            _wifiQualityState.value = currentUnified
+        }
+        editor.apply()
+        _networkQualityIsolationState.value = enabled
+    }
+
+    fun getWifiQualityLevel(): QualityLevel {
+        val raw = prefs.getString(KEY_WIFI_QUALITY, null)
+        return if (raw != null) QualityLevel.fromValue(raw) else getQualityLevel()
+    }
+
+    fun getEffectiveWifiQualityLevel(): QualityLevel {
+        return clampQualityByVipTier(getWifiQualityLevel())
+    }
+
+    fun saveWifiQualityLevel(level: QualityLevel) {
+        prefs.edit().putString(KEY_WIFI_QUALITY, level.value).apply()
+        _wifiQualityState.value = level
+    }
+
+    fun getCellularQualityLevel(): QualityLevel {
+        val raw = prefs.getString(KEY_CELLULAR_QUALITY, null)
+        return if (raw != null) QualityLevel.fromValue(raw) else QualityLevel.EXHIGH
+    }
+
+    fun getEffectiveCellularQualityLevel(): QualityLevel {
+        return clampQualityByVipTier(getCellularQualityLevel())
+    }
+
+    fun saveCellularQualityLevel(level: QualityLevel) {
+        prefs.edit().putString(KEY_CELLULAR_QUALITY, level.value).apply()
+        _cellularQualityState.value = level
+    }
+
+    fun getActivePlaybackQualityLevel(isWifi: Boolean = isWifiConnected()): QualityLevel {
+        return if (isNetworkQualityIsolationEnabled()) {
+            if (isWifi) getWifiQualityLevel() else getCellularQualityLevel()
+        } else {
+            getQualityLevel()
+        }
+    }
+
+    fun getEffectiveQualityLevel(isWifi: Boolean = isWifiConnected()): QualityLevel {
+        return clampQualityByVipTier(getActivePlaybackQualityLevel(isWifi))
     }
 
     fun saveQualityLevel(level: QualityLevel) {
         prefs.edit().putString(KEY_QUALITY, level.value).apply()
         _qualityState.value = level
+    }
+
+    /**
+     * 更新当前网络环境对应的默认播放音质（启用 Wi-Fi/移动数据隔离时仅更新当前网络侧，否则更新统一默认播放音质；绝不影响默认下载音质）。
+     */
+    fun saveActivePlaybackQualityLevel(level: QualityLevel, isWifi: Boolean = isWifiConnected()) {
+        if (isNetworkQualityIsolationEnabled()) {
+            if (isWifi) {
+                saveWifiQualityLevel(level)
+            } else {
+                saveCellularQualityLevel(level)
+            }
+        } else {
+            saveQualityLevel(level)
+        }
+    }
+
+    fun getSpecialQualityFallbackTarget(): QualityLevel {
+        val raw = prefs.getString(KEY_SPECIAL_QUALITY_FALLBACK, QualityLevel.DEFAULT_SPECIAL_FALLBACK.value)
+        val parsed = QualityLevel.fromValueOrNull(raw)
+        return if (parsed != null && parsed in QualityLevel.SPECIAL_FALLBACK_OPTIONS) {
+            parsed
+        } else {
+            QualityLevel.DEFAULT_SPECIAL_FALLBACK
+        }
+    }
+
+    fun saveSpecialQualityFallbackTarget(level: QualityLevel) {
+        val normalized = if (level in QualityLevel.SPECIAL_FALLBACK_OPTIONS) {
+            level
+        } else {
+            QualityLevel.DEFAULT_SPECIAL_FALLBACK
+        }
+        prefs.edit().putString(KEY_SPECIAL_QUALITY_FALLBACK, normalized.value).apply()
+        _specialQualityFallbackState.value = normalized
     }
 
     fun getDownloadQualityLevel(): QualityLevel {
@@ -151,7 +265,7 @@ class UserSessionManager @Inject constructor(
         if (saved.requiredVipTier.level > vipTier.level) {
             return when (vipTier) {
                 VipTier.SVIP -> QualityLevel.JYMASTER
-                VipTier.VIP -> QualityLevel.HIRES
+                VipTier.VIP -> QualityLevel.JYEFFECT
                 VipTier.NONE -> QualityLevel.EXHIGH
             }
         }
@@ -207,6 +321,10 @@ class UserSessionManager @Inject constructor(
         private const val PREF_NAME = "ncm_user_session"
         private const val KEY_COOKIE = "user_cookie"
         private const val KEY_QUALITY = "preferred_quality"
+        private const val KEY_NETWORK_QUALITY_ISOLATION = "playback_network_quality_isolation"
+        private const val KEY_WIFI_QUALITY = "preferred_wifi_quality"
+        private const val KEY_CELLULAR_QUALITY = "preferred_cellular_quality"
+        private const val KEY_SPECIAL_QUALITY_FALLBACK = "special_quality_fallback_target"
         private const val KEY_DOWNLOAD_QUALITY = "preferred_download_quality"
         private const val KEY_AUTO_DOWNLOAD_ON_FAVORITE = "auto_download_on_favorite"
         private const val KEY_AUTO_DOWNLOAD_WIFI_ONLY = "auto_download_wifi_only"

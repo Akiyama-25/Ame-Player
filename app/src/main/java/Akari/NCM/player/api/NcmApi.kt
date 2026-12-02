@@ -528,9 +528,10 @@ class NcmApi @Inject constructor(
         quality: QualityLevel? = null
     ): ResolvedSongUrl? {
         val targetQuality = quality ?: sessionManager?.getEffectiveQualityLevel() ?: QualityLevel.EXHIGH
-        AppLogger.i("[AME_ONLINE_PLAY]", ">>> Requesting song URL for songId='${song.id}', title='${song.title}' (targetQuality=${targetQuality.value}, isDirectMode=$isDirectMode)")
+        val specialFallbackTarget = sessionManager?.getSpecialQualityFallbackTarget() ?: QualityLevel.DEFAULT_SPECIAL_FALLBACK
+        AppLogger.i("[AME_ONLINE_PLAY]", ">>> Requesting song URL for songId='${song.id}', title='${song.title}' (targetQuality=${targetQuality.value}, specialFallback=${specialFallbackTarget.value}, isDirectMode=$isDirectMode)")
 
-        val qualitiesToTry = qualityFallbackOrder(targetQuality)
+        val qualitiesToTry = qualityFallbackOrder(targetQuality, specialFallbackTarget)
 
         var trialFallbackUrl: ResolvedSongUrl? = null
 
@@ -538,19 +539,35 @@ class NcmApi @Inject constructor(
             for (q in qualitiesToTry) {
                 try {
                     val startTime = System.currentTimeMillis()
-                    // 仅无损及高规格音质传递 flac，有损规格声明 mp3
-                    val encodeType = if (q != QualityLevel.STANDARD && q != QualityLevel.EXHIGH) "flac" else "mp3"
+                    // 仅无损及高规格音质传递 flac，有损规格与 vivid 声明 mp3
+                    val encodeType = when (q) {
+                        QualityLevel.STANDARD, QualityLevel.EXHIGH, QualityLevel.VIVID -> "mp3"
+                        else -> "flac"
+                    }
                     val payload = buildJsonObject {
                         put("ids", "[${song.id}]")
                         put("level", q.value)
                         put("encodeType", encodeType)
+                        if (q == QualityLevel.SKY) {
+                            put("immerseType", "c51")
+                        }
                     }.toString()
-                    val body = directClient.postEapi(
-                        client,
-                        NeteaseEndpoints.URL_EAPI_SONG_URL,
-                        NeteaseEndpoints.PATH_EAPI_SONG_URL,
-                        payload
-                    )
+                    val body = if (q == QualityLevel.VIVID) {
+                        directClient.postEapi(
+                            client,
+                            NeteaseEndpoints.URL_EAPI_SONG_URL,
+                            NeteaseEndpoints.PATH_EAPI_SONG_URL,
+                            payload,
+                            cookieSuffix = NeteaseDirectClient.ANDROID_VIVID_COOKIE
+                        )
+                    } else {
+                        directClient.postEapi(
+                            client,
+                            NeteaseEndpoints.URL_EAPI_SONG_URL,
+                            NeteaseEndpoints.PATH_EAPI_SONG_URL,
+                            payload
+                        )
+                    }
                     val cost = System.currentTimeMillis() - startTime
                     val json = Json.parseToJsonElement(body).asJsonObjectOrNull
                     val data = json?.get("data")?.jsonArray?.firstOrNull()?.asJsonObjectOrNull
@@ -601,6 +618,9 @@ class NcmApi @Inject constructor(
                 val response = client.get("$baseUrl/song/url/v1") {
                     parameter("id", song.id)
                     parameter("level", q.value)
+                    if (q == QualityLevel.SKY) {
+                        parameter("immerseType", "c51")
+                    }
                 }
                 val cost = System.currentTimeMillis() - startTime
                 val body = response.bodyAsText()
@@ -730,7 +750,7 @@ class NcmApi @Inject constructor(
     suspend fun getSongQualityVd(songId: String, qualityLevel: String?): Float? {
         val idLong = songId.toLongOrNull() ?: return null
         val qLower = qualityLevel?.lowercase()
-        val needsHighSpecEndpoint = qLower in setOf("jymaster", "jyeffect", "sky", "dolby")
+        val needsHighSpecEndpoint = qLower in setOf("jymaster", "jyeffect", "vivid", "sky", "dolby")
 
         // 0. 优先尝试从已加载的歌曲详情缓存零延迟命中基础档位 vd (l/m/h/sq/hr)
         if (!needsHighSpecEndpoint) {
@@ -888,7 +908,7 @@ class NcmApi @Inject constructor(
         const val NETEASE_VD_REFERENCE_LUFS = -14.0f       // 实测 l/m/h/sq/hr/sk.vd 基准 (-14.0 LUFS)
 
         private val SCALED_1E4_VD_FIELDS = setOf("l", "m", "h", "sq", "hr")
-        private val REF_MINUS_18_VD_FIELDS = setOf("je", "jm", "db")
+        private val REF_MINUS_18_VD_FIELDS = setOf("je", "jm", "db", "vi")
 
         /**
          * 校验网易云返回的 gain / vd 是否有效（剔除 null、NaN、0、-0.0、-2.0E-4 等 |v| <= 0.001 占位值）
@@ -903,7 +923,7 @@ class NcmApi @Inject constructor(
          * 实测验证结果（rN Frums - ハテ -8.7/-8.3 LUFS, The truth that you leave -11.6 LUFS, Clair De Lune -22.6 LUFS）：
          * - 基础音质字段 (l/m/h/sq/hr)：网易云官方返回 1e-4 dB 缩放整型（如 -56512.0 = -5.6512 dB，+86800.0 = +8.6800 dB），
          *   基准响度为 -14.0 LUFS（integratedLufs = -14.0 - vd/10000）；兼容代理/测试传入的浮点 dB 小数（如 -4.15）。
-         * - 高规格字段 (je/jm/db)：网易云返回直接浮点 dB（如 jm.vd = -9.6721），基准响度为 -18.0 LUFS，
+         * - 高规格字段 (je/jm/db/vi)：网易云返回直接浮点 dB（如 jm.vd = -9.6721），基准响度为 -18.0 LUFS，
          *   统一折算为 -14.0 LUFS 基准（vdDbRef14 = rawDb + 4.0）以消除与基础档位之间的 4.0 dB 基准差。
          * - 沉浸环绕声字段 (sk)：返回直接浮点 dB，基准响度为 -14.0 LUFS。
          * - 严格过滤绝对值 <= 0.001 dB 的未扫描占位值（含 0 / -0.0 / -2.0E-4 / 整型 -2.0 等）。
@@ -930,7 +950,7 @@ class NcmApi @Inject constructor(
 
             if (kotlin.math.abs(rawDb) <= MIN_VALID_GAIN_OR_VD_DB) return null
 
-            // 将 -18.0 LUFS 基准的 je/jm/db 统一折算为 -14.0 LUFS 基准（-14 - (rawDb + 4) == -18 - rawDb）
+            // 将 -18.0 LUFS 基准的 je/jm/db/vi 统一折算为 -14.0 LUFS 基准（-14 - (rawDb + 4) == -18 - rawDb）
             val ref14Db = if (fieldLower != null && fieldLower in REF_MINUS_18_VD_FIELDS) {
                 rawDb + (NETEASE_VD_REFERENCE_LUFS - NETEASE_GAIN_REFERENCE_LUFS).toDouble()
             } else {
@@ -954,59 +974,48 @@ class NcmApi @Inject constructor(
         internal fun qualityFieldSearchOrder(qualityLevel: String?): List<String> {
             val primary = when (qualityLevel?.lowercase()) {
                 "jymaster" -> listOf("jm", "je", "hr", "sq", "h", "m", "l")
-                "jyeffect" -> listOf("je", "jm", "hr", "sq", "h", "m", "l")
-                "sky" -> listOf("sk", "hr", "sq", "h", "m", "l")
-                "dolby" -> listOf("db", "hr", "sq", "h", "m", "l")
+                "jyeffect" -> listOf("je", "hr", "sq", "h", "m", "l")
+                "vivid" -> listOf("vi", "sk", "je", "hr", "sq", "h", "m", "l")
+                "sky" -> listOf("sk", "je", "hr", "sq", "h", "m", "l")
+                "dolby" -> listOf("db", "vi", "sk", "je", "hr", "sq", "h", "m", "l")
                 "hires" -> listOf("hr", "sq", "h", "m", "l")
                 "lossless" -> listOf("sq", "hr", "h", "m", "l")
                 "exhigh" -> listOf("h", "sq", "m", "l")
                 "higher" -> listOf("m", "h", "l", "sq")
                 "standard" -> listOf("l", "m", "h", "sq")
-                else -> listOf("hr", "sq", "h", "m", "l", "je", "jm", "sk", "db")
+                else -> listOf("hr", "sq", "h", "m", "l", "je", "jm", "vi", "sk", "db")
             }
-            val all = listOf("jm", "je", "sk", "db", "hr", "sq", "h", "m", "l")
+            val all = listOf("jm", "je", "db", "vi", "sk", "hr", "sq", "h", "m", "l")
             return (primary + all).distinct()
         }
 
         /**
          * 计算指定音质的向下回退顺序：
-         * - 臻音全景音 (JYEFFECT)、杜比全景音 (DOLBY)、沉浸环绕音 (SKY) 均作为独立 SVIP 音质，
-         *   回退时直接从无损音质 (LOSSLESS) 开始向下回退；
-         * - 超清母带 (JYMASTER) 按 Hi-Res -> 无损 -> 极高 -> 标准 顺序回退。
+         * - 普通音质链路：超清母带 (JYMASTER) > 高清臻音 (JYEFFECT) > Hi-Res (HIRES) > 无损 (LOSSLESS) > 极高 (EXHIGH) > 标准 (STANDARD)
+         * - 特殊音质链路：杜比全景音 (DOLBY) > 臻音全景音 (VIVID) > 沉浸环绕音 (SKY)，
+         *   之后按用户设定的 [specialFallbackTarget]（高清臻音 / Hi-Res / 无损）接入普通链路继续向下回退。
          */
-        internal fun qualityFallbackOrder(targetQuality: QualityLevel): List<QualityLevel> {
-            return when (targetQuality) {
-                QualityLevel.JYMASTER -> listOf(
-                    QualityLevel.JYMASTER,
-                    QualityLevel.HIRES,
-                    QualityLevel.LOSSLESS,
-                    QualityLevel.EXHIGH,
-                    QualityLevel.STANDARD
-                )
-                QualityLevel.JYEFFECT,
-                QualityLevel.DOLBY,
-                QualityLevel.SKY -> listOf(
-                    targetQuality,
-                    QualityLevel.LOSSLESS,
-                    QualityLevel.EXHIGH,
-                    QualityLevel.STANDARD
-                )
-                QualityLevel.HIRES -> listOf(
-                    QualityLevel.HIRES,
-                    QualityLevel.LOSSLESS,
-                    QualityLevel.EXHIGH,
-                    QualityLevel.STANDARD
-                )
-                QualityLevel.LOSSLESS -> listOf(
-                    QualityLevel.LOSSLESS,
-                    QualityLevel.EXHIGH,
-                    QualityLevel.STANDARD
-                )
-                QualityLevel.EXHIGH -> listOf(
-                    QualityLevel.EXHIGH,
-                    QualityLevel.STANDARD
-                )
-                QualityLevel.STANDARD -> listOf(QualityLevel.STANDARD)
+        internal fun qualityFallbackOrder(
+            targetQuality: QualityLevel,
+            specialFallbackTarget: QualityLevel = QualityLevel.DEFAULT_SPECIAL_FALLBACK
+        ): List<QualityLevel> {
+            if (targetQuality.isSpecial) {
+                val specialStartIdx = QualityLevel.SPECIAL_CHAIN.indexOf(targetQuality).coerceAtLeast(0)
+                val specialPart = QualityLevel.SPECIAL_CHAIN.drop(specialStartIdx)
+                val effectiveNormalStart = if (specialFallbackTarget in QualityLevel.SPECIAL_FALLBACK_OPTIONS) {
+                    specialFallbackTarget
+                } else {
+                    QualityLevel.DEFAULT_SPECIAL_FALLBACK
+                }
+                val normalStartIdx = QualityLevel.NORMAL_CHAIN.indexOf(effectiveNormalStart).coerceAtLeast(0)
+                val normalPart = QualityLevel.NORMAL_CHAIN.drop(normalStartIdx)
+                return specialPart + normalPart
+            }
+            val normalIdx = QualityLevel.NORMAL_CHAIN.indexOf(targetQuality)
+            return if (normalIdx >= 0) {
+                QualityLevel.NORMAL_CHAIN.drop(normalIdx)
+            } else {
+                listOf(targetQuality)
             }
         }
 
@@ -1132,14 +1141,15 @@ class NcmApi @Inject constructor(
 
         private fun extractAvailableQualitiesFromObject(container: JsonObject): List<AvailableSongQuality> {
             val fieldToQuality = listOf(
-                "l" to QualityLevel.STANDARD,
-                "h" to QualityLevel.EXHIGH,
-                "sq" to QualityLevel.LOSSLESS,
-                "hr" to QualityLevel.HIRES,
-                "je" to QualityLevel.JYEFFECT,
                 "db" to QualityLevel.DOLBY,
+                "vi" to QualityLevel.VIVID,
                 "sk" to QualityLevel.SKY,
-                "jm" to QualityLevel.JYMASTER
+                "jm" to QualityLevel.JYMASTER,
+                "je" to QualityLevel.JYEFFECT,
+                "hr" to QualityLevel.HIRES,
+                "sq" to QualityLevel.LOSSLESS,
+                "h" to QualityLevel.EXHIGH,
+                "l" to QualityLevel.STANDARD
             )
             val result = mutableListOf<AvailableSongQuality>()
             for ((field, qualityLevel) in fieldToQuality) {

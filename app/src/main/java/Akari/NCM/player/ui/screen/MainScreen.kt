@@ -1481,6 +1481,8 @@ fun MainScreen(
     pendingDownloadSong?.let { songToDownload ->
         val userProfile by sessionManager.userProfileState.collectAsState()
         val defaultDownloadQuality by sessionManager.downloadQualityState.collectAsState()
+        val specialFallbackTarget by sessionManager.specialQualityFallbackState.collectAsState()
+        val downloadedTracks by audioDownloadManager.downloadedTracks.collectAsState()
         val userVipTier = if (sessionManager.isLoggedIn()) {
             userProfile?.vipTier ?: VipTier.NONE
         } else {
@@ -1489,11 +1491,16 @@ fun MainScreen(
         val effectiveDefaultDownloadQuality = remember(defaultDownloadQuality, userProfile, isLoggedIn) {
             sessionManager.getEffectiveDownloadQualityLevel()
         }
+        val downloadedQualities = remember(downloadedTracks, songToDownload.id) {
+            audioDownloadManager.getDownloadedQualityLevels(songToDownload.id)
+        }
         DownloadQualitySelectionDialog(
             song = songToDownload,
             defaultQuality = effectiveDefaultDownloadQuality,
             userVipTier = userVipTier,
             isAlreadyDownloaded = audioDownloadManager.isDownloaded(songToDownload.id),
+            downloadedQualities = downloadedQualities,
+            specialFallbackTarget = specialFallbackTarget,
             loadAvailableQualities = { ncmApi.getAvailableSongQualities(songToDownload.id) },
             onConfirmDownload = { chosenQuality ->
                 pendingDownloadSong = null

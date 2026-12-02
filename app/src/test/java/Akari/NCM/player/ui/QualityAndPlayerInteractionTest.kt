@@ -133,12 +133,31 @@ class QualityAndPlayerInteractionTest {
         assertEquals(QualityLevel.LOSSLESS.label, QualityLevel.displayLabelFor("lossless"))
         assertEquals(QualityLevel.HIRES.label, QualityLevel.displayLabelFor("HIRES"))
         assertEquals(QualityLevel.JYEFFECT.label, QualityLevel.displayLabelFor("jyeffect"))
+        assertEquals("高清臻音", QualityLevel.displayLabelFor("jyeffect"))
+        assertEquals(QualityLevel.VIVID.label, QualityLevel.displayLabelFor("vivid"))
+        assertEquals("臻音全景音", QualityLevel.displayLabelFor("vivid"))
         assertEquals(QualityLevel.JYMASTER.label, QualityLevel.displayLabelFor("jymaster"))
         assertEquals(QualityLevel.SKY.label, QualityLevel.displayLabelFor("sky"))
         assertEquals(QualityLevel.DOLBY.label, QualityLevel.displayLabelFor("dolby"))
         assertEquals("custom_raw", QualityLevel.displayLabelFor("custom_raw"))
         assertEquals(QualityLevel.EXHIGH.label, QualityLevel.displayLabelFor(null))
         assertEquals(QualityLevel.EXHIGH.label, QualityLevel.displayLabelFor("   "))
+
+        // Display ordering: special qualities on top, normal qualities ordered high-to-low
+        assertEquals(
+            listOf(
+                QualityLevel.DOLBY,
+                QualityLevel.VIVID,
+                QualityLevel.SKY,
+                QualityLevel.JYMASTER,
+                QualityLevel.JYEFFECT,
+                QualityLevel.HIRES,
+                QualityLevel.LOSSLESS,
+                QualityLevel.EXHIGH,
+                QualityLevel.STANDARD
+            ),
+            QualityLevel.DISPLAY_ORDERED
+        )
     }
 
     @Test
@@ -157,13 +176,20 @@ class QualityAndPlayerInteractionTest {
         // NetEase profile.vipType can be 110 even when SVIP (redplus) has expired; isSvip = false must remain VIP
         sessionManager.saveUserProfile(UserProfile(userId = 2L, nickname = "VipUser110", vipType = 110, isSvip = false, redVipLevel = 7))
         assertEquals(VipTier.VIP, sessionManager.getUserProfile()?.vipTier)
-        assertEquals(QualityLevel.HIRES, sessionManager.getEffectiveQualityLevel())
+        assertEquals(QualityLevel.JYEFFECT, sessionManager.getEffectiveQualityLevel())
 
-        // VIP account must NOT unlock any SVIP qualities (JYEFFECT, DOLBY, SKY, JYMASTER)
-        for (svipQuality in listOf(QualityLevel.JYEFFECT, QualityLevel.DOLBY, QualityLevel.SKY, QualityLevel.JYMASTER)) {
+        // VIP account unlocks JYEFFECT (高清臻音), HIRES, and LOSSLESS
+        for (vipQuality in listOf(QualityLevel.JYEFFECT, QualityLevel.HIRES, QualityLevel.LOSSLESS)) {
+            assertEquals(VipTier.VIP, vipQuality.requiredVipTier)
+            sessionManager.saveQualityLevel(vipQuality)
+            assertEquals(vipQuality, sessionManager.getEffectiveQualityLevel())
+        }
+
+        // VIP account must NOT unlock SVIP qualities (DOLBY, VIVID, SKY, JYMASTER)
+        for (svipQuality in listOf(QualityLevel.DOLBY, QualityLevel.VIVID, QualityLevel.SKY, QualityLevel.JYMASTER)) {
             assertEquals(VipTier.SVIP, svipQuality.requiredVipTier)
             sessionManager.saveQualityLevel(svipQuality)
-            assertEquals(QualityLevel.HIRES, sessionManager.getEffectiveQualityLevel())
+            assertEquals(QualityLevel.JYEFFECT, sessionManager.getEffectiveQualityLevel())
         }
 
         sessionManager.saveQualityLevel(QualityLevel.LOSSLESS)
@@ -171,29 +197,103 @@ class QualityAndPlayerInteractionTest {
 
         sessionManager.saveUserProfile(UserProfile(userId = 3L, nickname = "SvipUser", vipType = 11, isSvip = true, redVipLevel = 7))
         assertEquals(VipTier.SVIP, sessionManager.getUserProfile()?.vipTier)
-        for (svipQuality in listOf(QualityLevel.JYEFFECT, QualityLevel.DOLBY, QualityLevel.SKY, QualityLevel.JYMASTER)) {
+        for (svipQuality in listOf(QualityLevel.DOLBY, QualityLevel.VIVID, QualityLevel.SKY, QualityLevel.JYMASTER)) {
             sessionManager.saveQualityLevel(svipQuality)
             assertEquals(svipQuality, sessionManager.getEffectiveQualityLevel())
         }
     }
 
     @Test
-    fun testNcmApi_qualityFallbackOrder_startsFromLosslessForSpatialSvipQualities() {
+    fun testNcmApi_qualityFallbackOrder_normalAndConfigurableSpecialChains() {
+        // Normal chain: 超清母带 > 高清臻音 > Hi-Res > 无损 > 极高 > 标准
         assertEquals(
-            listOf(QualityLevel.JYEFFECT, QualityLevel.LOSSLESS, QualityLevel.EXHIGH, QualityLevel.STANDARD),
+            listOf(
+                QualityLevel.JYMASTER,
+                QualityLevel.JYEFFECT,
+                QualityLevel.HIRES,
+                QualityLevel.LOSSLESS,
+                QualityLevel.EXHIGH,
+                QualityLevel.STANDARD
+            ),
+            NcmApi.qualityFallbackOrder(QualityLevel.JYMASTER)
+        )
+        assertEquals(
+            listOf(
+                QualityLevel.JYEFFECT,
+                QualityLevel.HIRES,
+                QualityLevel.LOSSLESS,
+                QualityLevel.EXHIGH,
+                QualityLevel.STANDARD
+            ),
             NcmApi.qualityFallbackOrder(QualityLevel.JYEFFECT)
         )
         assertEquals(
-            listOf(QualityLevel.DOLBY, QualityLevel.LOSSLESS, QualityLevel.EXHIGH, QualityLevel.STANDARD),
-            NcmApi.qualityFallbackOrder(QualityLevel.DOLBY)
+            listOf(QualityLevel.HIRES, QualityLevel.LOSSLESS, QualityLevel.EXHIGH, QualityLevel.STANDARD),
+            NcmApi.qualityFallbackOrder(QualityLevel.HIRES)
         )
         assertEquals(
-            listOf(QualityLevel.SKY, QualityLevel.LOSSLESS, QualityLevel.EXHIGH, QualityLevel.STANDARD),
-            NcmApi.qualityFallbackOrder(QualityLevel.SKY)
+            listOf(QualityLevel.LOSSLESS, QualityLevel.EXHIGH, QualityLevel.STANDARD),
+            NcmApi.qualityFallbackOrder(QualityLevel.LOSSLESS)
         )
         assertEquals(
-            listOf(QualityLevel.JYMASTER, QualityLevel.HIRES, QualityLevel.LOSSLESS, QualityLevel.EXHIGH, QualityLevel.STANDARD),
-            NcmApi.qualityFallbackOrder(QualityLevel.JYMASTER)
+            listOf(QualityLevel.EXHIGH, QualityLevel.STANDARD),
+            NcmApi.qualityFallbackOrder(QualityLevel.EXHIGH)
+        )
+        assertEquals(
+            listOf(QualityLevel.STANDARD),
+            NcmApi.qualityFallbackOrder(QualityLevel.STANDARD)
+        )
+
+        // Special chain: 杜比全景音 > 臻音全景音 > 沉浸环绕音 + user-selected normal fallback start
+        // Example: DOLBY + Hi-Res -> 杜比全景音 > 臻音全景音 > 沉浸环绕音 > Hi-Res > 无损 > 极高 > 标准
+        assertEquals(
+            listOf(
+                QualityLevel.DOLBY,
+                QualityLevel.VIVID,
+                QualityLevel.SKY,
+                QualityLevel.HIRES,
+                QualityLevel.LOSSLESS,
+                QualityLevel.EXHIGH,
+                QualityLevel.STANDARD
+            ),
+            NcmApi.qualityFallbackOrder(QualityLevel.DOLBY, QualityLevel.HIRES)
+        )
+        // DOLBY + 高清臻音
+        assertEquals(
+            listOf(
+                QualityLevel.DOLBY,
+                QualityLevel.VIVID,
+                QualityLevel.SKY,
+                QualityLevel.JYEFFECT,
+                QualityLevel.HIRES,
+                QualityLevel.LOSSLESS,
+                QualityLevel.EXHIGH,
+                QualityLevel.STANDARD
+            ),
+            NcmApi.qualityFallbackOrder(QualityLevel.DOLBY, QualityLevel.JYEFFECT)
+        )
+        // VIVID + 无损
+        assertEquals(
+            listOf(
+                QualityLevel.VIVID,
+                QualityLevel.SKY,
+                QualityLevel.LOSSLESS,
+                QualityLevel.EXHIGH,
+                QualityLevel.STANDARD
+            ),
+            NcmApi.qualityFallbackOrder(QualityLevel.VIVID, QualityLevel.LOSSLESS)
+        )
+        // SKY + 高清臻音
+        assertEquals(
+            listOf(
+                QualityLevel.SKY,
+                QualityLevel.JYEFFECT,
+                QualityLevel.HIRES,
+                QualityLevel.LOSSLESS,
+                QualityLevel.EXHIGH,
+                QualityLevel.STANDARD
+            ),
+            NcmApi.qualityFallbackOrder(QualityLevel.SKY, QualityLevel.JYEFFECT)
         )
     }
 

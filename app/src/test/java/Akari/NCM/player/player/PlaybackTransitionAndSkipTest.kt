@@ -179,4 +179,35 @@ class PlaybackTransitionAndSkipTest {
         )
         assertEquals("track_1", playerEngine.currentMedia.value?.id)
     }
+
+    @Test
+    fun pauseWithFadeEnabled_immediatelyTransitionsIsPlayingStateBeforeFadeCompletes() {
+        playerEngine.loadPlaylist(samplePlaylist, startIndex = 0)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        ThemePrefs.playbackFadeEnabled = true
+        ThemePrefs.playbackFadeDurationMs = 750
+
+        // Simulate active playback state
+        val isPlayingField = AmePlayerEngine::class.java.getDeclaredField("_isPlaying")
+        isPlayingField.isAccessible = true
+        @Suppress("UNCHECKED_CAST")
+        val isPlayingFlow = isPlayingField.get(playerEngine) as kotlinx.coroutines.flow.MutableStateFlow<Boolean>
+        isPlayingFlow.value = true
+        assertTrue(playerEngine.isPlaying.value)
+
+        // Initiate fade-out pause: UI isPlaying MUST flip to false immediately before onComplete fires
+        var pauseCallbackInvoked = false
+        playerEngine.startFadeOut {
+            pauseCallbackInvoked = true
+        }
+        assertTrue("Fade-out should still be active immediately after pause request", playerEngine.isFadingOutActive)
+        assertFalse("Play/pause button state (isPlaying) must immediately become false during fade-out", playerEngine.isPlaying.value)
+        assertFalse("Underlying ExoPlayer pause should wait for fade-out completion", pauseCallbackInvoked)
+
+        // Resuming playback mid-fade-out must immediately restore isPlaying = true and cancel fade-out
+        playerEngine.play()
+        assertFalse("Fade-out must be cancelled when play() resumes mid-fade", playerEngine.isFadingOutActive)
+        assertTrue("Play/pause button state (isPlaying) must immediately become true on resume", playerEngine.isPlaying.value)
+    }
 }

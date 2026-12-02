@@ -26,7 +26,8 @@ enum class AudioQualityBadge(
     EXHIGH("exhigh", "极高", "极高音质"),
     LOSSLESS("lossless", "无损", "无损音质"),
     HIRES("hires", "Hi-Res", "Hi-Res 高解析"),
-    JYEFFECT("jyeffect", "臻音全景音", "臻音全景音"),
+    JYEFFECT("jyeffect", "高清臻音", "高清臻音"),
+    VIVID("vivid", "臻音全景音", "臻音全景音"),
     DOLBY("dolby", "杜比全景音", "杜比全景音"),
     SKY("sky", "沉浸环绕音", "沉浸环绕音"),
     JYMASTER("jymaster", "超清母带", "超清母带")
@@ -115,6 +116,7 @@ object AudioQualityClassifier {
             "lossless" -> AudioQualityBadge.LOSSLESS
             "hires" -> AudioQualityBadge.HIRES
             "jyeffect" -> AudioQualityBadge.JYEFFECT
+            "vivid" -> AudioQualityBadge.VIVID
             "dolby" -> AudioQualityBadge.DOLBY
             "sky" -> AudioQualityBadge.SKY
             "jymaster" -> AudioQualityBadge.JYMASTER

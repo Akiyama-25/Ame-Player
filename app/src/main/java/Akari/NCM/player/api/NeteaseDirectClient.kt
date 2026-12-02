@@ -30,6 +30,8 @@ class NeteaseDirectClient @Inject constructor(
             "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.164 Safari/537.36"
         private const val BASE_COOKIE =
             "os=pc; osver=Microsoft-Windows-10-Professional-build-10512-64bit; appver=3.0.1.201552"
+        const val ANDROID_VIVID_COOKIE =
+            "os=android; appver=9.5.61"
 
         private val CHINA_IPS = listOf(
             "116.25.146.177",
@@ -42,10 +44,13 @@ class NeteaseDirectClient @Inject constructor(
 
     private fun getFakeIp(): String = CHINA_IPS.random()
 
-    private fun getCookieHeader(isolateSession: Boolean = false): String {
+    private fun getCookieHeader(
+        isolateSession: Boolean = false,
+        cookieSuffix: String = BASE_COOKIE
+    ): String {
         val stored = if (isolateSession) "" else (sessionManager?.getCookie() ?: "")
         val cleaned = UserSessionManager.cleanCookieString(stored)
-        return if (cleaned.isNotBlank()) "$cleaned; $BASE_COOKIE" else BASE_COOKIE
+        return if (cleaned.isNotBlank()) "$cleaned; $cookieSuffix" else cookieSuffix
     }
 
     /**
@@ -57,7 +62,8 @@ class NeteaseDirectClient @Inject constructor(
         client: HttpClient,
         url: String,
         apiPath: String,
-        jsonPayload: String
+        jsonPayload: String,
+        cookieSuffix: String = BASE_COOKIE
     ): String {
         val encrypted = NeteaseCrypto.eapi(apiPath, jsonPayload)
         val bodyContent = "params=" + URLEncoder.encode(encrypted, "UTF-8")
@@ -65,7 +71,7 @@ class NeteaseDirectClient @Inject constructor(
 
         val response: HttpResponse = client.post(url) {
             header("User-Agent", UA_EAPI)
-            header("Cookie", getCookieHeader(isolateSession = false))
+            header("Cookie", getCookieHeader(isolateSession = false, cookieSuffix = cookieSuffix))
             header("X-Real-IP", ip)
             header("X-Forwarded-For", ip)
             contentType(ContentType.Application.FormUrlEncoded)

@@ -10,6 +10,7 @@ import Akari.NCM.player.core.PlayableMedia
 import Akari.NCM.player.core.PlayerController
 import Akari.NCM.player.core.PlayerState
 import Akari.NCM.player.core.PlaylistSourceType
+import Akari.NCM.player.core.QualityLevel
 import Akari.NCM.player.core.RepeatMode
 import Akari.NCM.player.core.VipTier
 import Akari.NCM.player.core.extractArtistCandidates
@@ -28,6 +29,7 @@ import Akari.NCM.player.ui.component.AdaptiveButtonSpec
 import Akari.NCM.player.ui.component.DownloadQualitySelectionDialog
 import Akari.NCM.player.ui.component.ExpressiveButtonStyle
 import Akari.NCM.player.ui.component.DrawerPullHandle
+import Akari.NCM.player.ui.component.PlaybackQualitySelectionDialog
 import Akari.NCM.player.ui.component.PlayerBackgroundLayer
 import Akari.NCM.player.ui.component.PortraitPullDownDrawerOverlay
 import Akari.NCM.player.ui.component.PredictiveBackEasing
@@ -196,6 +198,7 @@ fun PlayerScreen(
 
     var showPlayQueuePage by remember { mutableStateOf(false) }
     var showQuickFunctionsPage by remember { mutableStateOf(false) }
+    var showPlaybackQualityDialog by remember { mutableStateOf(false) }
 
     val isUsbExclusiveMode by playerState.isUsbExclusiveMode.collectAsState()
     val connectedUsbDeviceName by playerState.connectedUsbDeviceName.collectAsState()
@@ -204,6 +207,25 @@ fun PlayerScreen(
     val loudnessState by playerState.loudnessState.collectAsState()
     val audioFormatInfo by playerState.audioFormatInfo.collectAsState()
     val playlistSourceType by playerState.playlistSourceType.collectAsState()
+
+    val qualityControlTargetSong = remember(activeTrack, playlistSourceType) {
+        when (val track = activeTrack) {
+            is PlayableMedia.Online -> track
+            is PlayableMedia.LocalNcm -> {
+                if (playlistSourceType != PlaylistSourceType.LOCAL && track.id.toLongOrNull() != null) {
+                    PlayableMedia.Online(
+                        id = track.id,
+                        title = track.title,
+                        artist = track.artist,
+                        album = track.album,
+                        coverUrl = track.coverUrl,
+                        durationMs = track.durationMs
+                    )
+                } else null
+            }
+            null -> null
+        }
+    }
 
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE ||
@@ -271,6 +293,12 @@ fun PlayerScreen(
                 palette = palette,
                 blurCoverBg = blurCoverBg,
                 isQueueOpen = showPlayQueuePage || showQuickFunctionsPage,
+                canControlQuality = qualityControlTargetSong != null,
+                onQualityBadgeClick = {
+                    if (qualityControlTargetSong != null) {
+                        showPlaybackQualityDialog = true
+                    }
+                },
                 onBackClick = onBackClick,
                 onOpenQueueClick = { showPlayQueuePage = true },
                 onOpenQuickFunctionsClick = { showQuickFunctionsPage = true },
@@ -409,6 +437,8 @@ fun PlayerScreen(
         localPendingDownloadSong?.let { songToDownload ->
             val userProfile by effectiveSessionManager.userProfileState.collectAsState()
             val defaultDownloadQuality by effectiveSessionManager.downloadQualityState.collectAsState()
+            val specialFallbackTarget by effectiveSessionManager.specialQualityFallbackState.collectAsState()
+            val downloadedTracks by effectiveDownloadManager.downloadedTracks.collectAsState()
             val userVipTier = if (effectiveSessionManager.isLoggedIn()) {
                 userProfile?.vipTier ?: VipTier.NONE
             } else {
@@ -417,11 +447,16 @@ fun PlayerScreen(
             val effectiveDefaultDownloadQuality = remember(defaultDownloadQuality, userProfile) {
                 effectiveSessionManager.getEffectiveDownloadQualityLevel()
             }
+            val downloadedQualities = remember(downloadedTracks, songToDownload.id) {
+                effectiveDownloadManager.getDownloadedQualityLevels(songToDownload.id)
+            }
             DownloadQualitySelectionDialog(
                 song = songToDownload,
                 defaultQuality = effectiveDefaultDownloadQuality,
                 userVipTier = userVipTier,
                 isAlreadyDownloaded = effectiveDownloadManager.isDownloaded(songToDownload.id),
+                downloadedQualities = downloadedQualities,
+                specialFallbackTarget = specialFallbackTarget,
                 loadAvailableQualities = {
                     availableQualitiesProvider?.invoke(songToDownload)
                         ?: ncmApi.getAvailableSongQualities(songToDownload.id)
@@ -444,6 +479,80 @@ fun PlayerScreen(
                 onDismiss = { localPendingDownloadSong = null }
             )
         }
+
+        if (showPlaybackQualityDialog && qualityControlTargetSong != null) {
+            val userProfile by effectiveSessionManager.userProfileState.collectAsState()
+            val unifiedQuality by effectiveSessionManager.qualityState.collectAsState()
+            val networkIsolation by effectiveSessionManager.networkQualityIsolationState.collectAsState()
+            val wifiQuality by effectiveSessionManager.wifiQualityState.collectAsState()
+            val cellularQuality by effectiveSessionManager.cellularQualityState.collectAsState()
+            val specialFallbackTarget by effectiveSessionManager.specialQualityFallbackState.collectAsState()
+            val downloadedTracks by effectiveDownloadManager.downloadedTracks.collectAsState()
+            val userVipTier = if (effectiveSessionManager.isLoggedIn()) {
+                userProfile?.vipTier ?: VipTier.NONE
+            } else {
+                VipTier.NONE
+            }
+            val isWifiNow = remember(showPlaybackQualityDialog, networkIsolation) {
+                effectiveSessionManager.isWifiConnected()
+            }
+            val effectiveDefaultPlaybackQuality = remember(
+                unifiedQuality,
+                networkIsolation,
+                wifiQuality,
+                cellularQuality,
+                isWifiNow,
+                userProfile
+            ) {
+                effectiveSessionManager.getEffectiveQualityLevel(isWifi = isWifiNow)
+            }
+            val currentPlayingQuality = remember(audioFormatInfo.qualityLevel) {
+                QualityLevel.fromValueOrNull(audioFormatInfo.qualityLevel)
+            }
+            val downloadedQualities = remember(downloadedTracks, qualityControlTargetSong.id) {
+                effectiveDownloadManager.getDownloadedQualityLevels(qualityControlTargetSong.id)
+            }
+            val networkHint = remember(networkIsolation, isWifiNow) {
+                if (networkIsolation) {
+                    if (isWifiNow) {
+                        "当前网络: Wi-Fi · 切换将重新请求歌曲并更新 Wi-Fi 默认播放音质"
+                    } else {
+                        "当前网络: 移动数据 · 切换将重新请求歌曲并更新移动数据默认播放音质"
+                    }
+                } else {
+                    "切换将重新请求当前歌曲并同步更新默认播放音质"
+                }
+            }
+            PlaybackQualitySelectionDialog(
+                song = qualityControlTargetSong,
+                currentPlayingQuality = currentPlayingQuality,
+                defaultQuality = effectiveDefaultPlaybackQuality,
+                userVipTier = userVipTier,
+                downloadedQualities = downloadedQualities,
+                specialFallbackTarget = specialFallbackTarget,
+                networkHint = networkHint,
+                loadAvailableQualities = {
+                    availableQualitiesProvider?.invoke(qualityControlTargetSong)
+                        ?: ncmApi.getAvailableSongQualities(qualityControlTargetSong.id)
+                },
+                onConfirmQuality = { chosenQuality ->
+                    showPlaybackQualityDialog = false
+                    effectiveSessionManager.saveActivePlaybackQualityLevel(chosenQuality, isWifi = isWifiNow)
+                    playerController.switchCurrentTrackQuality(chosenQuality)
+                    val targetDesc = if (networkIsolation) {
+                        if (isWifiNow) "Wi-Fi 默认播放音质" else "移动数据默认播放音质"
+                    } else {
+                        "默认播放音质"
+                    }
+                    Toast.makeText(
+                        context,
+                        "正在切换为 ${chosenQuality.label}，已同步更新$targetDesc",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                },
+                onDismiss = { showPlaybackQualityDialog = false }
+            )
+        }
     }
 }
 
@@ -460,6 +569,8 @@ private fun PlayerMainContentView(
     palette: PlayerExpressivePalette,
     blurCoverBg: Boolean,
     isQueueOpen: Boolean = false,
+    canControlQuality: Boolean = false,
+    onQualityBadgeClick: () -> Unit = {},
     onBackClick: () -> Unit,
     onOpenQueueClick: () -> Unit,
     onOpenQuickFunctionsClick: () -> Unit,
@@ -747,7 +858,9 @@ private fun PlayerMainContentView(
                 playerController = playerController,
                 currentTrack = currentTrack,
                 durationMs = durationMs,
-                palette = palette
+                palette = palette,
+                canControlQuality = canControlQuality,
+                onQualityBadgeClick = onQualityBadgeClick
             )
         }
 
@@ -1459,7 +1572,9 @@ private fun PlayerProgressBarSection(
     playerController: PlayerController,
     currentTrack: PlayableMedia?,
     durationMs: Long,
-    palette: PlayerExpressivePalette
+    palette: PlayerExpressivePalette,
+    canControlQuality: Boolean = false,
+    onQualityBadgeClick: () -> Unit = {}
 ) {
     val positionMs by playerState.currentPositionMs.collectAsState()
     val audioFormatInfo by playerState.audioFormatInfo.collectAsState()
@@ -1473,6 +1588,7 @@ private fun PlayerProgressBarSection(
     val qualityBadge = remember(currentTrack, audioFormatInfo) {
         AudioQualityClassifier.classify(currentTrack, audioFormatInfo)
     }
+    val badgeLabel = qualityBadge?.shortLabel ?: if (canControlQuality) "音质" else null
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Slider(
@@ -1525,22 +1641,43 @@ private fun PlayerProgressBarSection(
                     .padding(horizontal = 8.dp),
                 contentAlignment = Alignment.Center
             ) {
-                if (qualityBadge != null) {
+                if (badgeLabel != null) {
                     Surface(
                         shape = RoundedCornerShape(6.dp),
                         color = palette.secondaryButtonContainer.copy(alpha = 0.65f),
                         border = BorderStroke(0.5.dp, palette.cardOutlineColor.copy(alpha = 0.35f)),
-                        modifier = Modifier.testTag("player_progress_quality_badge")
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .then(
+                                if (canControlQuality) {
+                                    Modifier.clickable(onClick = onQualityBadgeClick)
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .testTag("player_progress_quality_badge")
                     ) {
-                        Text(
-                            text = qualityBadge.shortLabel,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = palette.secondaryTextColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                        )
+                        ) {
+                            Text(
+                                text = badgeLabel,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.secondaryTextColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (canControlQuality) {
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = "切换播放音质",
+                                    tint = palette.secondaryTextColor,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }

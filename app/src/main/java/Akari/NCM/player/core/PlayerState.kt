@@ -127,6 +127,7 @@ interface PlayerController {
     fun requestUsbPermission() {}
     fun setVolumeNormalizationEnabled(enabled: Boolean) {}
     fun setTargetLoudness(targetLufs: Float) {}
+    fun switchCurrentTrackQuality(quality: QualityLevel) {}
     fun insertAsNext(media: PlayableMedia)
     fun clearUrlCache()
     fun release()

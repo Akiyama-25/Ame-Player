@@ -219,7 +219,7 @@ fun rememberPlayerCoverPalette(
         label = "PlayerCoverBottomAvgColor"
     )
 
-    val palette = remember(
+    val targetPalette = remember(
         animatedSeedColor,
         animatedAvgColor,
         animatedTopAvgColor,
@@ -246,7 +246,61 @@ fun rememberPlayerCoverPalette(
         )
     }
 
+    val palette = animatePlayerExpressivePalette(
+        target = targetPalette,
+        durationMs = PLAYER_BLUR_BG_TRANSITION_MS
+    )
+
     return Triple(displayedTrack ?: rawTrack, palette, blurCoverBg)
+}
+
+const val PLAYER_BLUR_BG_TRANSITION_MS = 500
+
+@Composable
+private fun animatePlayerExpressivePalette(
+    target: PlayerExpressivePalette,
+    durationMs: Int = PLAYER_BLUR_BG_TRANSITION_MS
+): PlayerExpressivePalette {
+    val spec = remember(durationMs) {
+        tween<Color>(durationMillis = durationMs, easing = FastOutSlowInEasing)
+    }
+    val effectiveBackgroundColor by animateColorAsState(target.effectiveBackgroundColor, spec, label = "PaletteEffectiveBg")
+    val primaryButtonContainer by animateColorAsState(target.primaryButtonContainer, spec, label = "PalettePrimaryBtn")
+    val onPrimaryButton by animateColorAsState(target.onPrimaryButton, spec, label = "PaletteOnPrimaryBtn")
+    val secondaryButtonContainer by animateColorAsState(target.secondaryButtonContainer, spec, label = "PaletteSecondaryBtn")
+    val onSecondaryButton by animateColorAsState(target.onSecondaryButton, spec, label = "PaletteOnSecondaryBtn")
+    val tertiaryAccentContainer by animateColorAsState(target.tertiaryAccentContainer, spec, label = "PaletteTertiaryAccent")
+    val onTertiaryAccent by animateColorAsState(target.onTertiaryAccent, spec, label = "PaletteOnTertiaryAccent")
+    val playedLyricColor by animateColorAsState(target.playedLyricColor, spec, label = "PalettePlayedLyric")
+    val unplayedLyricColor by animateColorAsState(target.unplayedLyricColor, spec, label = "PaletteUnplayedLyric")
+    val primaryTextColor by animateColorAsState(target.primaryTextColor, spec, label = "PalettePrimaryText")
+    val secondaryTextColor by animateColorAsState(target.secondaryTextColor, spec, label = "PaletteSecondaryText")
+    val sliderActiveColor by animateColorAsState(target.sliderActiveColor, spec, label = "PaletteSliderActive")
+    val sliderInactiveColor by animateColorAsState(target.sliderInactiveColor, spec, label = "PaletteSliderInactive")
+    val cardSurfaceColor by animateColorAsState(target.cardSurfaceColor, spec, label = "PaletteCardSurface")
+    val cardOutlineColor by animateColorAsState(target.cardOutlineColor, spec, label = "PaletteCardOutline")
+    val statusBarBackgroundColor by animateColorAsState(target.statusBarBackgroundColor, spec, label = "PaletteStatusBarBg")
+    val navigationBarBackgroundColor by animateColorAsState(target.navigationBarBackgroundColor, spec, label = "PaletteNavBarBg")
+
+    return target.copy(
+        effectiveBackgroundColor = effectiveBackgroundColor,
+        primaryButtonContainer = primaryButtonContainer,
+        onPrimaryButton = onPrimaryButton,
+        secondaryButtonContainer = secondaryButtonContainer,
+        onSecondaryButton = onSecondaryButton,
+        tertiaryAccentContainer = tertiaryAccentContainer,
+        onTertiaryAccent = onTertiaryAccent,
+        playedLyricColor = playedLyricColor,
+        unplayedLyricColor = unplayedLyricColor,
+        primaryTextColor = primaryTextColor,
+        secondaryTextColor = secondaryTextColor,
+        sliderActiveColor = sliderActiveColor,
+        sliderInactiveColor = sliderInactiveColor,
+        cardSurfaceColor = cardSurfaceColor,
+        cardOutlineColor = cardOutlineColor,
+        statusBarBackgroundColor = statusBarBackgroundColor,
+        navigationBarBackgroundColor = navigationBarBackgroundColor
+    )
 }
 
 @Composable
@@ -255,34 +309,65 @@ fun PlayerBackgroundLayer(
     blurCoverBg: Boolean,
     palette: PlayerExpressivePalette
 ) {
+    var retainedCoverUrl by remember { mutableStateOf(coverUrl) }
+    if (coverUrl != null) {
+        retainedCoverUrl = coverUrl
+    }
+
+    val blurOverlayAlpha by animateFloatAsState(
+        targetValue = if (blurCoverBg && coverUrl != null) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = PLAYER_BLUR_BG_TRANSITION_MS,
+            easing = FastOutSlowInEasing
+        ),
+        label = "PlayerBlurCoverBgAlpha"
+    )
+    val animatedBgColor by animateColorAsState(
+        targetValue = palette.effectiveBackgroundColor,
+        animationSpec = tween(
+            durationMillis = PLAYER_BLUR_BG_TRANSITION_MS,
+            easing = FastOutSlowInEasing
+        ),
+        label = "PlayerBackgroundLayerBaseColor"
+    )
+
+    val effectiveCoverUrl = coverUrl ?: retainedCoverUrl
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.effectiveBackgroundColor)
+            .background(animatedBgColor)
     ) {
-        if (blurCoverBg && coverUrl != null) {
-            AsyncImage(
-                model = coverUrl,
-                contentDescription = null,
+        if (blurOverlayAlpha > 0.001f && effectiveCoverUrl != null) {
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .blur(72.dp),
-                contentScale = ContentScale.Crop,
-                alpha = 0.82f
-            )
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                Color(0x4D06060A),
-                                Color(0x7306060A),
-                                Color(0x9E06060A)
+                    .graphicsLayer { alpha = blurOverlayAlpha }
+                    .testTag("player_blur_cover_overlay")
+            ) {
+                AsyncImage(
+                    model = effectiveCoverUrl,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .blur(72.dp),
+                    contentScale = ContentScale.Crop,
+                    alpha = 0.82f
+                )
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color(0x4D06060A),
+                                    Color(0x7306060A),
+                                    Color(0x9E06060A)
+                                )
                             )
                         )
-                    )
-            )
+                )
+            }
         }
     }
 }

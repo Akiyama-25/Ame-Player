@@ -7,11 +7,15 @@ import Akari.NCM.player.core.PlaybackState
 import Akari.NCM.player.core.PlayerController
 import Akari.NCM.player.core.PlayerState
 import Akari.NCM.player.core.PlaylistSourceType
+import Akari.NCM.player.core.QualityLevel
 import Akari.NCM.player.core.RepeatMode
 import Akari.NCM.player.data.LocalAudioFileInspector
 import Akari.NCM.player.data.NcmDataSource
 import Akari.NCM.player.data.PlayableMediaDTO
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import Akari.NCM.player.core.AppLogger
 import kotlinx.serialization.encodeToString
@@ -53,6 +57,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -251,6 +256,9 @@ class AmePlayerEngine @Inject constructor(
     private var currentFadeMultiplier: Float = 1.0f
     private var fadeJob: Job? = null
     private var isFadingOut: Boolean = false
+    private var qualitySwitchJob: Job? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var lastNetworkWasWifi: Boolean? = null
 
     private fun readSystemVolumeRatio(): Float {
         return try {
@@ -582,7 +590,9 @@ class AmePlayerEngine @Inject constructor(
             .setCacheKeyFactory { dataSpec ->
                 val media = mediaMap[dataSpec.key ?: dataSpec.uri.toString()]
                 if (media is PlayableMedia.Online) {
-                    "${media.id}#${sessionManager.getEffectiveQualityLevel().value}"
+                    val levelKey = resolvedDetailsCache[media.id]?.level?.takeIf { it.isNotBlank() }
+                        ?: sessionManager.getEffectiveQualityLevel().value
+                    "${media.id}#$levelKey"
                 } else ""
             }
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
@@ -665,8 +675,8 @@ class AmePlayerEngine @Inject constructor(
         // Player listener
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                _isPlaying.value = isPlaying
-                AppLogger.i("[AME_ONLINE_PLAY]", ">>> ExoPlayer onIsPlayingChanged: $isPlaying")
+                _isPlaying.value = if (isFadingOut) false else isPlaying
+                AppLogger.i("[AME_ONLINE_PLAY]", ">>> ExoPlayer onIsPlayingChanged: $isPlaying (isFadingOut=$isFadingOut)")
                 syncIslandState()
             }
 
@@ -932,8 +942,13 @@ class AmePlayerEngine @Inject constructor(
         scope.launch {
             ThemePrefs.playbackFadeEnabledFlow.collect { enabled ->
                 if (!enabled && fadeJob?.isActive == true) {
+                    val wasFadingOut = isFadingOut
                     fadeJob?.cancel()
                     isFadingOut = false
+                    if (wasFadingOut) {
+                        _isPlaying.value = false
+                        exoPlayer.pause()
+                    }
                     applyEffectiveVolume(1.0f)
                 }
             }
@@ -952,12 +967,51 @@ class AmePlayerEngine @Inject constructor(
             }
         }
 
-        // Observe Quality preference changes to clear URL cache dynamically
+        // Observe Quality / Network Isolation / Special Fallback preference changes to clear URL cache dynamically
         scope.launch {
-            sessionManager.qualityState.collect { quality ->
-                AppLogger.i("[AME_ONLINE_PLAY]", ">>> Quality preference changed to ${quality.value}, clearing resolved URL cache.")
+            kotlinx.coroutines.flow.combine(
+                sessionManager.qualityState,
+                sessionManager.networkQualityIsolationState,
+                sessionManager.wifiQualityState,
+                sessionManager.cellularQualityState,
+                sessionManager.specialQualityFallbackState
+            ) { unified, isolated, wifi, cellular, specialFallback ->
+                listOf(unified.value, isolated.toString(), wifi.value, cellular.value, specialFallback.value)
+            }.drop(1).collect { snapshot ->
+                AppLogger.i("[AME_ONLINE_PLAY]", ">>> Quality preference changed ($snapshot), clearing resolved URL cache.")
                 resolvedUrlCache.clear()
                 resolvedDetailsCache.clear()
+            }
+        }
+
+        // Observe Wi-Fi / cellular transport switches so isolated playback quality takes effect for subsequent fetches
+        runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            if (cm != null) {
+                lastNetworkWasWifi = sessionManager.isWifiConnected()
+                val cb = object : ConnectivityManager.NetworkCallback() {
+                    override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                        val nowWifi = networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                            networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                        if (lastNetworkWasWifi != null && lastNetworkWasWifi != nowWifi && sessionManager.isNetworkQualityIsolationEnabled()) {
+                            AppLogger.i("[AME_ONLINE_PLAY]", ">>> Network transport switched (isWifi=$nowWifi) with quality isolation enabled, clearing URL cache.")
+                            resolvedUrlCache.clear()
+                            resolvedDetailsCache.clear()
+                        }
+                        lastNetworkWasWifi = nowWifi
+                    }
+
+                    override fun onLost(network: Network) {
+                        val nowWifi = sessionManager.isWifiConnected()
+                        if (lastNetworkWasWifi != null && lastNetworkWasWifi != nowWifi && sessionManager.isNetworkQualityIsolationEnabled()) {
+                            resolvedUrlCache.clear()
+                            resolvedDetailsCache.clear()
+                        }
+                        lastNetworkWasWifi = nowWifi
+                    }
+                }
+                cm.registerDefaultNetworkCallback(cb)
+                networkCallback = cb
             }
         }
 
@@ -2195,7 +2249,12 @@ class AmePlayerEngine @Inject constructor(
 
         // 精确判定真实位深：有损压缩（MP3/AAC）源文件均为 16-bit 精度；只有 FLAC 无损根据采样率与档位区分 16-bit 与 Hi-Res 24-bit
         val bitDepth = when {
-            isFlac && (details.level.equals("hires", ignoreCase = true) || details.level.equals("jymaster", ignoreCase = true) || sampleRate > 48000) -> 24
+            isFlac && (
+                details.level.equals("hires", ignoreCase = true) ||
+                    details.level.equals("jymaster", ignoreCase = true) ||
+                    details.level.equals("jyeffect", ignoreCase = true) ||
+                    sampleRate > 48000
+                ) -> 24
             isFlac -> 16
             else -> 16
         }
@@ -2218,7 +2277,8 @@ class AmePlayerEngine @Inject constructor(
                 "higher" -> 192
                 "exhigh" -> 320
                 "lossless" -> 960
-                "hires", "jymaster" -> 1920
+                "hires", "jymaster", "jyeffect", "vivid", "sky" -> 1920
+                "dolby" -> 768
                 else -> 320
             }
         }
@@ -2753,12 +2813,20 @@ class AmePlayerEngine @Inject constructor(
         return uniqueToAdd.size
     }
 
+    internal val isFadingOutActive: Boolean
+        get() = isFadingOut
+
     private fun startFadeIn() {
         fadeJob?.cancel()
+        val wasFadingOut = isFadingOut
         isFadingOut = false
         val startMult = if (exoPlayer.isPlaying) currentFadeMultiplier else 0f
         applyEffectiveVolume(startMult)
         exoPlayer.play()
+        if (wasFadingOut || exoPlayer.isPlaying) {
+            _isPlaying.value = true
+            syncIslandState()
+        }
         val duration = (ThemePrefs.playbackFadeDurationMs * (1.0f - startMult)).toLong().coerceIn(50L, 2000L)
         val stepInterval = 20L
         val steps = (duration / stepInterval).coerceAtLeast(1)
@@ -2774,9 +2842,12 @@ class AmePlayerEngine @Inject constructor(
         }
     }
 
-    private fun startFadeOut(onComplete: () -> Unit) {
+    internal fun startFadeOut(onComplete: () -> Unit) {
         fadeJob?.cancel()
         isFadingOut = true
+        // 立即将 UI 播放状态切换为暂停，避免在音频淡出期间播放按钮延迟转变状态
+        _isPlaying.value = false
+        syncIslandState()
         val startMult = currentFadeMultiplier
         val duration = (ThemePrefs.playbackFadeDurationMs * startMult).toLong().coerceIn(50L, 2000L)
         val stepInterval = 20L
@@ -2790,8 +2861,8 @@ class AmePlayerEngine @Inject constructor(
                 applyEffectiveVolume(mult)
             }
             applyEffectiveVolume(0f)
-            isFadingOut = false
             onComplete()
+            isFadingOut = false
             applyEffectiveVolume(1.0f)
         }
     }
@@ -2814,9 +2885,14 @@ class AmePlayerEngine @Inject constructor(
         AppLogger.i("[AME_ONLINE_PLAY]", ">>> play() called (fadeEnabled=${ThemePrefs.playbackFadeEnabled})")
         if (!ThemePrefs.playbackFadeEnabled) {
             fadeJob?.cancel()
+            val wasFadingOut = isFadingOut
             isFadingOut = false
             applyEffectiveVolume(1.0f)
             exoPlayer.play()
+            if (wasFadingOut || exoPlayer.isPlaying) {
+                _isPlaying.value = true
+                syncIslandState()
+            }
             return
         }
         startFadeIn()
@@ -2834,12 +2910,18 @@ class AmePlayerEngine @Inject constructor(
             isInterTrackWaiting = false
             _loudnessState.value = _loudnessState.value.copy(isInterTrackWaiting = false)
         }
-        AppLogger.i("[AME_ONLINE_PLAY]", ">>> pause(immediate=$immediate) called (fadeEnabled=${ThemePrefs.playbackFadeEnabled})")
-        if (immediate || !ThemePrefs.playbackFadeEnabled || !exoPlayer.isPlaying) {
+        AppLogger.i("[AME_ONLINE_PLAY]", ">>> pause(immediate=$immediate) called (fadeEnabled=${ThemePrefs.playbackFadeEnabled}, isFadingOut=$isFadingOut)")
+        if (immediate || !ThemePrefs.playbackFadeEnabled || (!exoPlayer.isPlaying && !isFadingOut)) {
             fadeJob?.cancel()
             isFadingOut = false
+            _isPlaying.value = false
             exoPlayer.pause()
             applyEffectiveVolume(1.0f)
+            syncIslandState()
+            return
+        }
+        if (isFadingOut) {
+            _isPlaying.value = false
             return
         }
         startFadeOut {
@@ -2853,6 +2935,115 @@ class AmePlayerEngine @Inject constructor(
             play()
         } else {
             pause()
+        }
+    }
+
+    override fun switchCurrentTrackQuality(quality: QualityLevel) {
+        ensureActive()
+        // 同步更新当前网络环境的默认播放音质（不影响默认下载音质）
+        sessionManager.saveActivePlaybackQualityLevel(quality)
+        val effectiveTarget = sessionManager.getEffectiveQualityLevel()
+
+        resolvedUrlCache.clear()
+        resolvedDetailsCache.clear()
+
+        val current = _currentMedia.value ?: return
+        val onlineMedia: PlayableMedia.Online = when (current) {
+            is PlayableMedia.Online -> current
+            is PlayableMedia.LocalNcm -> {
+                if (_playlistSourceType.value != PlaylistSourceType.LOCAL && current.id.toLongOrNull() != null) {
+                    PlayableMedia.Online(
+                        id = current.id,
+                        title = current.title,
+                        artist = current.artist,
+                        album = current.album,
+                        coverUrl = current.coverUrl,
+                        durationMs = current.durationMs
+                    )
+                } else {
+                    return
+                }
+            }
+        }
+
+        qualitySwitchJob?.cancel()
+        inflightUrlFetches.remove(onlineMedia.id)?.cancel()
+
+        qualitySwitchJob = scope.launch {
+            AppLogger.i(
+                "[AME_ONLINE_PLAY]",
+                ">>> switchCurrentTrackQuality: requesting '${onlineMedia.title}' (id=${onlineMedia.id}) at quality=${effectiveTarget.value}"
+            )
+            val details = withContext(Dispatchers.IO) {
+                ncmApi.getSongUrlDetails(onlineMedia, quality = effectiveTarget)
+            }
+            if (details == null) {
+                AppLogger.w("[AME_ONLINE_PLAY]", ">>> switchCurrentTrackQuality failed: unable to resolve URL for ${onlineMedia.id}")
+                _error.value = "切换音质失败，未能获取该音质播放链接"
+                return@launch
+            }
+            if (_currentMedia.value?.id != onlineMedia.id) {
+                return@launch
+            }
+
+            // 清除旧缓存条目，确保 ExoPlayer 重新拉取新请求的音质音频流
+            if (isAudioCacheInitialized) {
+                val keysToEvict = setOfNotNull(
+                    "${onlineMedia.id}#${effectiveTarget.value}",
+                    details.level?.takeIf { it.isNotBlank() }?.let { "${onlineMedia.id}#$it" }
+                )
+                withContext(Dispatchers.IO) {
+                    keysToEvict.forEach { key ->
+                        runCatching { audioCache.removeResource(key) }
+                    }
+                }
+            }
+
+            if (_currentMedia.value?.id != onlineMedia.id) {
+                return@launch
+            }
+
+            mediaMap[onlineMedia.id] = onlineMedia
+            resolvedUrlCache[onlineMedia.id] = details.url
+            resolvedDetailsCache[onlineMedia.id] = details
+
+            if (_currentMedia.value !is PlayableMedia.Online) {
+                _currentMedia.value = onlineMedia
+                val curIdx = _currentIndex.value
+                val updatedList = _playlist.value.toMutableList()
+                if (curIdx in updatedList.indices && updatedList[curIdx].id == onlineMedia.id) {
+                    updatedList[curIdx] = onlineMedia
+                    _playlist.value = updatedList
+                }
+            }
+
+            loudnessManager.registerOnlineLoudness(
+                songId = onlineMedia.id,
+                gainDb = details.gain,
+                peak = details.peak,
+                vdDb = details.vdDb,
+                isFreeTrial = details.isFreeTrial,
+                qualityLevel = details.level.orEmpty(),
+                fileSignature = details.fileSignature
+            )
+            applyAudioFormatFromResolvedDetails(details)
+            applyLoudnessNormalization(onlineMedia)
+
+            val idx = exoPlayer.currentMediaItemIndex
+            if (idx != C.INDEX_UNSET && idx in 0 until exoPlayer.mediaItemCount) {
+                val livePositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                val shouldResume = _isPlaying.value || (exoPlayer.playWhenReady && !isFadingOut)
+                val updatedItem = buildMediaItem(
+                    media = onlineMedia,
+                    reloadToken = "${details.level ?: effectiveTarget.value}_${System.currentTimeMillis()}"
+                )
+                exoPlayer.replaceMediaItem(idx, updatedItem)
+                exoPlayer.seekTo(idx, livePositionMs)
+                exoPlayer.prepare()
+                if (shouldResume) {
+                    exoPlayer.play()
+                }
+            }
         }
     }
 
@@ -3060,6 +3251,7 @@ class AmePlayerEngine @Inject constructor(
     override fun release() {
         isReleased = true
         fadeJob?.cancel()
+        qualitySwitchJob?.cancel()
         interTrackWaitJob?.cancel()
         prefetchLoudnessJob?.cancel()
         persistPlaylistJob?.cancel()
@@ -3072,6 +3264,13 @@ class AmePlayerEngine @Inject constructor(
         applyEffectiveVolume(1.0f)
         islandManager.cancelIsland()
         scope.cancel()
+        networkCallback?.let { cb ->
+            runCatching {
+                val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                cm?.unregisterNetworkCallback(cb)
+            }
+            networkCallback = null
+        }
         try {
             context.unregisterReceiver(volumeReceiver)
         } catch (_: Exception) {}
@@ -3094,10 +3293,15 @@ class AmePlayerEngine @Inject constructor(
 
     private fun buildMediaItem(
         media: PlayableMedia,
-        includeLocalArtworkBytes: Boolean = false
+        includeLocalArtworkBytes: Boolean = false,
+        reloadToken: String? = null
     ): MediaItem {
         val uriStr = if (media is PlayableMedia.Online) {
-            "https://music.126.net/ncm/${media.id}"
+            if (reloadToken != null) {
+                "https://music.126.net/ncm/${media.id}?reload=$reloadToken"
+            } else {
+                "https://music.126.net/ncm/${media.id}"
+            }
         } else {
             media.encodeUri()
         }

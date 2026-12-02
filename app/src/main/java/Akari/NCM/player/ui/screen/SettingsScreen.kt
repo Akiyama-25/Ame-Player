@@ -180,19 +180,32 @@ fun SettingsScreen(
     var showLogSizeDialog by remember { mutableStateOf(false) }
     var showLoudnessDialog by remember { mutableStateOf(false) }
     var showQualityDialog by remember { mutableStateOf(false) }
+    var showWifiQualityDialog by remember { mutableStateOf(false) }
+    var showCellularQualityDialog by remember { mutableStateOf(false) }
+    var showSpecialFallbackDialog by remember { mutableStateOf(false) }
     var showDownloadQualityDialog by remember { mutableStateOf(false) }
     var showDownloadPathDialog by remember { mutableStateOf(false) }
     var showDownloadedTracksDialog by remember { mutableStateOf(false) }
     var showFontDialog by remember { mutableStateOf(false) }
 
     val selectedQuality by sessionManager.qualityState.collectAsState()
+    val networkQualityIsolation by sessionManager.networkQualityIsolationState.collectAsState()
+    val selectedWifiQuality by sessionManager.wifiQualityState.collectAsState()
+    val selectedCellularQuality by sessionManager.cellularQualityState.collectAsState()
+    val specialQualityFallback by sessionManager.specialQualityFallbackState.collectAsState()
     val selectedDownloadQuality by sessionManager.downloadQualityState.collectAsState()
     val autoDownloadOnFavorite by sessionManager.autoDownloadOnFavoriteState.collectAsState()
     val autoDownloadWifiOnly by sessionManager.autoDownloadWifiOnlyState.collectAsState()
     val downloadPath by sessionManager.downloadPathState.collectAsState()
     val userVipTier = if (isLoggedIn) (userProfile?.vipTier ?: VipTier.NONE) else VipTier.NONE
-    val effectiveQuality = remember(selectedQuality, userProfile, isLoggedIn) {
+    val effectiveQuality = remember(selectedQuality, networkQualityIsolation, selectedWifiQuality, selectedCellularQuality, userProfile, isLoggedIn) {
         sessionManager.getEffectiveQualityLevel()
+    }
+    val effectiveWifiQuality = remember(selectedWifiQuality, selectedQuality, userProfile, isLoggedIn) {
+        sessionManager.getEffectiveWifiQualityLevel()
+    }
+    val effectiveCellularQuality = remember(selectedCellularQuality, userProfile, isLoggedIn) {
+        sessionManager.getEffectiveCellularQualityLevel()
     }
     val effectiveDownloadQuality = remember(selectedDownloadQuality, userProfile, isLoggedIn) {
         sessionManager.getEffectiveDownloadQualityLevel()
@@ -372,9 +385,14 @@ fun SettingsScreen(
                                     SettingsInnerDivider()
                                 }
 
+                                val playbackQualitySummary = if (networkQualityIsolation) {
+                                    "Wi-Fi ${effectiveWifiQuality.label} / 数据 ${effectiveCellularQuality.label}"
+                                } else {
+                                    effectiveQuality.label
+                                }
                                 SettingsCategoryRow(
                                     category = SettingsCategory.PLAYBACK,
-                                    subtitle = "${effectiveQuality.label} · 音量均衡${if (volumeNormalizationEnabled) "已开" else "已关"} · 淡入淡出${if (playbackFadeEnabled) "已开" else "已关"}",
+                                    subtitle = "$playbackQualitySummary · 音量均衡${if (volumeNormalizationEnabled) "已开" else "已关"} · 淡入淡出${if (playbackFadeEnabled) "已开" else "已关"}",
                                     icon = Icons.Rounded.PlayCircle,
                                     onClick = { selectedCategory = SettingsCategory.PLAYBACK }
                                 )
@@ -670,11 +688,84 @@ fun SettingsScreen(
                                     Column(modifier = Modifier.fillMaxWidth()) {
                                         SectionHeader("音频与声音")
                                         SettingsGroupCard {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable {
+                                                        sessionManager.setNetworkQualityIsolationEnabled(!networkQualityIsolation)
+                                                    }
+                                                    .padding(horizontal = 18.dp, vertical = 12.dp)
+                                                    .testTag("setting_network_quality_isolation"),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "Wi-Fi / 移动数据音质隔离",
+                                                        style = MaterialTheme.typography.bodyLarge,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                    Spacer(modifier = Modifier.height(2.dp))
+                                                    Text(
+                                                        text = if (networkQualityIsolation) {
+                                                            "已开启 · Wi-Fi 与移动数据分别使用独立默认播放音质（默认下载音质不受影响）"
+                                                        } else {
+                                                            "已关闭 · Wi-Fi 与移动数据共用同一默认播放音质"
+                                                        },
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                Switch(
+                                                    checked = networkQualityIsolation,
+                                                    onCheckedChange = {
+                                                        sessionManager.setNetworkQualityIsolationEnabled(it)
+                                                    },
+                                                    modifier = Modifier.testTag("switch_network_quality_isolation")
+                                                )
+                                            }
+
+                                            SettingsInnerDivider()
+
+                                            if (!networkQualityIsolation) {
+                                                SettingItem(
+                                                    title = "在线播放音质",
+                                                    subtitle = "${effectiveQuality.label} · ${userVipTier.label} (${effectiveQuality.description})",
+                                                    onClick = { showQualityDialog = true },
+                                                    modifier = Modifier.testTag("setting_playback_quality")
+                                                )
+                                            } else {
+                                                SettingItem(
+                                                    title = "Wi-Fi 默认播放音质",
+                                                    subtitle = "${effectiveWifiQuality.label} · ${userVipTier.label} (${effectiveWifiQuality.description})",
+                                                    onClick = { showWifiQualityDialog = true },
+                                                    modifier = Modifier.testTag("setting_wifi_playback_quality")
+                                                )
+
+                                                SettingsInnerDivider()
+
+                                                SettingItem(
+                                                    title = "移动数据默认播放音质",
+                                                    subtitle = "${effectiveCellularQuality.label} · ${userVipTier.label} (${effectiveCellularQuality.description})",
+                                                    onClick = { showCellularQualityDialog = true },
+                                                    modifier = Modifier.testTag("setting_cellular_playback_quality")
+                                                )
+                                            }
+
+                                            SettingsInnerDivider()
+
+                                            val specialFallbackChainPreview = remember(specialQualityFallback) {
+                                                Akari.NCM.player.api.NcmApi.qualityFallbackOrder(
+                                                    targetQuality = QualityLevel.DOLBY,
+                                                    specialFallbackTarget = specialQualityFallback
+                                                ).joinToString(" > ") { shortQualityChainName(it) }
+                                            }
                                             SettingItem(
-                                                title = "在线播放音质",
-                                                subtitle = "${effectiveQuality.label} · ${userVipTier.label} (${effectiveQuality.description})",
-                                                onClick = { showQualityDialog = true },
-                                                modifier = Modifier.testTag("setting_playback_quality")
+                                                title = "特殊音质回退起点",
+                                                subtitle = "回退至 ${specialQualityFallback.label} · 链路: $specialFallbackChainPreview",
+                                                onClick = { showSpecialFallbackDialog = true },
+                                                modifier = Modifier.testTag("setting_special_quality_fallback")
                                             )
 
                                             SettingsInnerDivider()
@@ -1841,6 +1932,43 @@ fun SettingsScreen(
         )
     }
 
+    if (showWifiQualityDialog) {
+        QualitySelectionDialog(
+            title = "选择 Wi-Fi 默认播放音质",
+            currentQuality = effectiveWifiQuality,
+            userVipTier = userVipTier,
+            onSelectQuality = { quality ->
+                sessionManager.saveWifiQualityLevel(quality)
+                showWifiQualityDialog = false
+            },
+            onDismiss = { showWifiQualityDialog = false }
+        )
+    }
+
+    if (showCellularQualityDialog) {
+        QualitySelectionDialog(
+            title = "选择移动数据默认播放音质",
+            currentQuality = effectiveCellularQuality,
+            userVipTier = userVipTier,
+            onSelectQuality = { quality ->
+                sessionManager.saveCellularQualityLevel(quality)
+                showCellularQualityDialog = false
+            },
+            onDismiss = { showCellularQualityDialog = false }
+        )
+    }
+
+    if (showSpecialFallbackDialog) {
+        SpecialQualityFallbackDialog(
+            currentFallbackTarget = specialQualityFallback,
+            onSelectFallbackTarget = { target ->
+                sessionManager.saveSpecialQualityFallbackTarget(target)
+                showSpecialFallbackDialog = false
+            },
+            onDismiss = { showSpecialFallbackDialog = false }
+        )
+    }
+
     if (showDownloadQualityDialog) {
         QualitySelectionDialog(
             title = "选择默认下载音质",
@@ -2714,6 +2842,114 @@ private fun ColorPickerRow(
     }
 }
 
+private fun shortQualityChainName(quality: QualityLevel): String = when (quality) {
+    QualityLevel.DOLBY -> "杜比全景音"
+    QualityLevel.VIVID -> "臻音全景音"
+    QualityLevel.SKY -> "沉浸环绕音"
+    QualityLevel.JYMASTER -> "超清母带"
+    QualityLevel.JYEFFECT -> "高清臻音"
+    QualityLevel.HIRES -> "Hi-Res"
+    QualityLevel.LOSSLESS -> "无损"
+    QualityLevel.EXHIGH -> "极高"
+    QualityLevel.STANDARD -> "标准"
+}
+
+@Composable
+private fun SpecialQualityFallbackDialog(
+    currentFallbackTarget: QualityLevel,
+    onSelectFallbackTarget: (QualityLevel) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("special_quality_fallback_dialog"),
+        title = {
+            Column {
+                Text(
+                    "特殊音质回退起点",
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    "当歌曲不支持所选特殊音质（杜比全景音 / 臻音全景音 / 沉浸环绕音）时，依次尝试特殊链路后从下方所选普通音质开始继续回退",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                QualityLevel.SPECIAL_FALLBACK_OPTIONS.forEach { option ->
+                    val isSelected = currentFallbackTarget == option
+                    val chainPreview = remember(option) {
+                        Akari.NCM.player.api.NcmApi.qualityFallbackOrder(
+                            targetQuality = QualityLevel.DOLBY,
+                            specialFallbackTarget = option
+                        ).joinToString(" > ") { shortQualityChainName(it) }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                        } else {
+                            Color.Transparent
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onSelectFallbackTarget(option) }
+                            .testTag("special_fallback_option_${option.value}")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = isSelected,
+                                onClick = { onSelectFallbackTarget(option) }
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = option.label,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "示例链路: $chainPreview",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            AdaptiveButtonGroup(
+                buttons = listOf(
+                    AdaptiveButtonSpec(
+                        text = "取消",
+                        onClick = onDismiss,
+                        style = ExpressiveButtonStyle.TONAL
+                    )
+                )
+            )
+        }
+    )
+}
+
 @Composable
 private fun QualitySelectionDialog(
     title: String = "选择在线播放音质",
@@ -2743,84 +2979,40 @@ private fun QualitySelectionDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 420.dp)
+                    .heightIn(max = 460.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                QualityLevel.entries.forEach { quality ->
-                    val isUnlocked = quality.requiredVipTier.level <= userVipTier.level
-                    val isSelected = currentQuality == quality
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (isSelected) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                        } else {
-                            Color.Transparent
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .alpha(if (isUnlocked) 1f else 0.48f)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable(enabled = isUnlocked) { onSelectQuality(quality) }
-                            .testTag("quality_option_${quality.value}")
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = isSelected,
-                                onClick = if (isUnlocked) ({ onSelectQuality(quality) }) else null,
-                                enabled = isUnlocked
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = quality.label,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    if (quality.requiredVipTier != VipTier.NONE) {
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Surface(
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = if (quality.requiredVipTier == VipTier.SVIP) {
-                                                MaterialTheme.colorScheme.tertiaryContainer
-                                            } else {
-                                                MaterialTheme.colorScheme.secondaryContainer
-                                            }
-                                        ) {
-                                            Text(
-                                                text = quality.requiredVipTier.badgeText,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (quality.requiredVipTier == VipTier.SVIP) {
-                                                    MaterialTheme.colorScheme.onTertiaryContainer
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSecondaryContainer
-                                                },
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = if (isUnlocked) {
-                                        quality.description
-                                    } else {
-                                        "需要${quality.requiredVipTier.label}解锁 · ${quality.description}"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
+                Text(
+                    text = "特殊音质",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+                QualityLevel.SPECIAL_CHAIN.forEach { quality ->
+                    SettingsQualityOptionRow(
+                        quality = quality,
+                        currentQuality = currentQuality,
+                        userVipTier = userVipTier,
+                        onSelectQuality = onSelectQuality
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "普通音质",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+                QualityLevel.NORMAL_CHAIN.forEach { quality ->
+                    SettingsQualityOptionRow(
+                        quality = quality,
+                        currentQuality = currentQuality,
+                        userVipTier = userVipTier,
+                        onSelectQuality = onSelectQuality
+                    )
                 }
             }
         },
@@ -2836,6 +3028,88 @@ private fun QualitySelectionDialog(
             )
         }
     )
+}
+
+@Composable
+private fun SettingsQualityOptionRow(
+    quality: QualityLevel,
+    currentQuality: QualityLevel,
+    userVipTier: VipTier,
+    onSelectQuality: (QualityLevel) -> Unit
+) {
+    val isUnlocked = quality.requiredVipTier.level <= userVipTier.level
+    val isSelected = currentQuality == quality
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (isSelected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+        } else {
+            Color.Transparent
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (isUnlocked) 1f else 0.48f)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(enabled = isUnlocked) { onSelectQuality(quality) }
+            .testTag("quality_option_${quality.value}")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            RadioButton(
+                selected = isSelected,
+                onClick = if (isUnlocked) ({ onSelectQuality(quality) }) else null,
+                enabled = isUnlocked
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = quality.label,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (quality.requiredVipTier != VipTier.NONE) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (quality.requiredVipTier == VipTier.SVIP) {
+                                MaterialTheme.colorScheme.tertiaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            }
+                        ) {
+                            Text(
+                                text = quality.requiredVipTier.badgeText,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (quality.requiredVipTier == VipTier.SVIP) {
+                                    MaterialTheme.colorScheme.onTertiaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                },
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = if (isUnlocked) {
+                        quality.description
+                    } else {
+                        "需要${quality.requiredVipTier.label}解锁 · ${quality.description}"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
 }
 
 @Composable

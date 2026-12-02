@@ -172,6 +172,13 @@ class AudioDownloadManager(
         return record.takeIf { recordExists(it) }
     }
 
+    fun getDownloadedQualityLevels(songId: String): Set<QualityLevel> {
+        val record = getDownloadedRecord(songId) ?: return emptySet()
+        val parsed = QualityLevel.fromValueOrNull(record.actualQualityLevel)
+            ?: QualityLevel.fromValueOrNull(record.requestedQuality)
+        return if (parsed != null) setOf(parsed) else emptySet()
+    }
+
     fun isDownloading(songId: String): Boolean {
         val status = _activeTasks.value[songId]?.status
         return status == DownloadStatus.QUEUED || status == DownloadStatus.DOWNLOADING
@@ -771,7 +778,7 @@ class AudioDownloadManager(
                 return pathExt
             }
             return when (requestedQuality) {
-                QualityLevel.STANDARD, QualityLevel.EXHIGH -> "mp3"
+                QualityLevel.STANDARD, QualityLevel.EXHIGH, QualityLevel.VIVID -> "mp3"
                 QualityLevel.DOLBY -> "m4a"
                 else -> "flac"
             }
