@@ -16,6 +16,7 @@
   <img src="assets/Screenshot_2026-11-17-13-10-56-259_lockscreen.jpg" width="22%" alt="Screenshot 5" />
   <img src="assets/Screenshot_2026-12-01-20-52-03-085_Akari.NCM.player.jpg" width="22%" alt="Screenshot 6" />
   <img src="assets/Screenshot_2026-12-02-15-41-50-263_Akari.NCM.player.jpg" width="22%" alt="Screenshot 7" />
+  <img src="assets/Screenshot_2026-12-02-15-45-32-548_Akari.NCM.player.jpg" width="22%" alt="Screenshot 8" />
 </p>
 
 > HyperOS 上岛效果不代表实际效果，如需达到，请在设备安装 LSPosed 后，使用 [Hyper Helper](https://github.com/HowieHChen/XiaomiHelper) 修改。
