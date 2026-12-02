@@ -207,10 +207,10 @@ class PlayerQueuePullDownTest {
     @Config(qualifiers = "w400dp-h1200dp")
     fun testPortraitPlayQueue_shuffleOrderToggleSwitchesBetweenActualAndOriginalOrder() {
         val tracks = listOf(
-            PlayableMedia.LocalNcm("a", "Track Alpha", "Artist", "Album", "file:///a.flac", AudioFormat.FLAC, isNcm = false),
-            PlayableMedia.LocalNcm("b", "Track Beta", "Artist", "Album", "file:///b.flac", AudioFormat.FLAC, isNcm = false),
-            PlayableMedia.LocalNcm("c", "Track Gamma", "Artist", "Album", "file:///c.flac", AudioFormat.FLAC, isNcm = false),
-            PlayableMedia.LocalNcm("d", "Track Delta", "Artist", "Album", "file:///d.flac", AudioFormat.FLAC, isNcm = false)
+            PlayableMedia.LocalNcm(id = "a", title = "Track Alpha", artist = "Artist", album = "Album", uri = "file:///a.flac", format = AudioFormat.FLAC, isNcm = false),
+            PlayableMedia.LocalNcm(id = "b", title = "Track Beta", artist = "Artist", album = "Album", uri = "file:///b.flac", format = AudioFormat.FLAC, isNcm = false),
+            PlayableMedia.LocalNcm(id = "c", title = "Track Gamma", artist = "Artist", album = "Album", uri = "file:///c.flac", format = AudioFormat.FLAC, isNcm = false),
+            PlayableMedia.LocalNcm(id = "d", title = "Track Delta", artist = "Artist", album = "Album", uri = "file:///d.flac", format = AudioFormat.FLAC, isNcm = false)
         )
         val fakePlayer = FakeShuffleQueuePlayer(
             tracks = tracks,
