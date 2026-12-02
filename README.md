@@ -71,20 +71,44 @@ AmePlayer是一款 Android 音乐播放器 / 第三方网易云客户端
 
 ### 核心功能
 
-- **APP内嵌Netease API**，允许在不借助第三方服务的同时，使用网易云的大部分功能
-- 支持**NCM 文件直接解密与播放**，通过Netease API匹配歌词与封面信息
+- APP内嵌Netease API，允许在不借助第三方服务的同时，使用网易云的大部分功能
+- 支持NCM 文件直接解密与播放，通过Netease API匹配歌词与封面信息
+- 支持自定义不同状态下的默认音质（移动数据 / Wi-Fi）
+- 通过云端获取或本地计算的响度均衡功能
+- USB 独占
+- 借助 Android 实时通知登陆“灵动岛”
 - 通过Netease API实现：
-| 功能 | 说明 |
-|------|------|
-| **端侧网易云直连** | 纯 Kotlin WeAPI/EAPI 协议直连（兼容自定义节点兜底），支持 WebView 登录、启动静默同步云端歌单与云端收藏状态（独立 AES-256 本地加密缓存，云端真源覆盖）及每日推荐 |
-| **本地管理与 NCM 解密** | 支持 SAF 多目录扫描与 ID/文本智能匹配，原生 `FileChannel` 流式解密 `.ncm` 并提取封面与内嵌/同目录歌词 |
-| **全库搜索与深度浏览** | 支持实时输入预览、综合/单曲/专辑/歌手/歌词分类检索；内部详情返回栈支持歌手（单曲/专辑分页）与专辑多级跳 |
-| **逐字歌词系统** | 支持 AMLL TTML 多镜像竞速与缓存、网易云 YRC 逐字、LRC 翻译合并与 CJK 软分词，提供封面取色流光渲染 |
-| **音质与权益控制** | 支持标准 / 极高 (320k) / 无损 (FLAC) / Hi-Res / 高清臻音 / 超清母带选择，结合 VIP / SVIP 权益自动限制与向下安全回退 |
-| **EBU R128 响度均衡** | -14 LUFS 目标响度，支持服务端元数据、HTTP Range 11×3s 稀疏抽样与实时 Look-ahead AGC 三级策略及 4x 过采样真峰值限幅 |
-| **USB DAC 独占直通** | 原生 C++ 等时传输驱动（UAC 1.0/2.0/3.0），支持 192kHz+ Bit-Perfect 输出、独立独占音量与拔出自动暂停保护 |
-| **自定义字体引擎** | 系统字体或 SAF 导入 `.ttf/.ttc/.otf/.otc`，内置 OpenType 解析器识别可变字重 (`fvar` `wght`) 与 `CFF2` 并全局应用 |
-| **实况通知 / 灵动岛** | 通过 Android 实时通知触发系统“灵动岛” |
+> 1. 歌曲元数据获取，如歌曲封面
+> 2. 音频下载功能
+> 3. 听歌识曲功能
+> 4. 搜索功能
+> 5. 云端歌单双向同步
+
+---
+
+## 核心机制
+
+### 1. 在线播放音质与 VIP / SVIP 权益策略
+
+- **账号权益感知**：登录后自动查询会员信息，识别普通用户 / 黑胶 VIP / 黑胶 SVIP 等级（`VipTier`），在设置与播放解析阶段将目标音质限制在账号允许的最高规格内。
+- **仅向下安全回退**：播放链路基于用户选择与权益上限构造**只降不升**的降级列表（例如 `jymaster -> hires -> lossless -> exhigh -> standard`），并将音质标识纳入 `CacheDataSource` 缓存键（`<songId>#<quality>`），切换音质时自动失效旧缓存。
+
+### 2. 自定义可变字体引擎
+
+- `OpenTypeFontInspector` 直接解析字体文件的 `sfnt` / `ttcf` 头部与 `fvar` / `CFF2` 表，识别可变字重轴（`wght`）范围并将 Compose `FontWeight`（100–900）分段线性映射至字体轴区间。
+- 通过 `CustomFontManager` 统一管理本地系统字体与用户导入字体，并在 `AmePlayerTheme` 中动态替换全局 `Typography`。
+
+### 3. 实况通知伪装包
+
+| 包体类型 | 文件名命名格式 | Application ID (包名) |
+|---------|--------------|----------------------|
+| **标准通用包** | `Ame-Player-<版本号>-signed.apk` | `Akari.NCM.player` |
+| **Apple Music 伪装包** | `Ame-Player-<版本号>-Apple_Music-signed.apk` | `com.apple.android.music` |
+| **Spotify 伪装包** | `Ame-Player-<版本号>-Spotify-signed.apk` | `com.spotify.music` |
+| **网易云音乐 伪装包** | `Ame-Player-<版本号>-Netease_Music-signed.apk` | `com.netease.cloudmusic` |
+
+> [!WARNING]
+> 不同包名的 AmePlayer 之间数据不互通，且无法与所伪装的官方应用共存。
 
 ---
 
@@ -173,32 +197,6 @@ cd Ame-Player
 ```
 
 > **提示**：GitHub Actions 工作流（`.github/workflows/build-signed-apk.yml` 与 `release-signed-apk.yml`）运行在 GitHub Actions 托管环境（`ubuntu-latest`）上，并依赖仓库配置的签名 Secrets。在 Fork 仓库中构建请自行配置签名变量或使用未签名构建。
-
----
-
-## 核心机制
-
-### 1. 在线播放音质与 VIP / SVIP 权益策略
-
-- **账号权益感知**：登录后自动查询会员信息，识别普通用户 / 黑胶 VIP / 黑胶 SVIP 等级（`VipTier`），在设置与播放解析阶段将目标音质限制在账号允许的最高规格内。
-- **仅向下安全回退**：播放链路基于用户选择与权益上限构造**只降不升**的降级列表（例如 `jymaster -> hires -> lossless -> exhigh -> standard`），并将音质标识纳入 `CacheDataSource` 缓存键（`<songId>#<quality>`），切换音质时自动失效旧缓存。
-
-### 2. 自定义可变字体引擎
-
-- `OpenTypeFontInspector` 直接解析字体文件的 `sfnt` / `ttcf` 头部与 `fvar` / `CFF2` 表，识别可变字重轴（`wght`）范围并将 Compose `FontWeight`（100–900）分段线性映射至字体轴区间。
-- 通过 `CustomFontManager` 统一管理本地系统字体与用户导入字体，并在 `AmePlayerTheme` 中动态替换全局 `Typography`。
-
-### 3. 实况通知伪装包
-
-| 包体类型 | 文件名命名格式 | Application ID (包名) |
-|---------|--------------|----------------------|
-| **标准通用包** | `Ame-Player-<版本号>-signed.apk` | `Akari.NCM.player` |
-| **Apple Music 伪装包** | `Ame-Player-<版本号>-Apple_Music-signed.apk` | `com.apple.android.music` |
-| **Spotify 伪装包** | `Ame-Player-<版本号>-Spotify-signed.apk` | `com.spotify.music` |
-| **网易云音乐 伪装包** | `Ame-Player-<版本号>-Netease_Music-signed.apk` | `com.netease.cloudmusic` |
-
-> [!WARNING]
-> 不同包名的 AmePlayer 之间数据不互通，且无法与所伪装的官方应用共存。
 
 ---
 
