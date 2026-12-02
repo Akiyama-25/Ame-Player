@@ -5,6 +5,9 @@ import Akari.NCM.player.api.NcmApi
 import Akari.NCM.player.core.PlayableMedia
 import Akari.NCM.player.core.QualityLevel
 import Akari.NCM.player.core.VipTier
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -301,98 +304,109 @@ private fun SongQualityDialogBody(
     onSelectQuality: (QualityLevel) -> Unit,
     onRetry: () -> Unit
 ) {
-    when {
-        isLoading -> {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 24.dp)
-                    .testTag(loadingTag),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                CircularProgressIndicator(modifier = Modifier.size(32.dp), strokeWidth = 3.dp)
-                Text(
-                    text = "正在向云端查询该歌曲所有可用音质...",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(
+                animationSpec = tween(
+                    durationMillis = 500,
+                    easing = FastOutSlowInEasing
                 )
-            }
-        }
-        loadError != null -> {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 12.dp)
-                    .testTag(errorTag),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = loadError,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error
-                )
-                FilledTonalButton(
-                    onClick = onRetry,
-                    modifier = Modifier.testTag(retryButtonTag)
+            )
+    ) {
+        when {
+            isLoading -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 24.dp)
+                        .testTag(loadingTag),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text("重新查询")
+                    CircularProgressIndicator(modifier = Modifier.size(32.dp), strokeWidth = 3.dp)
+                    Text(
+                        text = "正在向云端查询该歌曲所有可用音质...",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
-        }
-        else -> {
-            val specialItems = availableQualities.filter { it.quality.isSpecial }
-            val normalItems = availableQualities.filterNot { it.quality.isSpecial }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 420.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                if (specialItems.isNotEmpty()) {
-                    QualityGroupHeader("特殊音质")
-                    specialItems.forEach { item ->
-                        SongQualityOptionRow(
-                            item = item,
-                            isSelected = selectedQuality == item.quality,
-                            isCurrentPlaying = currentPlayingQuality == item.quality,
-                            isDownloadedQuality = item.quality in downloadedQualities,
-                            userVipTier = userVipTier,
-                            optionTag = "$optionTagPrefix${item.quality.value}",
-                            downloadedBadgeTag = "$downloadedBadgeTagPrefix${item.quality.value}",
-                            currentBadgeTag = "$currentBadgeTagPrefix${item.quality.value}",
-                            onClick = { onSelectQuality(item.quality) }
-                        )
-                    }
-                }
-                if (normalItems.isNotEmpty()) {
-                    if (specialItems.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        QualityGroupHeader("普通音质")
-                    }
-                    normalItems.forEach { item ->
-                        SongQualityOptionRow(
-                            item = item,
-                            isSelected = selectedQuality == item.quality,
-                            isCurrentPlaying = currentPlayingQuality == item.quality,
-                            isDownloadedQuality = item.quality in downloadedQualities,
-                            userVipTier = userVipTier,
-                            optionTag = "$optionTagPrefix${item.quality.value}",
-                            downloadedBadgeTag = "$downloadedBadgeTagPrefix${item.quality.value}",
-                            currentBadgeTag = "$currentBadgeTagPrefix${item.quality.value}",
-                            onClick = { onSelectQuality(item.quality) }
-                        )
-                    }
-                }
-                if (selectedQuality == null) {
-                    Spacer(modifier = Modifier.height(4.dp))
+            loadError != null -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp)
+                        .testTag(errorTag),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Text(
-                        text = emptyUnlockedMessage,
-                        style = MaterialTheme.typography.bodySmall,
+                        text = loadError,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.error
                     )
+                    FilledTonalButton(
+                        onClick = onRetry,
+                        modifier = Modifier.testTag(retryButtonTag)
+                    ) {
+                        Text("重新查询")
+                    }
+                }
+            }
+            else -> {
+                val specialItems = availableQualities.filter { it.quality.isSpecial }
+                val normalItems = availableQualities.filterNot { it.quality.isSpecial }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (specialItems.isNotEmpty()) {
+                        QualityGroupHeader("特殊音质")
+                        specialItems.forEach { item ->
+                            SongQualityOptionRow(
+                                item = item,
+                                isSelected = selectedQuality == item.quality,
+                                isCurrentPlaying = currentPlayingQuality == item.quality,
+                                isDownloadedQuality = item.quality in downloadedQualities,
+                                userVipTier = userVipTier,
+                                optionTag = "$optionTagPrefix${item.quality.value}",
+                                downloadedBadgeTag = "$downloadedBadgeTagPrefix${item.quality.value}",
+                                currentBadgeTag = "$currentBadgeTagPrefix${item.quality.value}",
+                                onClick = { onSelectQuality(item.quality) }
+                            )
+                        }
+                    }
+                    if (normalItems.isNotEmpty()) {
+                        if (specialItems.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            QualityGroupHeader("普通音质")
+                        }
+                        normalItems.forEach { item ->
+                            SongQualityOptionRow(
+                                item = item,
+                                isSelected = selectedQuality == item.quality,
+                                isCurrentPlaying = currentPlayingQuality == item.quality,
+                                isDownloadedQuality = item.quality in downloadedQualities,
+                                userVipTier = userVipTier,
+                                optionTag = "$optionTagPrefix${item.quality.value}",
+                                downloadedBadgeTag = "$downloadedBadgeTagPrefix${item.quality.value}",
+                                currentBadgeTag = "$currentBadgeTagPrefix${item.quality.value}",
+                                onClick = { onSelectQuality(item.quality) }
+                            )
+                        }
+                    }
+                    if (selectedQuality == null) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = emptyUnlockedMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
             }
         }

@@ -30,8 +30,11 @@ import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -39,6 +42,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -728,29 +732,61 @@ fun SettingsScreen(
 
                                             SettingsInnerDivider()
 
-                                            if (!networkQualityIsolation) {
-                                                SettingItem(
-                                                    title = "在线播放音质",
-                                                    subtitle = "${effectiveQuality.label} · ${userVipTier.label} (${effectiveQuality.description})",
-                                                    onClick = { showQualityDialog = true },
-                                                    modifier = Modifier.testTag("setting_playback_quality")
-                                                )
-                                            } else {
-                                                SettingItem(
-                                                    title = "Wi-Fi 默认播放音质",
-                                                    subtitle = "${effectiveWifiQuality.label} · ${userVipTier.label} (${effectiveWifiQuality.description})",
-                                                    onClick = { showWifiQualityDialog = true },
-                                                    modifier = Modifier.testTag("setting_wifi_playback_quality")
-                                                )
+                                            AnimatedContent(
+                                                targetState = networkQualityIsolation,
+                                                transitionSpec = {
+                                                    fadeIn(
+                                                        animationSpec = tween(
+                                                            durationMillis = 500,
+                                                            easing = FastOutSlowInEasing
+                                                        )
+                                                    ).togetherWith(
+                                                        fadeOut(
+                                                            animationSpec = tween(
+                                                                durationMillis = 500,
+                                                                easing = FastOutSlowInEasing
+                                                            )
+                                                        )
+                                                    ).using(
+                                                        SizeTransform(
+                                                            clip = true,
+                                                            sizeAnimationSpec = { _, _ ->
+                                                                tween(
+                                                                    durationMillis = 500,
+                                                                    easing = FastOutSlowInEasing
+                                                                )
+                                                            }
+                                                        )
+                                                    )
+                                                },
+                                                label = "NetworkQualityIsolationTransition"
+                                            ) { isolated ->
+                                                if (!isolated) {
+                                                    SettingItem(
+                                                        title = "在线播放音质",
+                                                        subtitle = "${effectiveQuality.label} · ${userVipTier.label} (${effectiveQuality.description})",
+                                                        onClick = { showQualityDialog = true },
+                                                        modifier = Modifier.testTag("setting_playback_quality")
+                                                    )
+                                                } else {
+                                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                                        SettingItem(
+                                                            title = "Wi-Fi 默认播放音质",
+                                                            subtitle = "${effectiveWifiQuality.label} · ${userVipTier.label} (${effectiveWifiQuality.description})",
+                                                            onClick = { showWifiQualityDialog = true },
+                                                            modifier = Modifier.testTag("setting_wifi_playback_quality")
+                                                        )
 
-                                                SettingsInnerDivider()
+                                                        SettingsInnerDivider()
 
-                                                SettingItem(
-                                                    title = "移动数据默认播放音质",
-                                                    subtitle = "${effectiveCellularQuality.label} · ${userVipTier.label} (${effectiveCellularQuality.description})",
-                                                    onClick = { showCellularQualityDialog = true },
-                                                    modifier = Modifier.testTag("setting_cellular_playback_quality")
-                                                )
+                                                        SettingItem(
+                                                            title = "移动数据默认播放音质",
+                                                            subtitle = "${effectiveCellularQuality.label} · ${userVipTier.label} (${effectiveCellularQuality.description})",
+                                                            onClick = { showCellularQualityDialog = true },
+                                                            modifier = Modifier.testTag("setting_cellular_playback_quality")
+                                                        )
+                                                    }
+                                                }
                                             }
 
                                             SettingsInnerDivider()
