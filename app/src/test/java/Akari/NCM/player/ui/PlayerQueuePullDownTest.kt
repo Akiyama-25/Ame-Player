@@ -3,11 +3,20 @@ package Akari.NCM.player.ui
 import Akari.NCM.player.api.NcmApi
 import Akari.NCM.player.core.AppLogger
 import Akari.NCM.player.core.AudioFormat
+import Akari.NCM.player.core.AudioFormatInfo
 import Akari.NCM.player.core.PlayableMedia
+import Akari.NCM.player.core.PlaybackState
+import Akari.NCM.player.core.PlayerController
+import Akari.NCM.player.core.PlayerState
+import Akari.NCM.player.core.PlaylistSourceType
+import Akari.NCM.player.core.RepeatMode
+import Akari.NCM.player.core.UsbDeviceDetails
+import Akari.NCM.player.core.loudness.LoudnessNormalizationState
 import Akari.NCM.player.data.ThemePrefs
 import Akari.NCM.player.data.UsbAudioManager
 import Akari.NCM.player.data.UserSessionManager
 import Akari.NCM.player.player.AmePlayerEngine
+import Akari.NCM.player.ui.component.buildDisplayedQueueEntries
 import Akari.NCM.player.ui.screen.PlayerScreen
 import android.content.Context
 import androidx.activity.ComponentActivity
@@ -15,14 +24,17 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.media3.common.util.UnstableApi
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -144,4 +156,188 @@ class PlayerQueuePullDownTest {
             composeTestRule.onAllNodesWithTag("play_queue_pull_handle").fetchSemanticsNodes().size
         )
     }
+
+    @Test
+    fun testAmePlayerEngine_shuffledOrderIndices_matchesExoPlayerTimeline() {
+        val tracks = (1..5).map { idx ->
+            PlayableMedia.LocalNcm(
+                id = "track_$idx",
+                title = "Track $idx",
+                artist = "Artist $idx",
+                album = "Album $idx",
+                uri = "file:///storage/emulated/0/Music/track_$idx.flac",
+                format = AudioFormat.FLAC,
+                isNcm = false
+            )
+        }
+        composeTestRule.runOnUiThread {
+            playerEngine.loadPlaylist(tracks, startIndex = 0)
+            if (!playerEngine.shuffleEnabled.value) {
+                playerEngine.toggleShuffle()
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        val exposedOrder = playerEngine.shuffledOrderIndices.value
+        assertEquals(tracks.size, exposedOrder.size)
+        assertEquals((0 until tracks.size).toSet(), exposedOrder.toSet())
+        val timelineOrder = AmePlayerEngine.computeShuffledOrderIndices(playerEngine.player.currentTimeline)
+        assertEquals(timelineOrder, exposedOrder)
+
+        val actualEntries = buildDisplayedQueueEntries(
+            playlist = tracks,
+            shuffleEnabled = true,
+            isInfiniteMode = false,
+            useActualShuffleOrder = true,
+            shuffledOrderIndices = exposedOrder
+        )
+        assertEquals(exposedOrder, actualEntries.map { it.originalIndex })
+
+        val originalEntries = buildDisplayedQueueEntries(
+            playlist = tracks,
+            shuffleEnabled = true,
+            isInfiniteMode = false,
+            useActualShuffleOrder = false,
+            shuffledOrderIndices = exposedOrder
+        )
+        assertEquals((0 until tracks.size).toList(), originalEntries.map { it.originalIndex })
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h1200dp")
+    fun testPortraitPlayQueue_shuffleOrderToggleSwitchesBetweenActualAndOriginalOrder() {
+        val tracks = listOf(
+            PlayableMedia.LocalNcm("a", "Track Alpha", "Artist", "Album", "file:///a.flac", AudioFormat.FLAC, isNcm = false),
+            PlayableMedia.LocalNcm("b", "Track Beta", "Artist", "Album", "file:///b.flac", AudioFormat.FLAC, isNcm = false),
+            PlayableMedia.LocalNcm("c", "Track Gamma", "Artist", "Album", "file:///c.flac", AudioFormat.FLAC, isNcm = false),
+            PlayableMedia.LocalNcm("d", "Track Delta", "Artist", "Album", "file:///d.flac", AudioFormat.FLAC, isNcm = false)
+        )
+        val fakePlayer = FakeShuffleQueuePlayer(
+            tracks = tracks,
+            initialIndex = 2,
+            initialShuffle = true,
+            initialShuffledOrder = listOf(2, 0, 3, 1)
+        )
+
+        composeTestRule.setContent {
+            PlayerScreen(
+                playerState = fakePlayer,
+                playerController = fakePlayer,
+                ncmApi = ncmApi,
+                onBackClick = {},
+                onAddToPlaylistClick = {},
+                onToggleQueueClick = {}
+            )
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("btn_open_queue").performClick()
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.waitForIdle()
+
+        // Shuffle mode active -> selector bar visible, defaults to actual shuffled playback order [c, a, d, b]
+        composeTestRule.onNodeWithTag("play_queue_shuffle_order_bar", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("btn_queue_order_actual", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("btn_queue_order_original", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("1 / 4", useUnmergedTree = true).assertIsDisplayed()
+
+        val gammaActualTop = composeTestRule.onNodeWithTag("play_queue_item_c").fetchSemanticsNode().boundsInRoot.top
+        val alphaActualTop = composeTestRule.onNodeWithTag("play_queue_item_a").fetchSemanticsNode().boundsInRoot.top
+        val deltaActualTop = composeTestRule.onNodeWithTag("play_queue_item_d").fetchSemanticsNode().boundsInRoot.top
+        val betaActualTop = composeTestRule.onNodeWithTag("play_queue_item_b").fetchSemanticsNode().boundsInRoot.top
+        assertTrue("Actual order should place Track Gamma before Track Alpha", gammaActualTop < alphaActualTop)
+        assertTrue("Actual order should place Track Alpha before Track Delta", alphaActualTop < deltaActualTop)
+        assertTrue("Actual order should place Track Delta before Track Beta", deltaActualTop < betaActualTop)
+
+        // Clicking Track Delta in actual order must skip to its original ExoPlayer index (3)
+        composeTestRule.onNodeWithTag("play_queue_item_d").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(3, fakePlayer.lastSkippedIndex)
+
+        // Switch to original playlist order [a, b, c, d]
+        composeTestRule.onNodeWithTag("btn_queue_order_original", useUnmergedTree = true).performClick()
+        composeTestRule.mainClock.advanceTimeBy(400)
+        composeTestRule.waitForIdle()
+        assertFalse(ThemePrefs.shuffleQueueShowActualOrder)
+        composeTestRule.onNodeWithText("3 / 4", useUnmergedTree = true).assertIsDisplayed()
+
+        val alphaOrigTop = composeTestRule.onNodeWithTag("play_queue_item_a").fetchSemanticsNode().boundsInRoot.top
+        val betaOrigTop = composeTestRule.onNodeWithTag("play_queue_item_b").fetchSemanticsNode().boundsInRoot.top
+        val gammaOrigTop = composeTestRule.onNodeWithTag("play_queue_item_c").fetchSemanticsNode().boundsInRoot.top
+        val deltaOrigTop = composeTestRule.onNodeWithTag("play_queue_item_d").fetchSemanticsNode().boundsInRoot.top
+        assertTrue("Original order should place Track Alpha before Track Beta", alphaOrigTop < betaOrigTop)
+        assertTrue("Original order should place Track Beta before Track Gamma", betaOrigTop < gammaOrigTop)
+        assertTrue("Original order should place Track Gamma before Track Delta", gammaOrigTop < deltaOrigTop)
+
+        // Clicking Track Beta in original order skips to original index 1
+        composeTestRule.onNodeWithTag("play_queue_item_b").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(1, fakePlayer.lastSkippedIndex)
+
+        // Switch back to actual shuffled order
+        composeTestRule.onNodeWithTag("btn_queue_order_actual", useUnmergedTree = true).performClick()
+        composeTestRule.mainClock.advanceTimeBy(400)
+        composeTestRule.waitForIdle()
+        assertTrue(ThemePrefs.shuffleQueueShowActualOrder)
+
+        // Disable shuffle -> selector bar hides and list falls back to original order
+        fakePlayer.shuffleEnabled.value = false
+        composeTestRule.mainClock.advanceTimeBy(400)
+        composeTestRule.waitForIdle()
+        assertEquals(
+            0,
+            composeTestRule.onAllNodesWithTag("play_queue_shuffle_order_bar", useUnmergedTree = true).fetchSemanticsNodes().size
+        )
+    }
+}
+
+private class FakeShuffleQueuePlayer(
+    tracks: List<PlayableMedia>,
+    initialIndex: Int,
+    initialShuffle: Boolean,
+    initialShuffledOrder: List<Int>
+) : PlayerState, PlayerController {
+    override val currentMedia = MutableStateFlow<PlayableMedia?>(tracks.getOrNull(initialIndex))
+    override val isPlaying = MutableStateFlow(false)
+    override val playbackState = MutableStateFlow(PlaybackState.READY)
+    override val currentPositionMs = MutableStateFlow(0L)
+    override val durationMs = MutableStateFlow(180_000L)
+    override val volume = MutableStateFlow(1f)
+    override val repeatMode = MutableStateFlow(RepeatMode.OFF)
+    override val shuffleEnabled = MutableStateFlow(initialShuffle)
+    override val playlist = MutableStateFlow(tracks)
+    override val shuffledOrderIndices = MutableStateFlow(initialShuffledOrder)
+    override val currentIndex = MutableStateFlow(initialIndex)
+    override val error = MutableStateFlow<String?>(null)
+    override val audioFormatInfo = MutableStateFlow(AudioFormatInfo())
+    override val isUsbExclusiveMode = MutableStateFlow(false)
+    override val connectedUsbDeviceName = MutableStateFlow<String?>(null)
+    override val usbUacVersion = MutableStateFlow<String?>("未连接")
+    override val usbDeviceDetails = MutableStateFlow<UsbDeviceDetails?>(null)
+    override val loudnessState = MutableStateFlow(LoudnessNormalizationState())
+
+    var lastSkippedIndex: Int? = null
+
+    override fun load(media: PlayableMedia) {}
+    override fun loadPlaylist(items: List<PlayableMedia>, startIndex: Int, sourceType: PlaylistSourceType) {}
+    override fun play() {}
+    override fun pause() {}
+    override fun togglePlayPause() {}
+    override fun seekTo(positionMs: Long) {}
+    override fun skipToNext() {}
+    override fun skipToPrevious() {}
+    override fun skipToIndex(index: Int) {
+        lastSkippedIndex = index
+    }
+    override fun setRepeatMode(mode: RepeatMode) {
+        repeatMode.value = mode
+    }
+    override fun toggleShuffle() {
+        shuffleEnabled.value = !shuffleEnabled.value
+    }
+    override fun setVolume(volume: Float) {}
+    override fun setUsbExclusiveMode(enabled: Boolean) {}
+    override fun insertAsNext(media: PlayableMedia) {}
+    override fun clearUrlCache() {}
+    override fun release() {}
 }

@@ -5,7 +5,7 @@ import Akari.NCM.player.api.NcmApi
 import Akari.NCM.player.core.PlayableMedia
 import Akari.NCM.player.core.QualityLevel
 import Akari.NCM.player.core.VipTier
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
@@ -285,6 +285,12 @@ fun PlaybackQualitySelectionDialog(
     )
 }
 
+private enum class QualityDialogBodyState {
+    LOADING,
+    ERROR,
+    CONTENT
+}
+
 @Composable
 private fun SongQualityDialogBody(
     isLoading: Boolean,
@@ -304,18 +310,25 @@ private fun SongQualityDialogBody(
     onSelectQuality: (QualityLevel) -> Unit,
     onRetry: () -> Unit
 ) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .animateContentSize(
-                animationSpec = tween(
-                    durationMillis = 500,
-                    easing = FastOutSlowInEasing
-                )
-            )
-    ) {
-        when {
-            isLoading -> {
+    // 注意：不能在 Material3 AlertDialog 的 text 槽位内对可滚动 Column 使用 animateContentSize，
+    // 否则 Dialog 窗口每帧重算 maxHeight 会反复重启动画，导致弹窗缓慢拉长约 25 秒。
+    // 使用 Crossfade 让弹窗一次性按最终高度测量展开，同时保留平滑的内容淡入过渡。
+    val bodyState = when {
+        isLoading -> QualityDialogBodyState.LOADING
+        loadError != null -> QualityDialogBodyState.ERROR
+        else -> QualityDialogBodyState.CONTENT
+    }
+    Crossfade(
+        targetState = bodyState,
+        animationSpec = tween(
+            durationMillis = 240,
+            easing = FastOutSlowInEasing
+        ),
+        label = "SongQualityDialogBodyCrossfade",
+        modifier = Modifier.fillMaxWidth()
+    ) { state ->
+        when (state) {
+            QualityDialogBodyState.LOADING -> {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -332,7 +345,7 @@ private fun SongQualityDialogBody(
                     )
                 }
             }
-            loadError != null -> {
+            QualityDialogBodyState.ERROR -> {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -342,7 +355,7 @@ private fun SongQualityDialogBody(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = loadError,
+                        text = loadError.orEmpty(),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.error
                     )
@@ -354,14 +367,15 @@ private fun SongQualityDialogBody(
                     }
                 }
             }
-            else -> {
+            QualityDialogBodyState.CONTENT -> {
                 val specialItems = availableQualities.filter { it.quality.isSpecial }
                 val normalItems = availableQualities.filterNot { it.quality.isSpecial }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 420.dp)
-                        .verticalScroll(rememberScrollState()),
+                        .verticalScroll(rememberScrollState())
+                        .testTag("song_quality_dialog_list"),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     if (specialItems.isNotEmpty()) {

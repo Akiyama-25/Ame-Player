@@ -29,6 +29,7 @@ object ThemePrefs {
     private const val KEY_LIVE_ISLAND_ENABLED = "live_island_enabled"
     private const val KEY_PLAYBACK_REPEAT_MODE = "playback_repeat_mode"
     private const val KEY_PLAYBACK_SHUFFLE_ENABLED = "playback_shuffle_enabled"
+    private const val KEY_SHUFFLE_QUEUE_SHOW_ACTUAL_ORDER = "shuffle_queue_show_actual_order"
     private const val KEY_VOLUME_NORMALIZATION_ENABLED = "volume_normalization_enabled"
     private const val KEY_TARGET_LOUDNESS_LUFS = "target_loudness_lufs"
     private const val KEY_LOUDNESS_PEAK_LIMIT_ENABLED = "loudness_peak_limit_enabled"
@@ -133,6 +134,9 @@ object ThemePrefs {
     private val _autoCheckUpdateFlow = MutableStateFlow(true)
     val autoCheckUpdateFlow: StateFlow<Boolean> = _autoCheckUpdateFlow.asStateFlow()
 
+    private val _shuffleQueueShowActualOrderFlow = MutableStateFlow(true)
+    val shuffleQueueShowActualOrderFlow: StateFlow<Boolean> = _shuffleQueueShowActualOrderFlow.asStateFlow()
+
     fun init(context: Context) {
         prefs = context.getSharedPreferences(NAME, Context.MODE_PRIVATE)
         _themeFlow.value = themeMode
@@ -162,6 +166,7 @@ object ThemePrefs {
         _playbackFadeDurationMsFlow.value = playbackFadeDurationMs
         _updateChannelFlow.value = updateChannel
         _autoCheckUpdateFlow.value = autoCheckUpdate
+        _shuffleQueueShowActualOrderFlow.value = shuffleQueueShowActualOrder
     }
 
     var themeMode: String
@@ -344,6 +349,19 @@ object ThemePrefs {
             if (::prefs.isInitialized) {
                 prefs.edit().putBoolean(KEY_PLAYBACK_SHUFFLE_ENABLED, value).apply()
             }
+        }
+
+    var shuffleQueueShowActualOrder: Boolean
+        get() = if (::prefs.isInitialized) {
+            prefs.getBoolean(KEY_SHUFFLE_QUEUE_SHOW_ACTUAL_ORDER, true)
+        } else {
+            _shuffleQueueShowActualOrderFlow.value
+        }
+        set(value) {
+            if (::prefs.isInitialized) {
+                prefs.edit().putBoolean(KEY_SHUFFLE_QUEUE_SHOW_ACTUAL_ORDER, value).apply()
+            }
+            _shuffleQueueShowActualOrderFlow.value = value
         }
 
     var volumeNormalizationEnabled: Boolean

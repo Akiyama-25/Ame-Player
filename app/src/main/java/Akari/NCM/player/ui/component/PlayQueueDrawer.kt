@@ -27,8 +27,10 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
@@ -54,14 +56,16 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RepeatOne
@@ -104,6 +108,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -648,6 +653,155 @@ fun DrawerPullHandle(
     }
 }
 
+internal data class QueueDisplayEntry(
+    val originalIndex: Int,
+    val displayPosition: Int,
+    val media: PlayableMedia
+)
+
+/**
+ * 计算播放队列实际要展示的曲目条目列表：
+ * - 非随机模式 / 无限推荐模式 / 用户选择「原始顺序」时，按原始播放列表顺序展示；
+ * - 随机播放模式下且用户选择「实际顺序」时，严格按 ExoPlayer 的实际随机播放顺序展示。
+ */
+internal fun buildDisplayedQueueEntries(
+    playlist: List<PlayableMedia>,
+    shuffleEnabled: Boolean,
+    isInfiniteMode: Boolean,
+    useActualShuffleOrder: Boolean,
+    shuffledOrderIndices: List<Int>
+): List<QueueDisplayEntry> {
+    if (playlist.isEmpty()) return emptyList()
+    val shouldUseActualOrder = shuffleEnabled &&
+        !isInfiniteMode &&
+        useActualShuffleOrder &&
+        shuffledOrderIndices.size == playlist.size &&
+        shuffledOrderIndices.all { it in playlist.indices }
+    return if (shouldUseActualOrder) {
+        shuffledOrderIndices.mapIndexed { displayPos, origIdx ->
+            QueueDisplayEntry(
+                originalIndex = origIdx,
+                displayPosition = displayPos,
+                media = playlist[origIdx]
+            )
+        }
+    } else {
+        playlist.mapIndexed { idx, media ->
+            QueueDisplayEntry(
+                originalIndex = idx,
+                displayPosition = idx,
+                media = media
+            )
+        }
+    }
+}
+
+@Composable
+private fun ShuffleQueueOrderSegmentedControl(
+    showActualOrder: Boolean,
+    palette: PlayerExpressivePalette,
+    onSelectActualOrder: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = palette.cardSurfaceColor.copy(alpha = 0.72f),
+        border = BorderStroke(1.dp, palette.cardOutlineColor.copy(alpha = 0.28f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("play_queue_shuffle_order_bar")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ShuffleOrderSegmentItem(
+                label = "实际播放顺序",
+                icon = Icons.Rounded.Shuffle,
+                selected = showActualOrder,
+                palette = palette,
+                onClick = { onSelectActualOrder(true) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("btn_queue_order_actual")
+            )
+            ShuffleOrderSegmentItem(
+                label = "原始播放列表",
+                icon = Icons.AutoMirrored.Rounded.FormatListBulleted,
+                selected = !showActualOrder,
+                palette = palette,
+                onClick = { onSelectActualOrder(false) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("btn_queue_order_original")
+            )
+        }
+    }
+}
+
+@Composable
+private fun ShuffleOrderSegmentItem(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    palette: PlayerExpressivePalette,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) {
+            blend(palette.cardSurfaceColor, palette.primaryButtonContainer, 0.36f).copy(alpha = 0.95f)
+        } else {
+            Color.Transparent
+        },
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "ShuffleOrderSegmentContainer"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) palette.playedLyricColor else palette.secondaryTextColor,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "ShuffleOrderSegmentContent"
+    )
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = containerColor,
+        border = if (selected) {
+            BorderStroke(1.dp, palette.playedLyricColor.copy(alpha = 0.45f))
+        } else {
+            null
+        },
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(15.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = label,
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
 @Composable
 fun SaltPlayQueueView(
     playerState: PlayerState,
@@ -668,13 +822,36 @@ fun SaltPlayQueueView(
     val currentIndex by playerState.currentIndex.collectAsState()
     val repeatMode by playerState.repeatMode.collectAsState()
     val shuffleEnabled by playerState.shuffleEnabled.collectAsState()
+    val shuffledOrderIndices by playerState.shuffledOrderIndices.collectAsState()
     val infinitePlayMode by playerState.infinitePlayMode.collectAsState()
     val isFetchingRecommendations by playerState.isFetchingRecommendations.collectAsState()
+    val showActualOrderInShuffle by ThemePrefs.shuffleQueueShowActualOrderFlow.collectAsState()
+
+    val displayedEntries = remember(
+        playlist,
+        shuffleEnabled,
+        infinitePlayMode.isActive,
+        showActualOrderInShuffle,
+        shuffledOrderIndices
+    ) {
+        buildDisplayedQueueEntries(
+            playlist = playlist,
+            shuffleEnabled = shuffleEnabled,
+            isInfiniteMode = infinitePlayMode.isActive,
+            useActualShuffleOrder = showActualOrderInShuffle,
+            shuffledOrderIndices = shuffledOrderIndices
+        )
+    }
+    val currentDisplayIndex = remember(displayedEntries, currentIndex) {
+        displayedEntries.indexOfFirst { it.originalIndex == currentIndex }
+    }
+    val isShowingActualShuffleOrder = shuffleEnabled && !infinitePlayMode.isActive && showActualOrderInShuffle
 
     val listState = rememberLazyListState()
-    LaunchedEffect(playlist.size) {
-        if (currentIndex in playlist.indices && currentIndex > 3) {
-            listState.scrollToItem((currentIndex - 2).coerceAtLeast(0))
+    val coroutineScope = rememberCoroutineScope()
+    LaunchedEffect(displayedEntries.size, showActualOrderInShuffle, shuffleEnabled) {
+        if (currentDisplayIndex in displayedEntries.indices) {
+            listState.scrollToItem((currentDisplayIndex - 2).coerceAtLeast(0))
         }
     }
 
@@ -811,7 +988,7 @@ fun SaltPlayQueueView(
                     }
                 }
 
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(14.dp))
 
                 // ── 队列 Header 栏 ─────────────────────────────────────────────
                 Row(
@@ -820,11 +997,17 @@ fun SaltPlayQueueView(
                         .padding(horizontal = 4.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val counterPos = when {
+                        displayedEntries.isEmpty() -> 0
+                        currentDisplayIndex >= 0 -> currentDisplayIndex + 1
+                        else -> (currentIndex + 1).coerceIn(1, displayedEntries.size)
+                    }
                     Text(
-                        text = "${if (playlist.isNotEmpty()) currentIndex + 1 else 0} / ${playlist.size}",
+                        text = "$counterPos / ${displayedEntries.size}",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = palette.secondaryTextColor
+                        color = palette.secondaryTextColor,
+                        modifier = Modifier.testTag("play_queue_counter")
                     )
 
                     Spacer(Modifier.weight(1f))
@@ -857,11 +1040,58 @@ fun SaltPlayQueueView(
                             color = palette.playedLyricColor,
                             onClick = { playerController.disableInfinitePlayback() }
                         )
+                    } else if (displayedEntries.isNotEmpty() && currentDisplayIndex >= 0) {
+                        Surface(
+                            onClick = {
+                                coroutineScope.launch {
+                                    listState.animateScrollToItem((currentDisplayIndex - 2).coerceAtLeast(0))
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = palette.cardSurfaceColor.copy(alpha = 0.72f),
+                            border = BorderStroke(1.dp, palette.cardOutlineColor.copy(alpha = 0.25f)),
+                            modifier = Modifier.testTag("btn_queue_locate_current")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MyLocation,
+                                    contentDescription = "定位当前播放",
+                                    tint = palette.playedLyricColor,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "定位",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.primaryTextColor
+                                )
+                            }
+                        }
                     } else {
-                        TextButtonPill(
-                            text = "队列",
-                            color = palette.secondaryTextColor,
-                            onClick = {}
+                        Spacer(Modifier.width(44.dp))
+                    }
+                }
+
+                // ── 随机播放队列顺序切换栏（仅随机播放模式且非无限推荐时显示）────
+                AnimatedVisibility(
+                    visible = shuffleEnabled && !infinitePlayMode.isActive,
+                    enter = fadeIn(tween(300, easing = FastOutSlowInEasing)) +
+                        expandVertically(tween(300, easing = FastOutSlowInEasing)),
+                    exit = fadeOut(tween(200, easing = FastOutSlowInEasing)) +
+                        shrinkVertically(tween(200, easing = FastOutSlowInEasing))
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Spacer(Modifier.height(6.dp))
+                        ShuffleQueueOrderSegmentedControl(
+                            showActualOrder = showActualOrderInShuffle,
+                            palette = palette,
+                            onSelectActualOrder = { useActual ->
+                                ThemePrefs.shuffleQueueShowActualOrder = useActual
+                            }
                         )
                     }
                 }
@@ -870,7 +1100,7 @@ fun SaltPlayQueueView(
             }
 
             // ── 队列曲目列表 ───────────────────────────────────────────────
-            if (playlist.isEmpty()) {
+            if (displayedEntries.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -898,16 +1128,26 @@ fun SaltPlayQueueView(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(vertical = 4.dp)
                 ) {
-                    itemsIndexed(
-                        items = playlist,
-                        key = { index, media -> "${index}_${media.id}" }
-                    ) { index, media ->
-                        val isSelected = index == currentIndex
+                    items(
+                        items = displayedEntries,
+                        key = { entry -> "${entry.originalIndex}_${entry.media.id}" }
+                    ) { entry ->
+                        val isSelected = entry.originalIndex == currentIndex
+                        val isNextUp = !isSelected &&
+                            repeatMode != RepeatMode.ONE &&
+                            (!shuffleEnabled || isShowingActualShuffleOrder) &&
+                            currentDisplayIndex >= 0 &&
+                            entry.displayPosition == currentDisplayIndex + 1
                         SaltQueueTrackRow(
-                            media = media,
+                            media = entry.media,
                             isSelected = isSelected,
                             palette = palette,
-                            onClick = { playerController.skipToIndex(index) }
+                            displayNumber = entry.displayPosition + 1,
+                            isNextUp = isNextUp,
+                            modifier = Modifier
+                                .animateItem()
+                                .testTag("play_queue_item_${entry.media.id}"),
+                            onClick = { playerController.skipToIndex(entry.originalIndex) }
                         )
                     }
                 }
@@ -948,7 +1188,8 @@ fun SaltPlayQueueView(
                     },
                     shape = RoundedCornerShape(22.dp),
                     color = palette.secondaryButtonContainer,
-                    border = BorderStroke(1.dp, palette.cardOutlineColor.copy(alpha = 0.4f))
+                    border = BorderStroke(1.dp, palette.cardOutlineColor.copy(alpha = 0.4f)),
+                    modifier = Modifier.testTag("btn_queue_play_mode")
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
@@ -1015,6 +1256,9 @@ fun SaltQueueTrackRow(
     media: PlayableMedia,
     isSelected: Boolean,
     palette: PlayerExpressivePalette,
+    displayNumber: Int? = null,
+    isNextUp: Boolean = false,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Surface(
@@ -1029,16 +1273,41 @@ fun SaltQueueTrackRow(
         } else {
             BorderStroke(1.dp, palette.cardOutlineColor.copy(alpha = 0.22f))
         },
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 14.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (displayNumber != null || isSelected) {
+                Box(
+                    modifier = Modifier.width(28.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isSelected) {
+                        Icon(
+                            Icons.Rounded.Equalizer,
+                            contentDescription = "正在播放",
+                            tint = palette.playedLyricColor,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    } else if (displayNumber != null) {
+                        Text(
+                            text = displayNumber.toString(),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.secondaryTextColor.copy(alpha = 0.85f),
+                            textAlign = TextAlign.Center,
+                            maxLines = 1
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = media.title,
@@ -1060,14 +1329,21 @@ fun SaltQueueTrackRow(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            if (isSelected) {
+            if (isNextUp) {
                 Spacer(Modifier.width(8.dp))
-                Icon(
-                    Icons.Rounded.Equalizer,
-                    contentDescription = "正在播放",
-                    tint = palette.playedLyricColor,
-                    modifier = Modifier.size(20.dp)
-                )
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = palette.secondaryButtonContainer.copy(alpha = 0.85f),
+                    modifier = Modifier.testTag("play_queue_next_up_badge")
+                ) {
+                    Text(
+                        text = "下一首",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.onSecondaryButton,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                    )
+                }
             }
         }
     }
@@ -1084,8 +1360,40 @@ fun SaltLandscapePlayQueueSheet(
     val configuration = LocalConfiguration.current
     val playlist by playerState.playlist.collectAsState()
     val currentIndex by playerState.currentIndex.collectAsState()
+    val repeatMode by playerState.repeatMode.collectAsState()
+    val shuffleEnabled by playerState.shuffleEnabled.collectAsState()
+    val shuffledOrderIndices by playerState.shuffledOrderIndices.collectAsState()
     val infinitePlayMode by playerState.infinitePlayMode.collectAsState()
     val isFetchingRecommendations by playerState.isFetchingRecommendations.collectAsState()
+    val showActualOrderInShuffle by ThemePrefs.shuffleQueueShowActualOrderFlow.collectAsState()
+
+    val displayedEntries = remember(
+        playlist,
+        shuffleEnabled,
+        infinitePlayMode.isActive,
+        showActualOrderInShuffle,
+        shuffledOrderIndices
+    ) {
+        buildDisplayedQueueEntries(
+            playlist = playlist,
+            shuffleEnabled = shuffleEnabled,
+            isInfiniteMode = infinitePlayMode.isActive,
+            useActualShuffleOrder = showActualOrderInShuffle,
+            shuffledOrderIndices = shuffledOrderIndices
+        )
+    }
+    val currentDisplayIndex = remember(displayedEntries, currentIndex) {
+        displayedEntries.indexOfFirst { it.originalIndex == currentIndex }
+    }
+    val isShowingActualShuffleOrder = shuffleEnabled && !infinitePlayMode.isActive && showActualOrderInShuffle
+    val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+
+    LaunchedEffect(displayedEntries.size, showActualOrderInShuffle, shuffleEnabled) {
+        if (currentDisplayIndex in displayedEntries.indices) {
+            listState.scrollToItem((currentDisplayIndex - 2).coerceAtLeast(0))
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1099,6 +1407,11 @@ fun SaltLandscapePlayQueueSheet(
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 16.dp)
         ) {
+            val counterPos = when {
+                displayedEntries.isEmpty() -> 0
+                currentDisplayIndex >= 0 -> currentDisplayIndex + 1
+                else -> (currentIndex + 1).coerceIn(1, displayedEntries.size)
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1107,7 +1420,7 @@ fun SaltLandscapePlayQueueSheet(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    "播放队列 (${if (playlist.isNotEmpty()) currentIndex + 1 else 0} / ${playlist.size})",
+                    "播放队列 ($counterPos / ${displayedEntries.size})",
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
                     color = palette.primaryTextColor
@@ -1147,9 +1460,57 @@ fun SaltLandscapePlayQueueSheet(
                             )
                         }
                     }
+                } else if (displayedEntries.isNotEmpty() && currentDisplayIndex >= 0) {
+                    Surface(
+                        onClick = {
+                            coroutineScope.launch {
+                                listState.animateScrollToItem((currentDisplayIndex - 2).coerceAtLeast(0))
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        color = palette.secondaryButtonContainer.copy(alpha = 0.72f),
+                        modifier = Modifier.testTag("btn_queue_locate_current")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MyLocation,
+                                contentDescription = "定位当前播放",
+                                tint = palette.onSecondaryButton,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "定位",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.onSecondaryButton
+                            )
+                        }
+                    }
                 }
             }
-            if (playlist.isEmpty()) {
+            AnimatedVisibility(
+                visible = shuffleEnabled && !infinitePlayMode.isActive,
+                enter = fadeIn(tween(300, easing = FastOutSlowInEasing)) +
+                    expandVertically(tween(300, easing = FastOutSlowInEasing)),
+                exit = fadeOut(tween(200, easing = FastOutSlowInEasing)) +
+                    shrinkVertically(tween(200, easing = FastOutSlowInEasing))
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    ShuffleQueueOrderSegmentedControl(
+                        showActualOrder = showActualOrderInShuffle,
+                        palette = palette,
+                        onSelectActualOrder = { useActual ->
+                            ThemePrefs.shuffleQueueShowActualOrder = useActual
+                        }
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+            }
+            if (displayedEntries.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1163,19 +1524,31 @@ fun SaltLandscapePlayQueueSheet(
                 }
             } else {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(vertical = 8.dp)
                 ) {
-                    itemsIndexed(
-                        items = playlist,
-                        key = { index, media -> "${index}_${media.id}" }
-                    ) { index, media ->
+                    items(
+                        items = displayedEntries,
+                        key = { entry -> "${entry.originalIndex}_${entry.media.id}" }
+                    ) { entry ->
+                        val isSelected = entry.originalIndex == currentIndex
+                        val isNextUp = !isSelected &&
+                            repeatMode != RepeatMode.ONE &&
+                            (!shuffleEnabled || isShowingActualShuffleOrder) &&
+                            currentDisplayIndex >= 0 &&
+                            entry.displayPosition == currentDisplayIndex + 1
                         SaltQueueTrackRow(
-                            media = media,
-                            isSelected = index == currentIndex,
+                            media = entry.media,
+                            isSelected = isSelected,
                             palette = palette,
-                            onClick = { playerController.skipToIndex(index) }
+                            displayNumber = entry.displayPosition + 1,
+                            isNextUp = isNextUp,
+                            modifier = Modifier
+                                .animateItem()
+                                .testTag("play_queue_item_${entry.media.id}"),
+                            onClick = { playerController.skipToIndex(entry.originalIndex) }
                         )
                     }
                 }

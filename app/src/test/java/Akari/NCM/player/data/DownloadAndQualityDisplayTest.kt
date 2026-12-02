@@ -892,9 +892,14 @@ class DownloadAndQualityDisplayTest {
         }
 
         // Verify ordering: DOLBY (special) sits above HIRES (normal high), which sits above LOSSLESS
+        val listBounds = composeTestRule.onNodeWithTag("song_quality_dialog_list").fetchSemanticsNode().boundsInRoot
         val dolbyBounds = composeTestRule.onNodeWithTag("playback_quality_option_dolby").fetchSemanticsNode().boundsInRoot
         val hiresBounds = composeTestRule.onNodeWithTag("playback_quality_option_hires").fetchSemanticsNode().boundsInRoot
         val losslessBounds = composeTestRule.onNodeWithTag("playback_quality_option_lossless").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Quality list should expand immediately to full height without slow dialog resize crawl (height=${listBounds.height})",
+            listBounds.height > 200f
+        )
         assertTrue("Special quality DOLBY should sit above normal HIRES", dolbyBounds.top < hiresBounds.top)
         assertTrue("Higher normal quality HIRES should sit above LOSSLESS", hiresBounds.top < losslessBounds.top)
 

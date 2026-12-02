@@ -26,6 +26,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
@@ -195,6 +196,32 @@ class AmePlayerEngine @Inject constructor(
             }
             return media
         }
+
+        /**
+         * 读取 ExoPlayer 当前 Timeline 在随机播放模式下的实际遍历顺序（返回原始播放列表索引列表）。
+         */
+        internal fun computeShuffledOrderIndices(timeline: Timeline): List<Int> {
+            val count = timeline.windowCount
+            if (count <= 0) return emptyList()
+            val result = ArrayList<Int>(count)
+            val visited = BooleanArray(count)
+            var idx = timeline.getFirstWindowIndex(/* shuffleModeEnabled = */ true)
+            while (idx != C.INDEX_UNSET && idx in 0 until count && !visited[idx]) {
+                visited[idx] = true
+                result.add(idx)
+                idx = timeline.getNextWindowIndex(
+                    idx,
+                    Player.REPEAT_MODE_OFF,
+                    /* shuffleModeEnabled = */ true
+                )
+            }
+            if (result.size < count) {
+                for (i in 0 until count) {
+                    if (!visited[i]) result.add(i)
+                }
+            }
+            return result
+        }
     }
 
     var isLiveIslandEnabled: Boolean
@@ -311,6 +338,9 @@ class AmePlayerEngine @Inject constructor(
 
     private val _playlist = MutableStateFlow<List<PlayableMedia>>(emptyList())
     override val playlist: StateFlow<List<PlayableMedia>> = _playlist.asStateFlow()
+
+    private val _shuffledOrderIndices = MutableStateFlow<List<Int>>(emptyList())
+    override val shuffledOrderIndices: StateFlow<List<Int>> = _shuffledOrderIndices.asStateFlow()
 
     private val _currentIndex = MutableStateFlow(0)
     override val currentIndex: StateFlow<Int> = _currentIndex.asStateFlow()
@@ -433,7 +463,26 @@ class AmePlayerEngine @Inject constructor(
             prepareLoudnessSync(restoredMedia)
             exoPlayer.playWhenReady = false
             exoPlayer.setMediaItems(mediaItems, savedIndex, 0L)
+            refreshShuffledOrderIndices()
             onTrackChanged(restoredMedia)
+        }
+    }
+
+    private fun refreshShuffledOrderIndices(timeline: Timeline = exoPlayer.currentTimeline) {
+        val expectedSize = _playlist.value.size
+        if (expectedSize <= 0) {
+            if (_shuffledOrderIndices.value.isNotEmpty()) {
+                _shuffledOrderIndices.value = emptyList()
+            }
+            return
+        }
+        val order = if (!timeline.isEmpty && timeline.windowCount == expectedSize) {
+            computeShuffledOrderIndices(timeline)
+        } else {
+            (0 until expectedSize).toList()
+        }
+        if (_shuffledOrderIndices.value != order) {
+            _shuffledOrderIndices.value = order
         }
     }
 
@@ -839,17 +888,23 @@ class AmePlayerEngine @Inject constructor(
                 ThemePrefs.playbackRepeatMode = mode.name
             }
 
+            override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                refreshShuffledOrderIndices(timeline)
+            }
+
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
                 if (_infinitePlayMode.value.isActive) {
                     if (shuffleModeEnabled) {
                         player.shuffleModeEnabled = false
                     }
                     _shuffleEnabled.value = false
+                    refreshShuffledOrderIndices(player.currentTimeline)
                     return
                 }
                 fixedShuffleEnabled = shuffleModeEnabled
                 _shuffleEnabled.value = shuffleModeEnabled
                 ThemePrefs.playbackShuffleEnabled = shuffleModeEnabled
+                refreshShuffledOrderIndices(player.currentTimeline)
             }
 
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
@@ -2415,6 +2470,7 @@ class AmePlayerEngine @Inject constructor(
         prepareLoudnessSync(media)
         AppLogger.i("[AME_ONLINE_PLAY]", ">>> load single track '${media.title}' (id=${media.id})")
         exoPlayer.setMediaItem(mediaItem)
+        refreshShuffledOrderIndices()
         exoPlayer.prepare()
         onTrackChanged(media)
         applyLoudnessNormalization(media)
@@ -2461,6 +2517,7 @@ class AmePlayerEngine @Inject constructor(
         saveLastPlaybackState()
         prepareLoudnessSync(startMedia)
         exoPlayer.setMediaItems(mediaItems, safeStartIndex, C.TIME_UNSET)
+        refreshShuffledOrderIndices()
         exoPlayer.prepare()
         onTrackChanged(startMedia)
         applyLoudnessNormalization(startMedia)
@@ -2485,6 +2542,7 @@ class AmePlayerEngine @Inject constructor(
                     RepeatMode.ONE -> Player.REPEAT_MODE_ONE
                 }
                 exoPlayer.shuffleModeEnabled = fixedShuffleEnabled
+                refreshShuffledOrderIndices()
             }
         }
     }
@@ -2805,6 +2863,7 @@ class AmePlayerEngine @Inject constructor(
         currentList.addAll(uniqueToAdd)
         _playlist.value = currentList
         exoPlayer.addMediaItems(mediaItemsToAdd)
+        refreshShuffledOrderIndices()
         prefetchUpcomingTracksLoudness()
         AppLogger.i(
             "AME_INFINITE_PLAY",
@@ -3120,6 +3179,7 @@ class AmePlayerEngine @Inject constructor(
         currentList.add(insertIndex, media)
         _playlist.value = currentList
         exoPlayer.addMediaItem(insertIndex, mediaItem)
+        refreshShuffledOrderIndices()
         prefetchUpcomingTracksLoudness()
         AppLogger.i("[AME_ONLINE_PLAY]", ">>> Inserted '${media.title}' as next track at index $insertIndex")
     }
@@ -3149,6 +3209,7 @@ class AmePlayerEngine @Inject constructor(
             // 无限歌单强制固定为顺序播放，与固定歌单独立
             exoPlayer.shuffleModeEnabled = false
             _shuffleEnabled.value = false
+            refreshShuffledOrderIndices()
             return
         }
         val next = !exoPlayer.shuffleModeEnabled
@@ -3156,6 +3217,7 @@ class AmePlayerEngine @Inject constructor(
         fixedShuffleEnabled = next
         _shuffleEnabled.value = next
         ThemePrefs.playbackShuffleEnabled = next
+        refreshShuffledOrderIndices()
         prefetchUpcomingTracksLoudness()
     }
 
