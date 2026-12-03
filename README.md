@@ -34,6 +34,7 @@
 - [核心机制](#核心机制)
 - [技术栈](#技术栈)
 - [鸣谢](#鸣谢)
+- [测试平台](#测试平台)
 - [许可声明](#许可声明)
 
 ---
@@ -88,17 +89,20 @@ AmePlayer是一款 Android 音乐播放器 / 第三方网易云客户端
 
 ## 核心机制
 
-### 1. 在线播放音质与 VIP / SVIP 权益策略
+### 1. VIP 凭据识别 / 音质回退链路
 
-- **账号权益感知**：登录后自动查询会员信息，识别普通用户 / 黑胶 VIP / 黑胶 SVIP 等级（`VipTier`），在设置与播放解析阶段将目标音质限制在账号允许的最高规格内。
-- **仅向下安全回退**：播放链路基于用户选择与权益上限构造**只降不升**的降级列表（例如 `jymaster -> hires -> lossless -> exhigh -> standard`），并将音质标识纳入 `CacheDataSource` 缓存键（`<songId>#<quality>`），切换音质时自动失效旧缓存。
+- **账号权益判断**：获取用户拥有且有效的 VIP 凭据，匹配可用的权益
+- 音质自动回退链路：
+  - 一般音质选项：超清母带 -> 高清臻音 -> Hi-Res -> 无损 -> 极高 -> 标准
+  - 空间音质选项：杜比全景音 -> 臻音全景音 -> 环绕沉浸音
+  - 当空间音质选项不可用时，会回退到用户指定的回退起点，**高清臻音、Hi-Res或无损**。
 
 ### 2. 自定义可变字体引擎
 
-- `OpenTypeFontInspector` 直接解析字体文件的 `sfnt` / `ttcf` 头部与 `fvar` / `CFF2` 表，识别可变字重轴（`wght`）范围并将 Compose `FontWeight`（100–900）分段线性映射至字体轴区间。
-- 通过 `CustomFontManager` 统一管理本地系统字体与用户导入字体，并在 `AmePlayerTheme` 中动态替换全局 `Typography`。
+- 允许用户自行导入格式为 **.otf .otc .ttf .ttc** 的字体文件
+- 自动解析字体文件，判定是否为可变字体
 
-### 3. 实况通知伪装包
+### 3. 包体文件名称说明
 
 | 包体类型 | 文件名命名格式 | Application ID (包名) |
 |---------|--------------|----------------------|
@@ -236,6 +240,19 @@ cd Ame-Player
 - **[rinchao0721/Melodia](https://github.com/rinchao0721/Melodia)** — 提供纯 Kotlin 加密直连网易云官方接口的架构与协议参考。
 - **[Ma145/decent-player](https://github.com/Ma145/decent-player)** — 提供 USB 独占模式下 192kHz+ 原生输出实现思路参考。
 - **应用图标来源** — [kanae3792 (Pinterest)](https://jp.pinterest.com/kanae3792/)
+
+---
+
+## 测试平台
+[!NOTE] 本项目的测试均在 Android 16 / SDK 36 及以上的环境完成，更低的 Android 版本未经验证，可能包含未适配的功能。
+
+**测试使用平台**：
+  - Xiaomi 14
+    - HyperOS 3 xiaomi.eu
+  - iQOO 11
+    - OriginOS 6
+  - Pixel 10 Pro Fold JVM on Android Studio
+    - Android 17
 
 ---
 
