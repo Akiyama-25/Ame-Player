@@ -34,6 +34,7 @@
 - [核心机制](#核心机制)
 - [技术栈](#技术栈)
 - [鸣谢](#鸣谢)
+- [测试平台](#测试平台)
 - [许可声明](#许可声明)
 
 ---
@@ -43,7 +44,7 @@
 AmePlayer是一款 Android 音乐播放器 / 第三方网易云客户端
 
 - **无后端直连**：内置纯 Kotlin 实现的 WeAPI / EAPI 加解密与传输层，无需自建第三方云端 API 服务即可直连网易云官方接口。
-- **高保真音频管线**：支持 NCM 流式解密、EBU R128 三级响度均衡、超高采样率安全降采样与 USB DAC 原生 Bit-Perfect 独占直通。
+- **高保真音频管线**：支持 NCM 文件直接播放、响度均衡、超高采样率安全降采样与 USB DAC 原生 Bit-Perfect 独占直通。
 - **自适应现代 UI**：Material 3 Adaptive 自适应导航、AOSP 预测性返回手势、Material 3 Expressive 设计与自定义可变字体系统。
 
 ---
@@ -56,6 +57,7 @@ AmePlayer是一款 Android 音乐播放器 / 第三方网易云客户端
 - [x] USB 独占功能
 - [x] 搜索歌曲 / 歌词 / 专辑 / 歌手
 - [x] 下载歌曲文件
+- [x] 听歌识曲
 - [ ] 观看歌曲 MV
 - [ ] 修改用户信息
 - [ ] 歌词悬浮窗
@@ -70,17 +72,47 @@ AmePlayer是一款 Android 音乐播放器 / 第三方网易云客户端
 
 ### 核心功能
 
-| 功能 | 说明 |
-|------|------|
-| **端侧网易云直连** | 纯 Kotlin WeAPI/EAPI 协议直连（兼容自定义节点兜底），支持 WebView 登录、启动静默同步云端歌单与云端收藏状态（独立 AES-256 本地加密缓存，云端真源覆盖）及每日推荐 |
-| **本地管理与 NCM 解密** | 支持 SAF 多目录扫描与 ID/文本智能匹配，原生 `FileChannel` 流式解密 `.ncm` 并提取封面与内嵌/同目录歌词 |
-| **全库搜索与深度浏览** | 支持实时输入预览、综合/单曲/专辑/歌手/歌词分类检索；内部详情返回栈支持歌手（单曲/专辑分页）与专辑多级跳 |
-| **逐字歌词系统** | 支持 AMLL TTML 多镜像竞速与缓存、网易云 YRC 逐字、LRC 翻译合并与 CJK 软分词，提供封面取色流光渲染 |
-| **音质与权益控制** | 支持标准 / 极高 (320k) / 无损 (FLAC) / Hi-Res / 高清臻音 / 超清母带选择，结合 VIP / SVIP 权益自动限制与向下安全回退 |
-| **EBU R128 响度均衡** | -14 LUFS 目标响度，支持服务端元数据、HTTP Range 11×3s 稀疏抽样与实时 Look-ahead AGC 三级策略及 4x 过采样真峰值限幅 |
-| **USB DAC 独占直通** | 原生 C++ 等时传输驱动（UAC 1.0/2.0/3.0），支持 192kHz+ Bit-Perfect 输出、独立独占音量与拔出自动暂停保护 |
-| **自定义字体引擎** | 系统字体或 SAF 导入 `.ttf/.ttc/.otf/.otc`，内置 OpenType 解析器识别可变字重 (`fvar` `wght`) 与 `CFF2` 并全局应用 |
-| **实况通知 / 灵动岛** | 通过 Android 实时通知触发系统“灵动岛” |
+- APP内嵌Netease API，允许在不借助第三方服务的同时，使用网易云的大部分功能
+- 支持NCM 文件直接解密与播放，通过Netease API匹配歌词与封面信息
+- 支持自定义不同状态下的默认音质（移动数据 / Wi-Fi）
+- 通过云端获取或本地计算的响度均衡功能
+- USB 独占
+- 借助 Android 实时通知登陆“灵动岛”
+- 通过Netease API实现：
+> 1. 歌曲元数据获取，如歌曲封面
+> 2. 音频下载功能
+> 3. 听歌识曲功能
+> 4. 搜索功能
+> 5. 云端歌单双向同步
+
+---
+
+## 核心机制
+
+### 1. VIP 凭据识别 / 音质回退链路
+
+- **账号权益判断**：获取用户拥有且有效的 VIP 凭据，匹配可用的权益
+- 音质自动回退链路：
+  - 一般音质选项：超清母带 -> 高清臻音 -> Hi-Res -> 无损 -> 极高 -> 标准
+  - 空间音质选项：杜比全景音 -> 臻音全景音 -> 环绕沉浸音
+  - 当空间音质选项不可用时，会回退到用户指定的回退起点，**高清臻音、Hi-Res或无损**。
+
+### 2. 自定义可变字体引擎
+
+- 允许用户自行导入格式为 **.otf .otc .ttf .ttc** 的字体文件
+- 自动解析字体文件，判定是否为可变字体
+
+### 3. 包体文件名称说明
+
+| 包体类型 | 文件名命名格式 | Application ID (包名) |
+|---------|--------------|----------------------|
+| **标准通用包** | `Ame-Player-<版本号>-signed.apk` | `Akari.NCM.player` |
+| **Apple Music 伪装包** | `Ame-Player-<版本号>-Apple_Music-signed.apk` | `com.apple.android.music` |
+| **Spotify 伪装包** | `Ame-Player-<版本号>-Spotify-signed.apk` | `com.spotify.music` |
+| **网易云音乐 伪装包** | `Ame-Player-<版本号>-Netease_Music-signed.apk` | `com.netease.cloudmusic` |
+
+> [!WARNING]
+> 不同包名的 AmePlayer 之间数据不互通，且无法与所伪装的官方应用共存。
 
 ---
 
@@ -172,32 +204,6 @@ cd Ame-Player
 
 ---
 
-## 核心机制
-
-### 1. 在线播放音质与 VIP / SVIP 权益策略
-
-- **账号权益感知**：登录后自动查询会员信息，识别普通用户 / 黑胶 VIP / 黑胶 SVIP 等级（`VipTier`），在设置与播放解析阶段将目标音质限制在账号允许的最高规格内。
-- **仅向下安全回退**：播放链路基于用户选择与权益上限构造**只降不升**的降级列表（例如 `jymaster -> hires -> lossless -> exhigh -> standard`），并将音质标识纳入 `CacheDataSource` 缓存键（`<songId>#<quality>`），切换音质时自动失效旧缓存。
-
-### 2. 自定义可变字体引擎
-
-- `OpenTypeFontInspector` 直接解析字体文件的 `sfnt` / `ttcf` 头部与 `fvar` / `CFF2` 表，识别可变字重轴（`wght`）范围并将 Compose `FontWeight`（100–900）分段线性映射至字体轴区间。
-- 通过 `CustomFontManager` 统一管理本地系统字体与用户导入字体，并在 `AmePlayerTheme` 中动态替换全局 `Typography`。
-
-### 3. 实况通知伪装包
-
-| 包体类型 | 文件名命名格式 | Application ID (包名) |
-|---------|--------------|----------------------|
-| **标准通用包** | `Ame-Player-<版本号>-signed.apk` | `Akari.NCM.player` |
-| **Apple Music 伪装包** | `Ame-Player-<版本号>-Apple_Music-signed.apk` | `com.apple.android.music` |
-| **Spotify 伪装包** | `Ame-Player-<版本号>-Spotify-signed.apk` | `com.spotify.music` |
-| **网易云音乐 伪装包** | `Ame-Player-<版本号>-Netease_Music-signed.apk` | `com.netease.cloudmusic` |
-
-> [!WARNING]
-> 不同包名的 AmePlayer 之间数据不互通，且无法与所伪装的官方应用共存。
-
----
-
 ## 技术栈
 
 ### UI
@@ -234,6 +240,19 @@ cd Ame-Player
 - **[rinchao0721/Melodia](https://github.com/rinchao0721/Melodia)** — 提供纯 Kotlin 加密直连网易云官方接口的架构与协议参考。
 - **[Ma145/decent-player](https://github.com/Ma145/decent-player)** — 提供 USB 独占模式下 192kHz+ 原生输出实现思路参考。
 - **应用图标来源** — [kanae3792 (Pinterest)](https://jp.pinterest.com/kanae3792/)
+
+---
+
+## 测试平台
+[!NOTE] 本项目的测试均在 Android 16 / SDK 36 及以上的环境完成，更低的 Android 版本未经验证，可能包含未适配的功能。
+
+**测试使用平台**：
+  - Xiaomi 14
+    - HyperOS 3 xiaomi.eu
+  - iQOO 11
+    - OriginOS 6
+  - Pixel 10 Pro Fold JVM on Android Studio
+    - Android 17
 
 ---
 
