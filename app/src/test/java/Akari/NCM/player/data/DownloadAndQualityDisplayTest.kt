@@ -154,14 +154,15 @@ class DownloadAndQualityDisplayTest {
             // Non-Dolby multi-channel (5.1 / 7.1) -> ONLY SKY
             AudioFormatInfo(bitrateKbps = 3200, sampleRateHz = 96000, bitDepthBits = 24, mimeType = "audio/flac", channels = 6) to AudioQualityBadge.SKY,
             AudioFormatInfo(bitrateKbps = 640, sampleRateHz = 48000, bitDepthBits = 16, mimeType = "audio/mp4a-latm", channels = 8) to AudioQualityBadge.SKY,
-            // Lossless stereo 24-bit >= 176.4 kHz -> ONLY JYMASTER
-            AudioFormatInfo(bitrateKbps = 4600, sampleRateHz = 192000, bitDepthBits = 24, mimeType = "audio/flac", channels = 2) to AudioQualityBadge.JYMASTER,
-            AudioFormatInfo(bitrateKbps = 4200, sampleRateHz = 176400, bitDepthBits = 24, mimeType = "audio/wav", channels = 2) to AudioQualityBadge.JYMASTER,
-            // Lossless stereo 24-bit < 176.4 kHz -> ONLY HIRES
+            // Lossless stereo 24-bit >= 48 kHz (including 176.4/192 kHz) and DSD -> ONLY HIRES
+            AudioFormatInfo(bitrateKbps = 4600, sampleRateHz = 192000, bitDepthBits = 24, mimeType = "audio/flac", channels = 2) to AudioQualityBadge.HIRES,
+            AudioFormatInfo(bitrateKbps = 4200, sampleRateHz = 176400, bitDepthBits = 24, mimeType = "audio/wav", channels = 2) to AudioQualityBadge.HIRES,
             AudioFormatInfo(bitrateKbps = 2304, sampleRateHz = 96000, bitDepthBits = 24, mimeType = "audio/flac", channels = 2) to AudioQualityBadge.HIRES,
             AudioFormatInfo(bitrateKbps = 1500, sampleRateHz = 48000, bitDepthBits = 24, mimeType = "audio/flac", channels = 2) to AudioQualityBadge.HIRES,
-            AudioFormatInfo(bitrateKbps = 1411, sampleRateHz = 44100, bitDepthBits = 24, mimeType = "audio/alac", channels = 2) to AudioQualityBadge.HIRES,
-            // Lossless stereo < 24-bit (16-bit FLAC / WAV) -> ONLY LOSSLESS
+            AudioFormatInfo(bitrateKbps = 5644, sampleRateHz = 2822400, bitDepthBits = 1, mimeType = "audio/dsf", channels = 2) to AudioQualityBadge.HIRES,
+            // Lossless stereo < 24-bit OR sampleRate < 48 kHz (including 24-bit/44.1 kHz) -> ONLY LOSSLESS
+            AudioFormatInfo(bitrateKbps = 1886, sampleRateHz = 44100, bitDepthBits = 24, mimeType = "audio/flac", channels = 2) to AudioQualityBadge.LOSSLESS,
+            AudioFormatInfo(bitrateKbps = 1411, sampleRateHz = 44100, bitDepthBits = 24, mimeType = "audio/alac", channels = 2) to AudioQualityBadge.LOSSLESS,
             AudioFormatInfo(bitrateKbps = 950, sampleRateHz = 44100, bitDepthBits = 16, mimeType = "audio/flac", channels = 2) to AudioQualityBadge.LOSSLESS,
             AudioFormatInfo(bitrateKbps = 1411, sampleRateHz = 44100, bitDepthBits = 16, mimeType = "audio/wav", channels = 2) to AudioQualityBadge.LOSSLESS,
             // Lossy stereo partitioned by disjoint bitrate intervals
@@ -199,13 +200,21 @@ class DownloadAndQualityDisplayTest {
         assertEquals(96000, info24.sampleRateHz)
         assertEquals(AudioQualityBadge.HIRES, AudioQualityClassifier.classifyLocal(info24))
 
-        // 3. 24-bit / 192 kHz / 2ch FLAC -> JYMASTER
+        // 3. 24-bit / 192 kHz / 2ch FLAC -> HIRES (no artificial 176.4 kHz cap on physical Hi-Res)
         val flacMaster = buildSyntheticFlacBytes(sampleRate = 192000, channels = 2, bitsPerSample = 24, totalSamples = 192000L * 180L)
         val infoMaster = LocalAudioFileInspector.parseAudioStreamInfo(ByteArrayInputStream(flacMaster), fileSizeBytes = 110_000_000L)
         assertNotNull(infoMaster)
         assertEquals(24, infoMaster!!.bitDepthBits)
         assertEquals(192000, infoMaster.sampleRateHz)
-        assertEquals(AudioQualityBadge.JYMASTER, AudioQualityClassifier.classifyLocal(infoMaster))
+        assertEquals(AudioQualityBadge.HIRES, AudioQualityClassifier.classifyLocal(infoMaster))
+
+        // 3b. 24-bit / 44.1 kHz / 2ch FLAC -> LOSSLESS (must NOT be misclassified as Hi-Res)
+        val flac24_44 = buildSyntheticFlacBytes(sampleRate = 44100, channels = 2, bitsPerSample = 24, totalSamples = 44100L * 121L)
+        val info24_44 = LocalAudioFileInspector.parseAudioStreamInfo(ByteArrayInputStream(flac24_44), fileSizeBytes = 28_570_940L)
+        assertNotNull(info24_44)
+        assertEquals(24, info24_44!!.bitDepthBits)
+        assertEquals(44100, info24_44.sampleRateHz)
+        assertEquals(AudioQualityBadge.LOSSLESS, AudioQualityClassifier.classifyLocal(info24_44))
 
         // 4. 24-bit / 48 kHz / 6ch FLAC -> SKY (surround)
         val flacSurround = buildSyntheticFlacBytes(sampleRate = 48000, channels = 6, bitsPerSample = 24, totalSamples = 48000L * 180L)
@@ -234,6 +243,71 @@ class DownloadAndQualityDisplayTest {
         assertNotNull(info320)
         assertEquals(320, info320!!.bitrateKbps)
         assertEquals(AudioQualityBadge.EXHIGH, AudioQualityClassifier.classifyLocal(info320))
+    }
+
+    @Test
+    fun testAudioQualityClassifier_cloudMatchingUidValidationAndDisplayFormatting() {
+        // 1. Valid vs invalid NCM UID extraction
+        val online = PlayableMedia.Online(id = "26000001", title = "T", artist = "A", album = "Al")
+        assertEquals("26000001", AudioQualityClassifier.extractValidNcmSongId(online))
+
+        val hashUri = "file:///music/unknown.flac"
+        val untrustedHashLocal = PlayableMedia.LocalNcm(
+            id = hashUri.hashCode().toString(),
+            title = "unknown",
+            artist = "",
+            album = "",
+            uri = hashUri,
+            format = AudioFormat.FLAC,
+            hasEmbeddedNcmMetadata = false
+        )
+        assertNull(AudioQualityClassifier.extractValidNcmSongId(untrustedHashLocal, PlaylistSourceType.LOCAL))
+
+        val embeddedLocal = PlayableMedia.LocalNcm(
+            id = "26000001",
+            title = "αterlβus (2025 Remaster)",
+            artist = "Aoi",
+            album = "αterlβus (2025 Remaster)",
+            uri = "file:///music/aterlbus.flac",
+            format = AudioFormat.FLAC,
+            hasEmbeddedNcmMetadata = true
+        )
+        assertEquals("26000001", AudioQualityClassifier.extractValidNcmSongId(embeddedLocal, PlaylistSourceType.LOCAL))
+
+        // 2. Cloud quality matching for 24-bit / 44.1 kHz FLAC (NCM lossless tier) -> LOSSLESS, NOT HIRES
+        val cloudQualities = listOf(
+            AvailableSongQuality(QualityLevel.JYMASTER, bitrateBps = 6_406_000, sampleRateHz = 192000, fileSizeBytes = 97_100_000L),
+            AvailableSongQuality(QualityLevel.JYEFFECT, bitrateBps = 3_607_000, sampleRateHz = 96000, fileSizeBytes = 54_600_000L),
+            AvailableSongQuality(QualityLevel.LOSSLESS, bitrateBps = 1_870_000, sampleRateHz = 44100, fileSizeBytes = 28_311_552L),
+            AvailableSongQuality(QualityLevel.EXHIGH, bitrateBps = 320_000, sampleRateHz = 44100, fileSizeBytes = 4_823_449L),
+            AvailableSongQuality(QualityLevel.STANDARD, bitrateBps = 128_000, sampleRateHz = 44100, fileSizeBytes = 1_992_294L)
+        )
+        val local24_44 = AudioFormatInfo(
+            bitrateKbps = 1886,
+            sampleRateHz = 44100,
+            bitDepthBits = 24,
+            mimeType = "audio/flac",
+            channels = 2,
+            fileSizeBytes = 28_570_940L
+        )
+        val matchedLossless = AudioQualityClassifier.matchCloudQuality(local24_44, cloudQualities)
+        assertEquals(AudioQualityBadge.LOSSLESS, matchedLossless)
+        assertEquals("无损-44.1kHz-24bit", AudioQualityClassifier.formatDisplayLabel(matchedLossless, local24_44))
+
+        // 3. Distinguishes JYEFFECT vs HIRES at 96 kHz by bitrate/size
+        val dual96Qualities = listOf(
+            AvailableSongQuality(QualityLevel.JYEFFECT, bitrateBps = 3_607_000, sampleRateHz = 96000, fileSizeBytes = 54_600_000L),
+            AvailableSongQuality(QualityLevel.HIRES, bitrateBps = 2_304_000, sampleRateHz = 96000, fileSizeBytes = 35_000_000L)
+        )
+        val localJyeffect = AudioFormatInfo(bitrateKbps = 3590, sampleRateHz = 96000, bitDepthBits = 24, mimeType = "audio/flac", fileSizeBytes = 54_900_000L)
+        val localHires = AudioFormatInfo(bitrateKbps = 2310, sampleRateHz = 96000, bitDepthBits = 24, mimeType = "audio/flac", fileSizeBytes = 35_200_000L)
+        assertEquals(AudioQualityBadge.JYEFFECT, AudioQualityClassifier.matchCloudQuality(localJyeffect, dual96Qualities))
+        assertEquals(AudioQualityBadge.HIRES, AudioQualityClassifier.matchCloudQuality(localHires, dual96Qualities))
+
+        // 4. Unmatched / empty cloud list -> null badge -> "<采样率>-<位深>" only
+        assertNull(AudioQualityClassifier.matchCloudQuality(local24_44, emptyList()))
+        assertEquals("44.1kHz-24bit", AudioQualityClassifier.formatDisplayLabel(null, local24_44))
+        assertEquals("96kHz-24bit", AudioQualityClassifier.formatDisplayLabel(null, localHires))
     }
 
     @Test
@@ -448,6 +522,15 @@ class DownloadAndQualityDisplayTest {
             )
         )
 
+        val cloudMap = mapOf(
+            "26000001" to listOf(
+                AvailableSongQuality(QualityLevel.JYMASTER, bitrateBps = 6_406_000, sampleRateHz = 192000, fileSizeBytes = 97_100_000L),
+                AvailableSongQuality(QualityLevel.JYEFFECT, bitrateBps = 3_607_000, sampleRateHz = 96000, fileSizeBytes = 54_600_000L),
+                AvailableSongQuality(QualityLevel.LOSSLESS, bitrateBps = 1_870_000, sampleRateHz = 44100, fileSizeBytes = 28_311_552L),
+                AvailableSongQuality(QualityLevel.EXHIGH, bitrateBps = 320_000, sampleRateHz = 44100, fileSizeBytes = 4_823_449L)
+            )
+        )
+
         composeTestRule.setContent {
             PlayerScreen(
                 playerState = controller,
@@ -455,13 +538,14 @@ class DownloadAndQualityDisplayTest {
                 ncmApi = ncmApi,
                 playlistManager = playlistManager,
                 sessionManager = sessionManager,
+                availableQualitiesProvider = { song -> cloudMap[song.id].orEmpty() },
                 onBackClick = {},
                 onAddToPlaylistClick = {},
                 onToggleQueueClick = {}
             )
         }
 
-        // Online Hi-Res badge between 00:45 and 03:45
+        // Online Hi-Res badge between 00:45 and 03:45 -> "<档位>-<采样率>-<位深>"
         val startBounds = composeTestRule.onNodeWithText("00:45", useUnmergedTree = true)
             .assertIsDisplayed()
             .fetchSemanticsNode().boundsInRoot
@@ -471,13 +555,14 @@ class DownloadAndQualityDisplayTest {
         val badgeBounds = composeTestRule.onNodeWithTag("player_progress_quality_badge", useUnmergedTree = true)
             .assertIsDisplayed()
             .fetchSemanticsNode().boundsInRoot
-        composeTestRule.onNodeWithText("Hi-Res", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Hi-Res-96kHz-24bit", useUnmergedTree = true).assertIsDisplayed()
         assertTrue(
             "Quality badge ($badgeBounds) should sit horizontally between start ($startBounds) and end ($endBounds)",
             badgeBounds.left >= startBounds.right && badgeBounds.right <= endBounds.left
         )
 
-        // Switch to Local 16-bit FLAC -> "无损"
+        // Local file WITHOUT valid NCM UID -> only "<采样率>-<位深>" and quality dialog MUST be blocked
+        controller.playlistSourceType.value = PlaylistSourceType.LOCAL
         controller.currentMedia.value = PlayableMedia.LocalNcm(
             id = "local_16",
             title = "Local CD Flac",
@@ -496,39 +581,67 @@ class DownloadAndQualityDisplayTest {
         )
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("player_progress_quality_badge", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithText("无损", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("44.1kHz-16bit", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("player_progress_quality_badge").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("playback_quality_dialog").assertDoesNotExist()
 
-        // Switch to Local 24-bit 96kHz FLAC -> "Hi-Res"
+        // Local 24-bit 44.1kHz FLAC WITHOUT NCM UID -> "44.1kHz-24bit" (no guessed Hi-Res), dialog blocked
         controller.audioFormatInfo.value = AudioFormatInfo(
-            bitrateKbps = 2400,
-            sampleRateHz = 96000,
+            bitrateKbps = 1886,
+            sampleRateHz = 44100,
             bitDepthBits = 24,
             mimeType = "audio/flac",
             channels = 2,
+            fileSizeBytes = 28_570_940L,
             qualityLevel = null
         )
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("Hi-Res", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("44.1kHz-24bit", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("player_progress_quality_badge").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("playback_quality_dialog").assertDoesNotExist()
 
-        // Switch to Local 320kbps MP3 -> "极高"
+        // Local 24-bit 44.1kHz FLAC WITH valid NCM UID that matches cloud qualities -> "无损-44.1kHz-24bit" & dialog allowed
         controller.currentMedia.value = PlayableMedia.LocalNcm(
-            id = "local_mp3",
-            title = "Local MP3",
-            artist = "Local Artist",
-            album = "Local Album",
-            uri = "file:///music/high.mp3",
-            format = AudioFormat.MP3
+            id = "26000001",
+            title = "αterlβus (2025 Remaster)",
+            artist = "Aoi",
+            album = "αterlβus (2025 Remaster)",
+            uri = "file:///music/aterlbus.flac",
+            format = AudioFormat.FLAC,
+            hasEmbeddedNcmMetadata = true
         )
-        controller.audioFormatInfo.value = AudioFormatInfo(
-            bitrateKbps = 320,
-            sampleRateHz = 44100,
-            bitDepthBits = 16,
-            mimeType = "audio/mpeg",
-            channels = 2,
-            qualityLevel = null
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            composeTestRule.onAllNodesWithTag("player_progress_quality_badge", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() &&
+                runCatching {
+                    composeTestRule.onNodeWithText("无损-44.1kHz-24bit", useUnmergedTree = true).assertExists()
+                    true
+                }.getOrDefault(false)
+        }
+        composeTestRule.onNodeWithText("无损-44.1kHz-24bit", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("player_progress_quality_badge").performClick()
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            composeTestRule.onAllNodesWithTag("playback_quality_dialog").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("playback_quality_dialog").assertIsDisplayed()
+
+        // Local track WITH numeric UID that fails cloud song matching (empty qualities) -> "44.1kHz-24bit" & dialog blocked
+        controller.currentMedia.value = PlayableMedia.LocalNcm(
+            id = "99999999",
+            title = "Unmatched NCM Track",
+            artist = "Unknown",
+            album = "Unknown",
+            uri = "file:///music/unmatched.flac",
+            format = AudioFormat.FLAC,
+            hasEmbeddedNcmMetadata = true
         )
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("极高", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("playback_quality_dialog").assertDoesNotExist()
+        composeTestRule.onNodeWithText("44.1kHz-24bit", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("player_progress_quality_badge").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("playback_quality_dialog").assertDoesNotExist()
     }
 
     @Test

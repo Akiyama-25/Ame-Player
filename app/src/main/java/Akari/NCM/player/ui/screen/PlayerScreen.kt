@@ -2,6 +2,7 @@ package Akari.NCM.player.ui.screen
 
 import Akari.NCM.player.api.AvailableSongQuality
 import Akari.NCM.player.api.NcmApi
+import Akari.NCM.player.core.AudioQualityBadge
 import Akari.NCM.player.core.AudioQualityClassifier
 import Akari.NCM.player.core.LyricLine
 import Akari.NCM.player.core.LyricSource
@@ -214,22 +215,92 @@ fun PlayerScreen(
     val audioFormatInfo by playerState.audioFormatInfo.collectAsState()
     val playlistSourceType by playerState.playlistSourceType.collectAsState()
 
-    val qualityControlTargetSong = remember(activeTrack, playlistSourceType) {
+    val downloadedTracksForQuality by effectiveDownloadManager.downloadedTracks.collectAsState()
+    val matchedDownloadRecord = remember(activeTrack, downloadedTracksForQuality) {
         when (val track = activeTrack) {
-            is PlayableMedia.Online -> track
-            is PlayableMedia.LocalNcm -> {
-                if (playlistSourceType != PlaylistSourceType.LOCAL && track.id.toLongOrNull() != null) {
-                    PlayableMedia.Online(
-                        id = track.id,
-                        title = track.title,
-                        artist = track.artist,
-                        album = track.album,
-                        coverUrl = track.coverUrl,
-                        durationMs = track.durationMs
-                    )
-                } else null
+            is PlayableMedia.Online -> downloadedTracksForQuality.firstOrNull { it.songId == track.id }
+            is PlayableMedia.LocalNcm -> downloadedTracksForQuality.firstOrNull {
+                it.uri == track.uri || (track.id.isNotBlank() && it.songId == track.id)
             }
             null -> null
+        }
+    }
+    val candidateNcmSongId = remember(activeTrack, playlistSourceType, matchedDownloadRecord) {
+        AudioQualityClassifier.extractValidNcmSongId(
+            media = activeTrack,
+            playlistSourceType = playlistSourceType,
+            downloadedSongId = matchedDownloadRecord?.songId
+        )
+    }
+    val candidateControlSong = remember(activeTrack, candidateNcmSongId) {
+        val validId = candidateNcmSongId ?: return@remember null
+        when (val track = activeTrack) {
+            is PlayableMedia.Online -> track
+            is PlayableMedia.LocalNcm -> PlayableMedia.Online(
+                id = validId,
+                title = track.title,
+                artist = track.artist,
+                album = track.album,
+                coverUrl = track.coverUrl,
+                durationMs = track.durationMs
+            )
+            null -> null
+        }
+    }
+    var cloudAvailableQualities by remember(activeTrack) {
+        mutableStateOf<List<AvailableSongQuality>?>(null)
+    }
+    LaunchedEffect(activeTrack, candidateControlSong, availableQualitiesProvider) {
+        val target = candidateControlSong
+        if (target == null || activeTrack !is PlayableMedia.LocalNcm) {
+            cloudAvailableQualities = null
+            return@LaunchedEffect
+        }
+        val fetched = runCatching {
+            availableQualitiesProvider?.invoke(target)
+                ?: ncmApi.getAvailableSongQualities(target.id)
+        }.getOrDefault(emptyList())
+        cloudAvailableQualities = fetched
+    }
+    val qualityControlTargetSong = remember(activeTrack, candidateControlSong, cloudAvailableQualities) {
+        val target = candidateControlSong ?: return@remember null
+        when (activeTrack) {
+            is PlayableMedia.Online -> target
+            is PlayableMedia.LocalNcm -> {
+                if (!cloudAvailableQualities.isNullOrEmpty()) target else null
+            }
+            null -> null
+        }
+    }
+    val matchedQualityBadge = remember(
+        activeTrack,
+        audioFormatInfo,
+        cloudAvailableQualities,
+        matchedDownloadRecord
+    ) {
+        when (val track = activeTrack) {
+            is PlayableMedia.Online -> AudioQualityClassifier.classify(track, audioFormatInfo)
+            is PlayableMedia.LocalNcm -> {
+                val cloudList = cloudAvailableQualities
+                if (!cloudList.isNullOrEmpty()) {
+                    AudioQualityClassifier.matchCloudQuality(
+                        formatInfo = audioFormatInfo,
+                        availableQualities = cloudList,
+                        fallbackFormat = track.format,
+                        uriOrName = track.uri
+                    ) ?: matchedDownloadRecord?.let { rec ->
+                        AudioQualityClassifier.fromOnlineLevel(rec.actualQualityLevel)
+                    }
+                } else {
+                    null
+                }
+            }
+            null -> null
+        }
+    }
+    LaunchedEffect(qualityControlTargetSong) {
+        if (qualityControlTargetSong == null) {
+            showPlaybackQualityDialog = false
         }
     }
 
@@ -299,6 +370,7 @@ fun PlayerScreen(
                 palette = palette,
                 blurCoverBg = blurCoverBg,
                 isQueueOpen = showPlayQueuePage || showQuickFunctionsPage,
+                matchedQualityBadge = matchedQualityBadge,
                 canControlQuality = qualityControlTargetSong != null,
                 onQualityBadgeClick = {
                     if (qualityControlTargetSong != null) {
@@ -373,6 +445,7 @@ fun PlayerScreen(
                         QuickFunctionsCards(
                             displayedTrack = activeTrack,
                             audioFormatInfo = audioFormatInfo,
+                            matchedQualityBadge = matchedQualityBadge,
                             playlistSourceType = playlistSourceType,
                             isUsbExclusive = isUsbExclusiveMode,
                             usbDeviceName = connectedUsbDeviceName,
@@ -413,6 +486,7 @@ fun PlayerScreen(
             SaltQuickFunctionsView(
                 displayedTrack = activeTrack,
                 audioFormatInfo = audioFormatInfo,
+                matchedQualityBadge = matchedQualityBadge,
                 playlistSourceType = playlistSourceType,
                 isUsbExclusive = isUsbExclusiveMode,
                 usbDeviceName = connectedUsbDeviceName,
@@ -516,8 +590,9 @@ fun PlayerScreen(
             ) {
                 effectiveSessionManager.getEffectiveQualityLevel(isWifi = isWifiNow)
             }
-            val currentPlayingQuality = remember(audioFormatInfo.qualityLevel) {
-                QualityLevel.fromValueOrNull(audioFormatInfo.qualityLevel)
+            val currentPlayingQuality = remember(matchedQualityBadge, audioFormatInfo.qualityLevel) {
+                matchedQualityBadge?.let { QualityLevel.fromValueOrNull(it.key) }
+                    ?: QualityLevel.fromValueOrNull(audioFormatInfo.qualityLevel)
             }
             val downloadedQualities = remember(downloadedTracks, qualityControlTargetSong.id) {
                 effectiveDownloadManager.getDownloadedQualityLevels(qualityControlTargetSong.id)
@@ -542,7 +617,8 @@ fun PlayerScreen(
                 specialFallbackTarget = specialFallbackTarget,
                 networkHint = networkHint,
                 loadAvailableQualities = {
-                    availableQualitiesProvider?.invoke(qualityControlTargetSong)
+                    cloudAvailableQualities?.takeIf { it.isNotEmpty() }
+                        ?: availableQualitiesProvider?.invoke(qualityControlTargetSong)
                         ?: ncmApi.getAvailableSongQualities(qualityControlTargetSong.id)
                 },
                 onConfirmQuality = { chosenQuality ->
@@ -579,6 +655,7 @@ private fun PlayerMainContentView(
     palette: PlayerExpressivePalette,
     blurCoverBg: Boolean,
     isQueueOpen: Boolean = false,
+    matchedQualityBadge: AudioQualityBadge? = null,
     canControlQuality: Boolean = false,
     onQualityBadgeClick: () -> Unit = {},
     onBackClick: () -> Unit,
@@ -873,6 +950,7 @@ private fun PlayerMainContentView(
                 currentTrack = currentTrack,
                 durationMs = durationMs,
                 palette = palette,
+                matchedQualityBadge = matchedQualityBadge,
                 canControlQuality = canControlQuality,
                 onQualityBadgeClick = onQualityBadgeClick
             )
@@ -1587,6 +1665,7 @@ private fun PlayerProgressBarSection(
     currentTrack: PlayableMedia?,
     durationMs: Long,
     palette: PlayerExpressivePalette,
+    matchedQualityBadge: AudioQualityBadge? = null,
     canControlQuality: Boolean = false,
     onQualityBadgeClick: () -> Unit = {}
 ) {
@@ -1599,10 +1678,10 @@ private fun PlayerProgressBarSection(
     val sliderProgress =
         if (durationMs > 0) (effectivePosition.toFloat() / durationMs).coerceIn(0f, 1f)
         else 0f
-    val qualityBadge = remember(currentTrack, audioFormatInfo) {
-        AudioQualityClassifier.classify(currentTrack, audioFormatInfo)
+    val badgeLabel = remember(matchedQualityBadge, audioFormatInfo, canControlQuality) {
+        AudioQualityClassifier.formatDisplayLabel(matchedQualityBadge, audioFormatInfo)
+            ?: if (canControlQuality) "音质" else null
     }
-    val badgeLabel = qualityBadge?.shortLabel ?: if (canControlQuality) "音质" else null
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Slider(
@@ -2200,6 +2279,7 @@ private enum class QuickSubMenu {
 private fun SaltQuickFunctionsView(
     displayedTrack: PlayableMedia?,
     audioFormatInfo: Akari.NCM.player.core.AudioFormatInfo,
+    matchedQualityBadge: AudioQualityBadge? = null,
     playlistSourceType: PlaylistSourceType,
     isUsbExclusive: Boolean,
     usbDeviceName: String?,
@@ -2366,6 +2446,7 @@ private fun SaltQuickFunctionsView(
                 QuickFunctionsCards(
                     displayedTrack = displayedTrack,
                     audioFormatInfo = audioFormatInfo,
+                    matchedQualityBadge = matchedQualityBadge,
                     playlistSourceType = playlistSourceType,
                     isUsbExclusive = isUsbExclusive,
                     usbDeviceName = usbDeviceName,
@@ -2427,6 +2508,7 @@ private fun SaltQuickFunctionsView(
 private fun QuickFunctionsCards(
     displayedTrack: PlayableMedia?,
     audioFormatInfo: Akari.NCM.player.core.AudioFormatInfo,
+    matchedQualityBadge: AudioQualityBadge? = null,
     playlistSourceType: PlaylistSourceType,
     isUsbExclusive: Boolean,
     usbDeviceName: String?,
@@ -2541,6 +2623,7 @@ private fun QuickFunctionsCards(
                 PlaybackStatusSubMenuContent(
                     media = displayedTrack,
                     audioFormatInfo = audioFormatInfo,
+                    matchedQualityBadge = matchedQualityBadge,
                     isUsbExclusive = isUsbExclusive,
                     usbDeviceName = usbDeviceName,
                     uacVersion = uacVersion,
@@ -3080,6 +3163,7 @@ private fun UsbExclusiveSubMenuContent(
 private fun PlaybackStatusSubMenuContent(
     media: PlayableMedia?,
     audioFormatInfo: Akari.NCM.player.core.AudioFormatInfo,
+    matchedQualityBadge: AudioQualityBadge? = null,
     isUsbExclusive: Boolean = false,
     usbDeviceName: String? = null,
     uacVersion: String? = null,
@@ -3105,14 +3189,15 @@ private fun PlaybackStatusSubMenuContent(
         }
 
         val isLocal = media.isLocal
-        val localDetectedBadge = remember(media, audioFormatInfo) {
-            if (isLocal) AudioQualityClassifier.classify(media, audioFormatInfo) else null
+        val displayQualityText = remember(matchedQualityBadge, audioFormatInfo) {
+            AudioQualityClassifier.formatDisplayLabel(matchedQualityBadge, audioFormatInfo)
         }
         val sourceText = if (isLocal) {
-            if (localDetectedBadge != null) "本地存储 (Local) · ${localDetectedBadge.fullLabel}"
+            if (displayQualityText != null) "本地存储 (Local) · $displayQualityText"
             else "本地存储 (Local)"
         } else {
-            "云端在线 (Cloud) · ${Akari.NCM.player.core.QualityLevel.displayLabelFor(audioFormatInfo.qualityLevel)}"
+            if (displayQualityText != null) "云端在线 (Cloud) · $displayQualityText"
+            else "云端在线 (Cloud) · ${Akari.NCM.player.core.QualityLevel.displayLabelFor(audioFormatInfo.qualityLevel)}"
         }
         val actualQualityText = if (audioFormatInfo.qualityLevel != null) {
             "${Akari.NCM.player.core.QualityLevel.displayLabelFor(audioFormatInfo.qualityLevel)} (${audioFormatInfo.qualityLevel})"
