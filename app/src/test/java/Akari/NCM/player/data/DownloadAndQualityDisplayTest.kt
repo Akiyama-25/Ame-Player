@@ -36,6 +36,7 @@ import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -580,10 +581,10 @@ class DownloadAndQualityDisplayTest {
             qualityLevel = null
         )
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("player_progress_quality_badge", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("player_progress_quality_badge", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertHasNoClickAction()
         composeTestRule.onNodeWithText("44.1kHz-16bit", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithTag("player_progress_quality_badge").performClick()
-        composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("playback_quality_dialog").assertDoesNotExist()
 
         // Local 24-bit 44.1kHz FLAC WITHOUT NCM UID -> "44.1kHz-24bit" (no guessed Hi-Res), dialog blocked
@@ -598,8 +599,7 @@ class DownloadAndQualityDisplayTest {
         )
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("44.1kHz-24bit", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithTag("player_progress_quality_badge").performClick()
-        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("player_progress_quality_badge", useUnmergedTree = true).assertHasNoClickAction()
         composeTestRule.onNodeWithTag("playback_quality_dialog").assertDoesNotExist()
 
         // Local 24-bit 44.1kHz FLAC WITH valid NCM UID that matches cloud qualities -> "无损-44.1kHz-24bit" & dialog allowed
@@ -639,8 +639,7 @@ class DownloadAndQualityDisplayTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("playback_quality_dialog").assertDoesNotExist()
         composeTestRule.onNodeWithText("44.1kHz-24bit", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithTag("player_progress_quality_badge").performClick()
-        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("player_progress_quality_badge", useUnmergedTree = true).assertHasNoClickAction()
         composeTestRule.onNodeWithTag("playback_quality_dialog").assertDoesNotExist()
     }
 

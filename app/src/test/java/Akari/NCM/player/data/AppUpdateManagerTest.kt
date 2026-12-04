@@ -196,22 +196,22 @@ class AppUpdateManagerTest {
         // Only Action has update (e.g., already on latest Release, newer Action commit available)
         assertEquals(
             actionUpdate,
-            AppUpdateManager.selectActionChannelUpdate(releaseUpToDate, actionUpdate, AppPackageVariant.STANDARD, "release-0.6")
+            AppUpdateManager.selectActionChannelUpdate(releaseUpToDate, actionUpdate, AppPackageVariant.STANDARD, "release-0.6", currentBranch = "main")
         )
         // Only Release has update (Action errored or up-to-date)
         assertEquals(
             releaseUpdate,
-            AppUpdateManager.selectActionChannelUpdate(releaseUpdate, error, AppPackageVariant.STANDARD, "release-0.5")
+            AppUpdateManager.selectActionChannelUpdate(releaseUpdate, error, AppPackageVariant.STANDARD, "release-0.5", currentBranch = "main")
         )
         // Release errored, Action up-to-date -> UpToDate(ACTION)
         assertEquals(
             actionUpToDate,
-            AppUpdateManager.selectActionChannelUpdate(error, actionUpToDate, AppPackageVariant.STANDARD, "release-0.6")
+            AppUpdateManager.selectActionChannelUpdate(error, actionUpToDate, AppPackageVariant.STANDARD, "release-0.6", currentBranch = "main")
         )
         // Release up-to-date, Action errored -> Error
         assertEquals(
             error,
-            AppUpdateManager.selectActionChannelUpdate(releaseUpToDate, error, AppPackageVariant.STANDARD, "release-0.6")
+            AppUpdateManager.selectActionChannelUpdate(releaseUpToDate, error, AppPackageVariant.STANDARD, "release-0.6", currentBranch = "main")
         )
     }
 

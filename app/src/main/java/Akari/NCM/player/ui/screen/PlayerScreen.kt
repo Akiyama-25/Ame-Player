@@ -3196,8 +3196,7 @@ private fun PlaybackStatusSubMenuContent(
             if (displayQualityText != null) "本地存储 (Local) · $displayQualityText"
             else "本地存储 (Local)"
         } else {
-            if (displayQualityText != null) "云端在线 (Cloud) · $displayQualityText"
-            else "云端在线 (Cloud) · ${Akari.NCM.player.core.QualityLevel.displayLabelFor(audioFormatInfo.qualityLevel)}"
+            "云端在线 (Cloud) · ${Akari.NCM.player.core.QualityLevel.displayLabelFor(audioFormatInfo.qualityLevel)}"
         }
         val actualQualityText = if (audioFormatInfo.qualityLevel != null) {
             "${Akari.NCM.player.core.QualityLevel.displayLabelFor(audioFormatInfo.qualityLevel)} (${audioFormatInfo.qualityLevel})"
