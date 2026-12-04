@@ -21,6 +21,7 @@ import Akari.NCM.player.ui.component.ExtractedCoverColors
 import Akari.NCM.player.ui.component.buildDisplayedQueueEntries
 import Akari.NCM.player.ui.component.rememberPlayerCoverPalette
 import Akari.NCM.player.ui.component.resolveScreenTopCornerRadiusPx
+import Akari.NCM.player.ui.component.shouldShowDrawerTopCorners
 import Akari.NCM.player.ui.screen.MainScreen
 import Akari.NCM.player.ui.screen.PlayerScreen
 import Akari.NCM.player.ui.theme.LocalSystemBarAppearanceController
@@ -437,6 +438,18 @@ class PlayerQueuePullDownTest {
     fun testResolveScreenTopCornerRadiusPx_isNonNegativeAndSafe() {
         val px = resolveScreenTopCornerRadiusPx(context, null)
         assertTrue("Resolved screen corner radius px must be non-negative", px >= 0)
+    }
+
+    @Test
+    fun testShouldShowDrawerTopCorners_revealsOnTransitionOrPull_andFillsWhenSettled() {
+        // Enter / exit transition (not settled visible) -> top corners revealed
+        assertTrue(shouldShowDrawerTopCorners(isTransitionSettledVisible = false, pullOffsetPx = 0f))
+        // Fully expanded & transition finished -> corners filled (clip disabled)
+        assertFalse(shouldShowDrawerTopCorners(isTransitionSettledVisible = true, pullOffsetPx = 0f))
+        assertFalse(shouldShowDrawerTopCorners(isTransitionSettledVisible = true, pullOffsetPx = 0.5f))
+        // User drags top handle downward -> top corners revealed
+        assertTrue(shouldShowDrawerTopCorners(isTransitionSettledVisible = true, pullOffsetPx = 1f))
+        assertTrue(shouldShowDrawerTopCorners(isTransitionSettledVisible = true, pullOffsetPx = 48f))
     }
 }
 

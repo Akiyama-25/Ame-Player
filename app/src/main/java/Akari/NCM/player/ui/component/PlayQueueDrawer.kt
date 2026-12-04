@@ -22,6 +22,7 @@ import android.graphics.drawable.BitmapDrawable
 import android.os.Build
 import android.util.LruCache
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -626,6 +627,11 @@ fun rememberDrawerNestedScrollConnection(
     }
 }
 
+internal fun shouldShowDrawerTopCorners(
+    isTransitionSettledVisible: Boolean,
+    pullOffsetPx: Float
+): Boolean = !isTransitionSettledVisible || pullOffsetPx > 0.5f
+
 @Composable
 fun PortraitPullDownDrawerOverlay(
     visible: Boolean,
@@ -695,10 +701,18 @@ fun PortraitPullDownDrawerOverlay(
             ) + fadeOut(tween(300))
         }
     ) {
-        // 使用等半径 RoundedCornerShape(topCornerRadius) 走 Android 原生 Outline.setRoundRect 硬件快路径，
-        // 避免非均匀圆角退化为 Path 裁剪导致命中测试异常；抽屉滑入/下拉时底边位于屏外，静止时与屏幕物理圆角贴合。
-        val drawerRoundedShape = remember(topCornerRadius) {
-            RoundedCornerShape(topCornerRadius)
+        // 仅在展开/收起过渡动画期间或用户下拉拖动时显现顶部物理圆角（下端始终保持直角填满）；
+        // 当抽屉完全展开且过渡动画结束后取消裁剪，完全填满圆角区域。
+        val isTransitionSettledVisible =
+            transition.currentState == EnterExitState.Visible &&
+                transition.targetState == EnterExitState.Visible
+        val topOnlyRoundedShape = remember(topCornerRadius) {
+            RoundedCornerShape(
+                topStart = topCornerRadius,
+                topEnd = topCornerRadius,
+                bottomStart = 0.dp,
+                bottomEnd = 0.dp
+            )
         }
         Box(
             modifier = Modifier
@@ -707,8 +721,12 @@ fun PortraitPullDownDrawerOverlay(
                 .graphicsLayer {
                     val offset = drawerState.pullOffsetPx.value
                     translationY = offset
-                    shape = drawerRoundedShape
-                    clip = true
+                    if (shouldShowDrawerTopCorners(isTransitionSettledVisible, offset)) {
+                        shape = topOnlyRoundedShape
+                        clip = true
+                    } else {
+                        clip = false
+                    }
                 }
                 .predictiveBackForeground(state = drawerState.backState, pullDownDp = 64f)
                 .testTag(sheetTestTag)
