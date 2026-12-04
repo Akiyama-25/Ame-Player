@@ -1,7 +1,18 @@
 package Akari.NCM.player.ui
 
+import Akari.NCM.player.R
 import Akari.NCM.player.api.NcmApi
+import Akari.NCM.player.core.PlayableMedia
+import Akari.NCM.player.core.recognition.AudioRecognitionSource
+import Akari.NCM.player.core.recognition.RecognizedSongMatch
 import Akari.NCM.player.data.PlaylistManager
+import Akari.NCM.player.data.recognition.AudioRecognitionLiveNotificationManager
+import android.app.Notification
+import android.graphics.Bitmap
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import Akari.NCM.player.data.SearchHistoryManager
 import Akari.NCM.player.data.UsbAudioManager
 import Akari.NCM.player.data.UserSessionManager
@@ -43,6 +54,7 @@ class AudioRecognitionUiTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        AudioRecognitionLiveNotificationManager.clearCachedResult()
         context.getSharedPreferences("ame_search_prefs", Context.MODE_PRIVATE).edit().clear().commit()
         File(context.filesDir, "custom_playlists.json").delete()
 
@@ -97,5 +109,96 @@ class AudioRecognitionUiTest {
         // Navigate back to SearchScreen
         composeTestRule.onNodeWithTag("recognition_back_btn").performClick()
         composeTestRule.onNodeWithTag("search_recognition_entry_card").assertIsDisplayed()
+    }
+
+    @Test
+    fun testAudioRecognitionLiveNotification_recordingMatchingAndResultThumbnail() {
+        // 1. Recording phase: red monochrome recording icon + red voiceprint largeIcon + Live Updates extras
+        val recNotif = AudioRecognitionLiveNotificationManager.buildRecognizingNotification(
+            context = context,
+            source = AudioRecognitionSource.MICROPHONE,
+            statusText = "正在聆听环境音...",
+            isMatching = false,
+            elapsedSec = 4f,
+            maxDurationSec = 15f
+        )
+        assertEquals(AudioRecognitionLiveNotificationManager.RECOGNITION_RECORDING_RED, recNotif.color)
+        assertEquals(R.drawable.ic_recognition_record, recNotif.smallIcon.resId)
+        assertNotNull(recNotif.getLargeIcon())
+        assertTrue(recNotif.extras.getBoolean(AudioRecognitionLiveNotificationManager.EXTRA_REQUEST_PROMOTED_ONGOING))
+        assertEquals("正在录音", recNotif.extras.getCharSequence(AudioRecognitionLiveNotificationManager.EXTRA_SHORT_CRITICAL_TEXT).toString())
+        assertNotNull(recNotif.contentIntent)
+
+        // 2. Matching phase: switches to red monochrome voiceprint icon
+        val matchPhaseNotif = AudioRecognitionLiveNotificationManager.buildRecognizingNotification(
+            context = context,
+            source = AudioRecognitionSource.INTERNAL_PLAYBACK,
+            statusText = "正在匹配网易云声纹曲库...",
+            isMatching = true
+        )
+        assertEquals(AudioRecognitionLiveNotificationManager.RECOGNITION_RECORDING_RED, matchPhaseNotif.color)
+        assertEquals(R.drawable.ic_recognition_voiceprint, matchPhaseNotif.smallIcon.resId)
+        assertEquals("正在识别", matchPhaseNotif.extras.getCharSequence(AudioRecognitionLiveNotificationManager.EXTRA_SHORT_CRITICAL_TEXT).toString())
+
+        // 3. Completed match result: embeds cover bitmap thumbnail, song title & artist, Live Updates extras
+        val coverBmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+        val topMatch = RecognizedSongMatch(
+            song = PlayableMedia.Online(
+                id = "26000001",
+                title = "αterlβus (2025 Remaster)",
+                artist = "Aoi",
+                album = "αterlβus (2025 Remaster)",
+                coverUrl = "https://p1.music.126.net/example.jpg"
+            )
+        )
+        val resultNotif = AudioRecognitionLiveNotificationManager.buildMatchResultNotification(
+            context = context,
+            topMatch = topMatch,
+            totalMatchCount = 1,
+            coverBitmap = coverBmp
+        )
+        assertEquals("αterlβus (2025 Remaster)", resultNotif.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertEquals("Aoi", resultNotif.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertNotNull(resultNotif.getLargeIcon())
+        assertTrue(resultNotif.extras.getBoolean(AudioRecognitionLiveNotificationManager.EXTRA_REQUEST_PROMOTED_ONGOING))
+        assertEquals("识曲完成", resultNotif.extras.getCharSequence(AudioRecognitionLiveNotificationManager.EXTRA_SHORT_CRITICAL_TEXT).toString())
+        assertNotNull(resultNotif.contentIntent)
+    }
+
+    @Test
+    fun testSearchScreen_openRecognitionRequestNavigatesDirectlyAndShowsCachedMatch() {
+        val topMatch = RecognizedSongMatch(
+            song = PlayableMedia.Online(
+                id = "26000001",
+                title = "αterlβus (2025 Remaster)",
+                artist = "Aoi",
+                album = "αterlβus (2025 Remaster)"
+            )
+        )
+        AudioRecognitionLiveNotificationManager.recordResult(
+            matches = listOf(topMatch),
+            statusSummary = "已通过环境音识别到 1 首匹配歌曲",
+            source = AudioRecognitionSource.MICROPHONE
+        )
+        val openRequests = MutableStateFlow(1)
+
+        composeTestRule.setContent {
+            SearchScreen(
+                playerState = playerEngine,
+                playerController = playerEngine,
+                ncmApi = ncmApi,
+                playlistManager = playlistManager,
+                searchHistoryManager = searchHistoryManager,
+                initialQuery = "",
+                openRecognitionRequests = openRequests,
+                onBack = {},
+                onSongActionClick = { _, _ -> }
+            )
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("recognition_mode_microphone").assertIsDisplayed()
+        composeTestRule.onNodeWithText("αterlβus (2025 Remaster)").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Aoi").assertIsDisplayed()
     }
 }

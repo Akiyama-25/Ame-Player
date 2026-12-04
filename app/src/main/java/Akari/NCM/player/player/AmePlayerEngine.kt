@@ -1,6 +1,7 @@
 package Akari.NCM.player.player
 
 import Akari.NCM.player.api.NcmApi
+import Akari.NCM.player.core.AudioQualityClassifier
 import Akari.NCM.player.core.InfinitePlayMode
 import Akari.NCM.player.core.PlayableMedia
 import Akari.NCM.player.core.PlaybackState
@@ -132,7 +133,7 @@ class AmePlayerEngine @Inject constructor(
     private val _loudnessState = MutableStateFlow(
         LoudnessNormalizationState(
             isEnabled = ThemePrefs.volumeNormalizationEnabled,
-            targetLufs = ThemePrefs.targetLoudnessLufs,
+            targetLufs = ThemePrefs.effectiveTargetLoudnessLufs,
             isNegativeGainOnly = ThemePrefs.loudnessNegativeGainOnly
         )
     )
@@ -1104,15 +1105,23 @@ class AmePlayerEngine @Inject constructor(
             }
         }
 
-        // Observe Volume Normalization preference changes (including Negative Gain Only)
+        // Observe Volume Normalization preference changes (including Negative Gain Only & Loudness Offset)
         scope.launch {
+            val offsetFlow = kotlinx.coroutines.flow.combine(
+                ThemePrefs.loudnessOffsetModeFlow,
+                ThemePrefs.loudnessOffsetPercentFlow,
+                ThemePrefs.loudnessOffsetTenthsDbFlow
+            ) { mode, percent, tenthsDb ->
+                Triple(mode, percent, tenthsDb)
+            }
             kotlinx.coroutines.flow.combine(
                 ThemePrefs.volumeNormalizationFlow,
                 ThemePrefs.targetLoudnessFlow,
                 ThemePrefs.loudnessPeakLimitFlow,
-                ThemePrefs.loudnessNegativeGainOnlyFlow
-            ) { enabled, targetLufs, peakLimit, negativeOnly ->
-                listOf(enabled, targetLufs, peakLimit, negativeOnly)
+                ThemePrefs.loudnessNegativeGainOnlyFlow,
+                offsetFlow
+            ) { enabled, targetLufs, peakLimit, negativeOnly, offset ->
+                listOf(enabled, targetLufs, peakLimit, negativeOnly, offset)
             }.collect {
                 applyLoudnessNormalization()
             }
@@ -1141,7 +1150,7 @@ class AmePlayerEngine @Inject constructor(
                 val existingState = _loudnessState.value
                 val sameTrack = existingState.currentMediaTitle == cur.title
                 if (!sameTrack || previewData.source.priority >= existingState.source.priority) {
-                    val target = ThemePrefs.targetLoudnessLufs
+                    val target = ThemePrefs.effectiveTargetLoudnessLufs
                     val negOnly = ThemePrefs.loudnessNegativeGainOnly
                     val gain = EbuR128Calculator.computeGain(
                         loudness = previewData,
@@ -1186,7 +1195,7 @@ class AmePlayerEngine @Inject constructor(
             )
             val cur = _currentMedia.value
             if (cur?.id == mediaId && !isUsbBitPerfectActive()) {
-                val target = ThemePrefs.targetLoudnessLufs
+                val target = ThemePrefs.effectiveTargetLoudnessLufs
                 val negOnly = ThemePrefs.loudnessNegativeGainOnly
                 val gain = EbuR128Calculator.computeGain(
                     loudness = data,
@@ -1315,7 +1324,7 @@ class AmePlayerEngine @Inject constructor(
         if (media == null || !ThemePrefs.volumeNormalizationEnabled || usbBypass) {
             loudnessAudioProcessor.updateSettings(
                 enabled = ThemePrefs.volumeNormalizationEnabled,
-                target = ThemePrefs.targetLoudnessLufs,
+                target = ThemePrefs.effectiveTargetLoudnessLufs,
                 peakLimit = ThemePrefs.loudnessPeakLimitEnabled,
                 negativeGainOnly = negOnly,
                 usbExclusiveBypass = usbBypass
@@ -1325,7 +1334,7 @@ class AmePlayerEngine @Inject constructor(
         }
         loudnessAudioProcessor.updateSettings(
             enabled = true,
-            target = ThemePrefs.targetLoudnessLufs,
+            target = ThemePrefs.effectiveTargetLoudnessLufs,
             peakLimit = ThemePrefs.loudnessPeakLimitEnabled,
             negativeGainOnly = negOnly,
             usbExclusiveBypass = false
@@ -1456,7 +1465,7 @@ class AmePlayerEngine @Inject constructor(
                                 !loudnessAudioProcessor.isFinalLocked &&
                                 midPreview.source.priority >= loudnessAudioProcessor.currentSource.priority
                             ) {
-                                val target = ThemePrefs.targetLoudnessLufs
+                                val target = ThemePrefs.effectiveTargetLoudnessLufs
                                 val negOnly = ThemePrefs.loudnessNegativeGainOnly
                                 val gain = EbuR128Calculator.computeGain(
                                     loudness = midPreview,
@@ -1520,7 +1529,7 @@ class AmePlayerEngine @Inject constructor(
                         ThemePrefs.volumeNormalizationEnabled &&
                         !isUsbBitPerfectActive()
                     ) {
-                        val target = ThemePrefs.targetLoudnessLufs
+                        val target = ThemePrefs.effectiveTargetLoudnessLufs
                         val negOnly = ThemePrefs.loudnessNegativeGainOnly
                         // 1.2s 对数斜坡无缝交接至锁定静态增益
                         val gain = loudnessAudioProcessor.handoffToStaticGain(
@@ -1580,7 +1589,7 @@ class AmePlayerEngine @Inject constructor(
 
     private fun applyLoudnessNormalization(media: PlayableMedia? = _currentMedia.value) {
         val isEnabled = ThemePrefs.volumeNormalizationEnabled
-        val targetLufs = ThemePrefs.targetLoudnessLufs
+        val targetLufs = ThemePrefs.effectiveTargetLoudnessLufs
         val peakLimitEnabled = ThemePrefs.loudnessPeakLimitEnabled
         val negativeGainOnly = ThemePrefs.loudnessNegativeGainOnly
         val usbBypass = isUsbBitPerfectActive()
@@ -2369,13 +2378,16 @@ class AmePlayerEngine @Inject constructor(
         val isMp3 = details.formatType?.equals("mp3", ignoreCase = true) == true || (!isFlac && details.url.contains(".mp3", ignoreCase = true))
         val isAac = details.formatType?.equals("aac", ignoreCase = true) == true || details.formatType?.equals("m4a", ignoreCase = true) == true
 
-        // 精确判定真实位深：有损压缩（MP3/AAC）源文件均为 16-bit 精度；只有 FLAC 无损根据采样率与档位区分 16-bit 与 Hi-Res 24-bit
+        // 精确判定真实位深：有损压缩（MP3/AAC）源文件均为 16-bit 精度；
+        // FLAC 无损若属于高解析档位、采样率 > 48kHz，或 44.1kHz 下码率超过 16-bit PCM 上限 (1411.2 kbps) 则判定为 24-bit
+        val resolvedBitrateKbps = details.bitrate ?: 0
         val bitDepth = when {
             isFlac && (
                 details.level.equals("hires", ignoreCase = true) ||
                     details.level.equals("jymaster", ignoreCase = true) ||
                     details.level.equals("jyeffect", ignoreCase = true) ||
-                    sampleRate > 48000
+                    sampleRate > 48000 ||
+                    (sampleRate in 44100..48000 && resolvedBitrateKbps > (sampleRate * 16 * 2 / 1000))
                 ) -> 24
             isFlac -> 16
             else -> 16
@@ -3080,9 +3092,13 @@ class AmePlayerEngine @Inject constructor(
         val onlineMedia: PlayableMedia.Online = when (current) {
             is PlayableMedia.Online -> current
             is PlayableMedia.LocalNcm -> {
-                if (_playlistSourceType.value != PlaylistSourceType.LOCAL && current.id.toLongOrNull() != null) {
+                val validSongId = AudioQualityClassifier.extractValidNcmSongId(
+                    media = current,
+                    playlistSourceType = _playlistSourceType.value
+                )
+                if (validSongId != null) {
                     PlayableMedia.Online(
-                        id = current.id,
+                        id = validSongId,
                         title = current.title,
                         artist = current.artist,
                         album = current.album,

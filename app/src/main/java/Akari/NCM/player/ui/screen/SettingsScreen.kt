@@ -14,6 +14,7 @@ import Akari.NCM.player.data.ContrastLevel
 import Akari.NCM.player.data.CustomFontManager
 import Akari.NCM.player.data.FontItemInfo
 import Akari.NCM.player.data.FontSource
+import Akari.NCM.player.data.LoudnessOffsetMode
 import Akari.NCM.player.data.ThemePrefs
 import Akari.NCM.player.data.UpdateChannel
 import Akari.NCM.player.data.UpdateCheckResult
@@ -252,6 +253,9 @@ fun SettingsScreen(
     val targetLoudnessLufs by ThemePrefs.targetLoudnessFlow.collectAsState()
     val loudnessPeakLimitEnabled by ThemePrefs.loudnessPeakLimitFlow.collectAsState()
     val loudnessNegativeGainOnly by ThemePrefs.loudnessNegativeGainOnlyFlow.collectAsState()
+    val loudnessOffsetMode by ThemePrefs.loudnessOffsetModeFlow.collectAsState()
+    val loudnessOffsetPercent by ThemePrefs.loudnessOffsetPercentFlow.collectAsState()
+    val loudnessOffsetTenthsDb by ThemePrefs.loudnessOffsetTenthsDbFlow.collectAsState()
     val playbackFadeEnabled by ThemePrefs.playbackFadeEnabledFlow.collectAsState()
     val shuffleQueueUseOriginalOrder by ThemePrefs.shuffleQueueUseOriginalOrderFlow.collectAsState()
 
@@ -843,9 +847,21 @@ fun SettingsScreen(
                                                         -23.0f -> "广电参考 (-23.0 LUFS)"
                                                         else -> "标准 (-14.0 LUFS)"
                                                     }
+                                                    val offsetTag = when {
+                                                        loudnessOffsetMode == LoudnessOffsetMode.VOLUME_PERCENT &&
+                                                            loudnessOffsetPercent != ThemePrefs.LOUDNESS_OFFSET_PERCENT_DEFAULT ->
+                                                            " · 偏移 ${loudnessOffsetPercent}%"
+                                                        loudnessOffsetMode == LoudnessOffsetMode.TARGET_DB &&
+                                                            loudnessOffsetTenthsDb != ThemePrefs.LOUDNESS_OFFSET_TENTHS_DB_DEFAULT -> {
+                                                            val db = loudnessOffsetTenthsDb / 10.0f
+                                                            val sign = if (db > 0f) "+" else ""
+                                                            " · 偏移 ${sign}${String.format(java.util.Locale.US, "%.1f", db)} dB"
+                                                        }
+                                                        else -> ""
+                                                    }
                                                     val negTag = if (loudnessNegativeGainOnly) " · 仅降不升" else ""
                                                     Text(
-                                                        text = if (volumeNormalizationEnabled) "已启用 · $targetDesc$negTag · -1.0 dBTP 限幅"
+                                                        text = if (volumeNormalizationEnabled) "已启用 · $targetDesc$offsetTag$negTag · -1.0 dBTP 限幅"
                                                         else "云端元数据 + 11×3s 稀疏抽样 + 实时前瞻 AGC 三级响度均衡，自动拉平曲目音量差异",
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1943,6 +1959,240 @@ fun SettingsScreen(
                                 Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
                                 Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
+                        }
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "响度偏移 (Loudness Offset)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            val isOffsetModified = when (loudnessOffsetMode) {
+                                LoudnessOffsetMode.VOLUME_PERCENT ->
+                                    loudnessOffsetPercent != ThemePrefs.LOUDNESS_OFFSET_PERCENT_DEFAULT
+                                LoudnessOffsetMode.TARGET_DB ->
+                                    loudnessOffsetTenthsDb != ThemePrefs.LOUDNESS_OFFSET_TENTHS_DB_DEFAULT
+                            }
+                            if (isOffsetModified) {
+                                TextButton(
+                                    onClick = {
+                                        when (loudnessOffsetMode) {
+                                            LoudnessOffsetMode.VOLUME_PERCENT ->
+                                                ThemePrefs.loudnessOffsetPercent = ThemePrefs.LOUDNESS_OFFSET_PERCENT_DEFAULT
+                                            LoudnessOffsetMode.TARGET_DB ->
+                                                ThemePrefs.loudnessOffsetTenthsDb = ThemePrefs.LOUDNESS_OFFSET_TENTHS_DB_DEFAULT
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 28.dp)
+                                        .testTag("btn_loudness_offset_reset")
+                                ) {
+                                    Text("重置", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = "在所选目标响度的基础上微调输出音量，缓解系统音量调节跨度偏大带来的听感不适。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            LoudnessOffsetMode.entries.forEach { mode ->
+                                val selected = loudnessOffsetMode == mode
+                                val tag = if (mode == LoudnessOffsetMode.VOLUME_PERCENT) {
+                                    "loudness_offset_mode_percent"
+                                } else {
+                                    "loudness_offset_mode_db"
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f)
+                                    },
+                                    border = if (selected) {
+                                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
+                                    } else null,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { ThemePrefs.loudnessOffsetMode = mode }
+                                        .testTag(tag)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 10.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = mode.label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        val offsetDb = ThemePrefs.computeLoudnessOffsetDb(
+                            mode = loudnessOffsetMode,
+                            percent = loudnessOffsetPercent,
+                            tenthsDb = loudnessOffsetTenthsDb
+                        )
+                        val effectiveTarget = targetLoudnessLufs + offsetDb
+                        val currentValueLabel = when (loudnessOffsetMode) {
+                            LoudnessOffsetMode.VOLUME_PERCENT -> "${loudnessOffsetPercent}%"
+                            LoudnessOffsetMode.TARGET_DB -> {
+                                val db = loudnessOffsetTenthsDb / 10.0f
+                                val sign = if (db > 0f) "+" else ""
+                                "${sign}${String.format(java.util.Locale.US, "%.1f", db)} dB"
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = currentValueLabel,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.testTag("loudness_offset_value_text")
+                            )
+                            Text(
+                                text = "等效目标 ${String.format(java.util.Locale.US, "%.1f", effectiveTarget)} LUFS",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    when (loudnessOffsetMode) {
+                                        LoudnessOffsetMode.VOLUME_PERCENT ->
+                                            ThemePrefs.loudnessOffsetPercent = loudnessOffsetPercent - 1
+                                        LoudnessOffsetMode.TARGET_DB ->
+                                            ThemePrefs.loudnessOffsetTenthsDb = loudnessOffsetTenthsDb - 1
+                                    }
+                                },
+                                enabled = when (loudnessOffsetMode) {
+                                    LoudnessOffsetMode.VOLUME_PERCENT ->
+                                        loudnessOffsetPercent > ThemePrefs.LOUDNESS_OFFSET_PERCENT_MIN
+                                    LoudnessOffsetMode.TARGET_DB ->
+                                        loudnessOffsetTenthsDb > ThemePrefs.LOUDNESS_OFFSET_TENTHS_DB_MIN
+                                },
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .testTag("btn_loudness_offset_dec")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Remove,
+                                    contentDescription = "减小响度偏移",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+
+                            if (loudnessOffsetMode == LoudnessOffsetMode.VOLUME_PERCENT) {
+                                Slider(
+                                    value = loudnessOffsetPercent.toFloat(),
+                                    onValueChange = { raw ->
+                                        ThemePrefs.loudnessOffsetPercent = kotlin.math.round(raw).toInt()
+                                    },
+                                    valueRange = ThemePrefs.LOUDNESS_OFFSET_PERCENT_MIN.toFloat()..ThemePrefs.LOUDNESS_OFFSET_PERCENT_MAX.toFloat(),
+                                    steps = (ThemePrefs.LOUDNESS_OFFSET_PERCENT_MAX - ThemePrefs.LOUDNESS_OFFSET_PERCENT_MIN) - 1,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("slider_loudness_offset")
+                                )
+                            } else {
+                                Slider(
+                                    value = loudnessOffsetTenthsDb.toFloat(),
+                                    onValueChange = { raw ->
+                                        ThemePrefs.loudnessOffsetTenthsDb = kotlin.math.round(raw).toInt()
+                                    },
+                                    valueRange = ThemePrefs.LOUDNESS_OFFSET_TENTHS_DB_MIN.toFloat()..ThemePrefs.LOUDNESS_OFFSET_TENTHS_DB_MAX.toFloat(),
+                                    steps = (ThemePrefs.LOUDNESS_OFFSET_TENTHS_DB_MAX - ThemePrefs.LOUDNESS_OFFSET_TENTHS_DB_MIN) - 1,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("slider_loudness_offset")
+                                )
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    when (loudnessOffsetMode) {
+                                        LoudnessOffsetMode.VOLUME_PERCENT ->
+                                            ThemePrefs.loudnessOffsetPercent = loudnessOffsetPercent + 1
+                                        LoudnessOffsetMode.TARGET_DB ->
+                                            ThemePrefs.loudnessOffsetTenthsDb = loudnessOffsetTenthsDb + 1
+                                    }
+                                },
+                                enabled = when (loudnessOffsetMode) {
+                                    LoudnessOffsetMode.VOLUME_PERCENT ->
+                                        loudnessOffsetPercent < ThemePrefs.LOUDNESS_OFFSET_PERCENT_MAX
+                                    LoudnessOffsetMode.TARGET_DB ->
+                                        loudnessOffsetTenthsDb < ThemePrefs.LOUDNESS_OFFSET_TENTHS_DB_MAX
+                                },
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .testTag("btn_loudness_offset_inc")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = "增大响度偏移",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 38.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (loudnessOffsetMode == LoudnessOffsetMode.VOLUME_PERCENT) "80%" else "-2.5 dB",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = if (loudnessOffsetMode == LoudnessOffsetMode.VOLUME_PERCENT) "125%" else "+2.5 dB",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
 
