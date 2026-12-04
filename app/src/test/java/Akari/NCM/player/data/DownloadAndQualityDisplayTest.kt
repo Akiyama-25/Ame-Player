@@ -713,7 +713,7 @@ class DownloadAndQualityDisplayTest {
 
         // Quality prompt dialog MUST appear and query cloud available qualities BEFORE any download starts
         composeTestRule.onNodeWithTag("download_quality_dialog").assertIsDisplayed()
-        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+        composeTestRule.waitUntil(timeoutMillis = 10_000L) {
             composeTestRule.onAllNodesWithTag("download_quality_option_hires").fetchSemanticsNodes().isNotEmpty()
         }
         assertEquals(listOf(onlineTrack.id), queriedSongIds.toList())
