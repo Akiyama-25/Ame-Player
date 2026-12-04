@@ -267,7 +267,7 @@ class AudioMetadataEmbedderTest {
         assertEquals(LyricSource.EMBEDDED, lyricResult.source)
         assertEquals(2, lyricResult.lines.size)
         assertEquals("故事的小黄花", lyricResult.lines[0].text)
-        assertEquals("The little yellow flower", lyricResult.lines[0].translatedText)
+        assertEquals("The little yellow flower", lyricResult.lines[0].translation)
     }
 
     @Test
