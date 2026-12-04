@@ -1,8 +1,7 @@
 package Akari.NCM.player.data.recognition
 
-import Akari.NCM.player.MainActivity
-import Akari.NCM.player.R
 import Akari.NCM.player.core.AppLogger
+import Akari.NCM.player.core.recognition.AudioRecognitionSource
 import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
@@ -41,8 +40,9 @@ class AudioCaptureForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                val keepNotification = intent.getBooleanExtra(EXTRA_KEEP_NOTIFICATION, false)
                 releaseProjection()
-                stopForegroundCompat()
+                stopForegroundCompat(keepNotification = keepNotification)
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -140,64 +140,39 @@ class AudioCaptureForegroundService : Service() {
         }
     }
 
-    private fun stopForegroundCompat() {
+    private fun stopForegroundCompat(keepNotification: Boolean = false) {
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopForeground(if (keepNotification) STOP_FOREGROUND_DETACH else STOP_FOREGROUND_REMOVE)
             } else {
                 @Suppress("DEPRECATION")
-                stopForeground(true)
+                stopForeground(!keepNotification)
             }
         }
     }
 
     private fun ensureChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            if (nm.getNotificationChannel(CHANNEL_ID) == null) {
-                val channel = NotificationChannel(
-                    CHANNEL_ID,
-                    "听歌识曲设备内录",
-                    NotificationManager.IMPORTANCE_LOW
-                ).apply {
-                    description = "捕获设备内部播放音频以进行听歌识曲，识别结束后自动关闭"
-                    setShowBadge(false)
-                }
-                nm.createNotificationChannel(channel)
-            }
-        }
+        AudioRecognitionLiveNotificationManager.ensureChannel(this)
     }
 
     private fun buildNotification(): Notification {
-        val openAppIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val contentIntent = PendingIntent.getActivity(
-            this,
-            0,
-            openAppIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        return AudioRecognitionLiveNotificationManager.buildRecognizingNotification(
+            context = this,
+            source = AudioRecognitionSource.INTERNAL_PLAYBACK,
+            statusText = "正在捕获设备内部播放音频...",
+            isMatching = false
         )
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_ame_status)
-            .setContentTitle("听歌识曲中")
-            .setContentText("正在捕获设备内部播放音频...")
-            .setOngoing(true)
-            .setSilent(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setContentIntent(contentIntent)
-            .build()
     }
 
     companion object {
         private const val TAG = "AME_AUDIO_CAPTURE_SVC"
-        private const val CHANNEL_ID = "ame_audio_recognition"
-        private const val NOTIFICATION_ID = 4107
+        private const val NOTIFICATION_ID = AudioRecognitionLiveNotificationManager.NOTIFICATION_ID
 
         private const val ACTION_START = "Akari.NCM.player.action.START_AUDIO_CAPTURE"
         private const val ACTION_STOP = "Akari.NCM.player.action.STOP_AUDIO_CAPTURE"
         private const val EXTRA_RESULT_CODE = "extra_result_code"
         private const val EXTRA_RESULT_DATA = "extra_result_data"
+        private const val EXTRA_KEEP_NOTIFICATION = "extra_keep_notification"
 
         @Volatile
         private var isRunning: Boolean = false
@@ -233,7 +208,7 @@ class AudioCaptureForegroundService : Service() {
             return result
         }
 
-        fun stop(context: Context) {
+        fun stop(context: Context, keepNotification: Boolean = false) {
             onProjectionRevoked = null
             pendingResult?.complete(null)
             pendingResult = null
@@ -242,6 +217,7 @@ class AudioCaptureForegroundService : Service() {
             runCatching {
                 val intent = Intent(context, AudioCaptureForegroundService::class.java).apply {
                     action = ACTION_STOP
+                    putExtra(EXTRA_KEEP_NOTIFICATION, keepNotification)
                 }
                 context.startService(intent)
             }

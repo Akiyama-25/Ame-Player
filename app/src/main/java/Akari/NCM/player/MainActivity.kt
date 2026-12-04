@@ -27,6 +27,7 @@ class MainActivity : ComponentActivity() {
     lateinit var playerEngine: AmePlayerEngine
 
     private val openPlayerRequests = kotlinx.coroutines.flow.MutableStateFlow(0)
+    private val openRecognitionRequests = kotlinx.coroutines.flow.MutableStateFlow(0)
     private var controllerFuture: ListenableFuture<MediaController>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -67,6 +68,13 @@ class MainActivity : ComponentActivity() {
         if (intent?.getBooleanExtra("open_player", false) == true) {
             openPlayerRequests.value++
         }
+        if (intent?.getBooleanExtra(
+                Akari.NCM.player.data.recognition.AudioRecognitionLiveNotificationManager.EXTRA_OPEN_AUDIO_RECOGNITION,
+                false
+            ) == true
+        ) {
+            openRecognitionRequests.value++
+        }
 
         // 启动前台播放服务，让 ExoPlayer 与 MediaSession 在后台持续存活
         runCatching {
@@ -77,7 +85,8 @@ class MainActivity : ComponentActivity() {
             AmePlayerTheme {
                 MainScreen(
                     playerEngine = playerEngine,
-                    openPlayerRequests = openPlayerRequests
+                    openPlayerRequests = openPlayerRequests,
+                    openRecognitionRequests = openRecognitionRequests
                 )
             }
         }
@@ -104,6 +113,13 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         if (intent.getBooleanExtra("open_player", false)) {
             openPlayerRequests.value++
+        }
+        if (intent.getBooleanExtra(
+                Akari.NCM.player.data.recognition.AudioRecognitionLiveNotificationManager.EXTRA_OPEN_AUDIO_RECOGNITION,
+                false
+            )
+        ) {
+            openRecognitionRequests.value++
         }
     }
 

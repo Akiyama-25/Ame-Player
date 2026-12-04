@@ -1,0 +1,22 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 5-bar symmetric voiceprint / waveform monochrome icon -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M4,9.5C4.83,9.5 5.5,10.17 5.5,11v2c0,0.83 -0.67,1.5 -1.5,1.5S2.5,13.83 2.5,13v-2C2.5,10.17 3.17,9.5 4,9.5z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M8,6C8.83,6 9.5,6.67 9.5,7.5v9c0,0.83 -0.67,1.5 -1.5,1.5s-1.5,-0.67 -1.5,-1.5v-9C6.5,6.67 7.17,6 8,6z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,3C12.83,3 13.5,3.67 13.5,4.5v15c0,0.83 -0.67,1.5 -1.5,1.5s-1.5,-0.67 -1.5,-1.5v-15C10.5,3.67 11.17,3 12,3z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M16,6C16.83,6 17.5,6.67 17.5,7.5v9c0,0.83 -0.67,1.5 -1.5,1.5s-1.5,-0.67 -1.5,-1.5v-9C14.5,6.67 15.17,6 16,6z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M20,9.5C20.83,9.5 21.5,10.17 21.5,11v2c0,0.83 -0.67,1.5 -1.5,1.5s-1.5,-0.67 -1.5,-1.5v-2C18.5,10.17 19.17,9.5 20,9.5z" />
+</vector>

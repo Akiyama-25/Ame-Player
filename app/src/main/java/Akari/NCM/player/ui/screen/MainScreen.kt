@@ -121,7 +121,8 @@ enum class TopLevelScreen {
 @Composable
 fun MainScreen(
     playerEngine: AmePlayerEngine,
-    openPlayerRequests: kotlinx.coroutines.flow.StateFlow<Int> = kotlinx.coroutines.flow.MutableStateFlow(0)
+    openPlayerRequests: kotlinx.coroutines.flow.StateFlow<Int> = kotlinx.coroutines.flow.MutableStateFlow(0),
+    openRecognitionRequests: kotlinx.coroutines.flow.StateFlow<Int> = kotlinx.coroutines.flow.MutableStateFlow(0)
 ) {
     val currentMedia by playerEngine.currentMedia.collectAsState()
     val isPlaying by playerEngine.isPlaying.collectAsState()
@@ -131,6 +132,7 @@ fun MainScreen(
     val infinitePlayMode by playerEngine.infinitePlayMode.collectAsState()
     val isFetchingRecommendations by playerEngine.isFetchingRecommendations.collectAsState()
     val openPlayerCount by openPlayerRequests.collectAsState()
+    val openRecognitionCount by openRecognitionRequests.collectAsState()
 
     var showPlayerScreen by remember { mutableStateOf(false) }
     var showQueueBottomSheet by remember { mutableStateOf(false) }
@@ -160,6 +162,17 @@ fun MainScreen(
             showWebLoginScreen = false
             showSearchScreen = false
             showPlayerScreen = true
+        }
+    }
+
+    LaunchedEffect(openRecognitionCount) {
+        if (openRecognitionCount > 0) {
+            showSettingsScreen = false
+            showLogScreen = false
+            showWebLoginScreen = false
+            showPlayerScreen = false
+            showQueueBottomSheet = false
+            showSearchScreen = true
         }
     }
 
@@ -1151,6 +1164,7 @@ fun MainScreen(
                     ncmApi = ncmApi,
                     playlistManager = playlistManager,
                     searchHistoryManager = searchHistoryManager,
+                    openRecognitionRequests = openRecognitionRequests,
                     onBack = { showSearchScreen = false },
                     onSongActionClick = { media, playlistCtx ->
                         actionMedia = media

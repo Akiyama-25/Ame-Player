@@ -13,6 +13,7 @@ import Akari.NCM.player.core.recognition.TrimmedMediaInfo
 import Akari.NCM.player.data.CustomPlaylist
 import Akari.NCM.player.data.PlaylistManager
 import Akari.NCM.player.data.recognition.AudioCaptureForegroundService
+import Akari.NCM.player.data.recognition.AudioRecognitionLiveNotificationManager
 import Akari.NCM.player.data.recognition.AudioCaptureManager
 import Akari.NCM.player.data.recognition.AudioTrimRangeHelper
 import Akari.NCM.player.data.recognition.LiveCaptureProgress
@@ -114,18 +115,26 @@ fun AudioRecognitionScreen(
     val currentMedia by playerState.currentMedia.collectAsState()
     val isMainPlaying by playerState.isPlaying.collectAsState()
 
-    var selectedSource by remember { mutableStateOf(AudioRecognitionSource.MICROPHONE) }
+    var selectedSource by remember {
+        mutableStateOf(AudioRecognitionLiveNotificationManager.lastSource ?: AudioRecognitionSource.MICROPHONE)
+    }
 
     // 实时采集识别状态
     var isRecognizing by remember { mutableStateOf(false) }
     var liveProgress by remember { mutableStateOf(LiveCaptureProgress()) }
     var recognitionJob by remember { mutableStateOf<Job?>(null) }
 
-    // 识别结果与错误提示
-    var recognizedMatches by remember { mutableStateOf<List<RecognizedSongMatch>>(emptyList()) }
+    // 识别结果与错误提示（点击实时通知返回时可立即恢复最近一次识曲结果）
+    var recognizedMatches by remember {
+        mutableStateOf(AudioRecognitionLiveNotificationManager.lastRecognizedMatches)
+    }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var hasAttemptedRecognition by remember { mutableStateOf(false) }
-    var lastStatusSummary by remember { mutableStateOf<String?>(null) }
+    var hasAttemptedRecognition by remember {
+        mutableStateOf(AudioRecognitionLiveNotificationManager.lastRecognizedMatches.isNotEmpty())
+    }
+    var lastStatusSummary by remember {
+        mutableStateOf(AudioRecognitionLiveNotificationManager.lastStatusSummary)
+    }
 
     // 媒体文件选择与裁剪状态
     var selectedFileUri by remember { mutableStateOf<Uri?>(null) }
@@ -163,18 +172,54 @@ fun AudioRecognitionScreen(
         previewPositionMs = trimStartMs
     }
 
-    fun stopActiveRecognition() {
+    suspend fun publishMatchResultLiveNotification(
+        matches: List<RecognizedSongMatch>,
+        summary: String,
+        source: AudioRecognitionSource
+    ) {
+        val topMatch = matches.firstOrNull() ?: return
+        // 先即时更新实时通知文字，再异步加载歌曲封面作为缩略图嵌入
+        AudioRecognitionLiveNotificationManager.showMatchResult(
+            context = context,
+            matches = matches,
+            statusSummary = summary,
+            source = source,
+            coverBitmap = null
+        )
+        val coverBitmap = AudioRecognitionLiveNotificationManager.loadCoverThumbnailBitmap(
+            topMatch.song.coverUrl
+        )
+        if (coverBitmap != null) {
+            AudioRecognitionLiveNotificationManager.showMatchResult(
+                context = context,
+                matches = matches,
+                statusSummary = summary,
+                source = source,
+                coverBitmap = coverBitmap
+            )
+        }
+    }
+
+    fun stopActiveRecognition(cancelNotification: Boolean = true) {
+        val wasActive = isRecognizing || recognitionJob?.isActive == true
         recognitionJob?.cancel()
         recognitionJob = null
         isRecognizing = false
-        AudioCaptureForegroundService.stop(context)
+        AudioCaptureForegroundService.stop(context, keepNotification = !cancelNotification)
+        if (cancelNotification && wasActive) {
+            AudioRecognitionLiveNotificationManager.cancel(context)
+        }
     }
 
-    // 退出界面时彻底清理录音、投影服务与试听播放器
+    // 退出界面时彻底清理进行中的录音、投影服务与试听播放器（已完成的识曲结果实时通知保留供点击返回）
     DisposableEffect(Unit) {
         onDispose {
+            val wasActive = recognitionJob?.isActive == true
             recognitionJob?.cancel()
-            AudioCaptureForegroundService.stop(context)
+            AudioCaptureForegroundService.stop(context, keepNotification = !wasActive)
+            if (wasActive) {
+                AudioRecognitionLiveNotificationManager.cancel(context)
+            }
             previewPlayer?.let { p ->
                 runCatching {
                     p.stop()
@@ -211,25 +256,49 @@ fun AudioRecognitionScreen(
         if (isMainPlaying) {
             playerController.pause()
         }
+        AudioRecognitionLiveNotificationManager.clearCachedResult()
         errorMessage = null
         recognizedMatches = emptyList()
         hasAttemptedRecognition = true
         lastStatusSummary = null
         isRecognizing = true
         liveProgress = LiveCaptureProgress(statusText = "正在启动麦克风聆听...")
+        AudioRecognitionLiveNotificationManager.showRecognizing(
+            context = context,
+            source = AudioRecognitionSource.MICROPHONE,
+            statusText = "正在启动麦克风聆听...",
+            isMatching = false,
+            force = true
+        )
 
         recognitionJob = scope.launch {
+            var matchedSuccess = false
             try {
                 val result = AudioCaptureManager.captureAndRecognize(
                     source = AudioRecognitionSource.MICROPHONE,
                     ncmApi = ncmApi,
                     onProgress = { progress ->
                         liveProgress = progress
+                        AudioRecognitionLiveNotificationManager.showRecognizing(
+                            context = context,
+                            source = AudioRecognitionSource.MICROPHONE,
+                            statusText = progress.statusText,
+                            isMatching = progress.attemptCount > 0 || AudioRecognitionLiveNotificationManager.isMatchingPhase(progress.statusText),
+                            elapsedSec = progress.elapsedSec,
+                            maxDurationSec = progress.maxDurationSec
+                        )
                     }
                 )
                 if (result.matches.isNotEmpty()) {
+                    matchedSuccess = true
+                    val summary = "已通过环境音识别到 ${result.matches.size} 首匹配歌曲"
                     recognizedMatches = result.matches
-                    lastStatusSummary = "已通过环境音识别到 ${result.matches.size} 首匹配歌曲"
+                    lastStatusSummary = summary
+                    publishMatchResultLiveNotification(
+                        matches = result.matches,
+                        summary = summary,
+                        source = AudioRecognitionSource.MICROPHONE
+                    )
                 } else {
                     errorMessage = result.message?.takeIf { it.isNotBlank() && result.apiCode != 200 }
                         ?: "未识别到匹配歌曲，请靠近音源或换一段旋律再试"
@@ -240,6 +309,9 @@ fun AudioRecognitionScreen(
                 AppLogger.e("AME_AUDIO_MATCH", "Microphone recognition failed", e)
                 errorMessage = e.message ?: "听歌识曲失败，请稍后重试"
             } finally {
+                if (!matchedSuccess) {
+                    AudioRecognitionLiveNotificationManager.cancel(context)
+                }
                 isRecognizing = false
             }
         }
@@ -257,6 +329,7 @@ fun AudioRecognitionScreen(
 
         stopPreviewPlayback()
         stopActiveRecognition()
+        AudioRecognitionLiveNotificationManager.clearCachedResult()
         errorMessage = null
         recognizedMatches = emptyList()
         hasAttemptedRecognition = true
@@ -265,6 +338,7 @@ fun AudioRecognitionScreen(
         liveProgress = LiveCaptureProgress(statusText = "正在初始化设备内录...")
 
         recognitionJob = scope.launch {
+            var matchedSuccess = false
             try {
                 val projection = AudioCaptureForegroundService.acquireProjection(
                     context = context,
@@ -287,11 +361,27 @@ fun AudioRecognitionScreen(
                     mediaProjection = projection,
                     onProgress = { progress ->
                         liveProgress = progress
+                        AudioRecognitionLiveNotificationManager.showRecognizing(
+                            context = context,
+                            source = AudioRecognitionSource.INTERNAL_PLAYBACK,
+                            statusText = progress.statusText,
+                            isMatching = progress.attemptCount > 0 || AudioRecognitionLiveNotificationManager.isMatchingPhase(progress.statusText),
+                            elapsedSec = progress.elapsedSec,
+                            maxDurationSec = progress.maxDurationSec
+                        )
                     }
                 )
                 if (result.matches.isNotEmpty()) {
+                    matchedSuccess = true
+                    val summary = "已通过设备内录识别到 ${result.matches.size} 首匹配歌曲"
                     recognizedMatches = result.matches
-                    lastStatusSummary = "已通过设备内录识别到 ${result.matches.size} 首匹配歌曲"
+                    lastStatusSummary = summary
+                    AudioCaptureForegroundService.stop(context, keepNotification = true)
+                    publishMatchResultLiveNotification(
+                        matches = result.matches,
+                        summary = summary,
+                        source = AudioRecognitionSource.INTERNAL_PLAYBACK
+                    )
                 } else {
                     errorMessage = result.message?.takeIf { it.isNotBlank() && result.apiCode != 200 }
                         ?: "未识别到设备内播放的歌曲，请确认其他应用正在播放音乐且允许音频捕获"
@@ -302,7 +392,10 @@ fun AudioRecognitionScreen(
                 AppLogger.e("AME_AUDIO_MATCH", "Internal playback recognition failed", e)
                 errorMessage = e.message ?: "设备内录识别失败，请重试"
             } finally {
-                AudioCaptureForegroundService.stop(context)
+                if (!matchedSuccess) {
+                    AudioCaptureForegroundService.stop(context, keepNotification = false)
+                    AudioRecognitionLiveNotificationManager.cancel(context)
+                }
                 isRecognizing = false
             }
         }
@@ -431,14 +524,23 @@ fun AudioRecognitionScreen(
         stopPreviewPlayback()
         stopActiveRecognition()
 
+        AudioRecognitionLiveNotificationManager.clearCachedResult()
         errorMessage = null
         recognizedMatches = emptyList()
         hasAttemptedRecognition = true
         lastStatusSummary = null
         isRecognizing = true
         liveProgress = LiveCaptureProgress(statusText = "正在提取裁剪片段音轨...")
+        AudioRecognitionLiveNotificationManager.showRecognizing(
+            context = context,
+            source = AudioRecognitionSource.MEDIA_FILE,
+            statusText = "正在提取裁剪片段音轨...",
+            isMatching = false,
+            force = true
+        )
 
         recognitionJob = scope.launch {
+            var matchedSuccess = false
             try {
                 val clip = MediaFileAudioDecoder.decodeTrimmedSegment(
                     context = context,
@@ -447,6 +549,13 @@ fun AudioRecognitionScreen(
                     endMs = trimEndMs
                 )
                 liveProgress = LiveCaptureProgress(statusText = "正在生成声纹特征...")
+                AudioRecognitionLiveNotificationManager.showRecognizing(
+                    context = context,
+                    source = AudioRecognitionSource.MEDIA_FILE,
+                    statusText = "正在生成声纹特征...",
+                    isMatching = true,
+                    force = true
+                )
                 val fpResult = withContext(Dispatchers.Default) {
                     NcmFingerprintEngine.fingerprintAdaptive(
                         pcm = clip.pcm,
@@ -456,15 +565,29 @@ fun AudioRecognitionScreen(
                     )
                 }
                 liveProgress = LiveCaptureProgress(statusText = "正在匹配网易云曲库...")
+                AudioRecognitionLiveNotificationManager.showRecognizing(
+                    context = context,
+                    source = AudioRecognitionSource.MEDIA_FILE,
+                    statusText = "正在匹配网易云曲库...",
+                    isMatching = true,
+                    force = true
+                )
                 val result = ncmApi.recognizeAudio(
                     rawData = fpResult.rawData,
                     durationSec = fpResult.formDurationSec,
                     times = 2
                 )
                 if (result.matches.isNotEmpty()) {
-                    recognizedMatches = result.matches
+                    matchedSuccess = true
                     val clipDesc = "${AudioTrimRangeHelper.formatTimestamp(trimStartMs)} - ${AudioTrimRangeHelper.formatTimestamp(trimEndMs)}"
-                    lastStatusSummary = "已识别片段 ($clipDesc · ${if (info.isVideo) "视频" else "音频"})"
+                    val summary = "已识别片段 ($clipDesc · ${if (info.isVideo) "视频" else "音频"})"
+                    recognizedMatches = result.matches
+                    lastStatusSummary = summary
+                    publishMatchResultLiveNotification(
+                        matches = result.matches,
+                        summary = summary,
+                        source = AudioRecognitionSource.MEDIA_FILE
+                    )
                 } else {
                     errorMessage = result.message?.takeIf { it.isNotBlank() && result.apiCode != 200 }
                         ?: "未在当前裁剪片段中识别到歌曲，建议拖动区间选取副歌或人声清晰片段再试"
@@ -475,6 +598,9 @@ fun AudioRecognitionScreen(
                 AppLogger.e("AME_AUDIO_MATCH", "Trimmed media recognition failed", e)
                 errorMessage = e.message ?: "文件识别失败，请调整区间或更换文件重试"
             } finally {
+                if (!matchedSuccess) {
+                    AudioRecognitionLiveNotificationManager.cancel(context)
+                }
                 isRecognizing = false
             }
         }

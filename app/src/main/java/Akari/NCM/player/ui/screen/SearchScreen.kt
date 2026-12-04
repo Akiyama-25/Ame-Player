@@ -79,6 +79,7 @@ fun SearchScreen(
     playlistManager: PlaylistManager,
     searchHistoryManager: SearchHistoryManager,
     initialQuery: String = "",
+    openRecognitionRequests: kotlinx.coroutines.flow.StateFlow<Int> = kotlinx.coroutines.flow.MutableStateFlow(0),
     onBack: () -> Unit,
     onSongActionClick: (PlayableMedia, CustomPlaylist?) -> Unit,
     onOpenPlaylistTarget: ((OnlinePlaylistTarget) -> Unit)? = null,
@@ -103,7 +104,14 @@ fun SearchScreen(
     }
 
     // 听歌识曲子页面状态（支持预见性返回并保留当前搜索现场）
-    var showRecognitionScreen by remember { mutableStateOf(false) }
+    val openRecognitionCount by openRecognitionRequests.collectAsState()
+    var showRecognitionScreen by remember { mutableStateOf(openRecognitionCount > 0) }
+    LaunchedEffect(openRecognitionCount) {
+        if (openRecognitionCount > 0) {
+            detailStack = emptyList()
+            showRecognitionScreen = true
+        }
+    }
     val recognitionBackState = rememberPredictiveBackState(
         enabled = showRecognitionScreen && detailStack.isEmpty(),
         resetKey = showRecognitionScreen
