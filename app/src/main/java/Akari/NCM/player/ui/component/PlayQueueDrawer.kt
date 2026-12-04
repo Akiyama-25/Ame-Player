@@ -695,11 +695,10 @@ fun PortraitPullDownDrawerOverlay(
             ) + fadeOut(tween(300))
         }
     ) {
-        val topRoundedShape = remember(topCornerRadius) {
-            RoundedCornerShape(
-                topStart = topCornerRadius,
-                topEnd = topCornerRadius
-            )
+        // 使用等半径 RoundedCornerShape(topCornerRadius) 走 Android 原生 Outline.setRoundRect 硬件快路径，
+        // 避免非均匀圆角退化为 Path 裁剪导致命中测试异常；抽屉滑入/下拉时底边位于屏外，静止时与屏幕物理圆角贴合。
+        val drawerRoundedShape = remember(topCornerRadius) {
+            RoundedCornerShape(topCornerRadius)
         }
         Box(
             modifier = Modifier
@@ -708,7 +707,7 @@ fun PortraitPullDownDrawerOverlay(
                 .graphicsLayer {
                     val offset = drawerState.pullOffsetPx.value
                     translationY = offset
-                    shape = topRoundedShape
+                    shape = drawerRoundedShape
                     clip = true
                 }
                 .predictiveBackForeground(state = drawerState.backState, pullDownDp = 64f)
