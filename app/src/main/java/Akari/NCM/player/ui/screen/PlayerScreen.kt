@@ -3270,7 +3270,7 @@ private fun PlaybackStatusSubMenuContent(
                 val peakStr = if (loudnessState.isPeakLimited) " · 触发 -1.0 dBTP 限幅" else ""
                 val negStr = if (loudnessState.isNegativeGainOnly) " · 仅降不升" else ""
                 val waitStr = if (loudnessState.isInterTrackWaiting) " [曲间校准中]" else ""
-                "${loudnessState.source.tierLabel} · ${loudnessState.source.label} · 增益: $gainStr dB (目标: ${loudnessState.targetLufs} LUFS)$negStr$peakStr$waitStr"
+                "${loudnessState.source.tierLabel} · ${loudnessState.source.label} · 增益: $gainStr dB (目标: ${String.format("%.1f", loudnessState.targetLufs)} LUFS)$negStr$peakStr$waitStr"
             }
             else -> "未开启"
         }

@@ -6,6 +6,18 @@ import android.os.Build
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlin.math.log10
+
+enum class LoudnessOffsetMode(val key: String, val label: String) {
+    VOLUME_PERCENT("volume_percent", "音量百分比"),
+    TARGET_DB("target_db", "响度目标值");
+
+    companion object {
+        fun fromKey(key: String?): LoudnessOffsetMode {
+            return entries.firstOrNull { it.key == key } ?: VOLUME_PERCENT
+        }
+    }
+}
 
 object ThemePrefs {
     private const val NAME = "ame_theme_prefs"
@@ -35,6 +47,16 @@ object ThemePrefs {
     private const val KEY_TARGET_LOUDNESS_LUFS = "target_loudness_lufs"
     private const val KEY_LOUDNESS_PEAK_LIMIT_ENABLED = "loudness_peak_limit_enabled"
     private const val KEY_LOUDNESS_NEGATIVE_GAIN_ONLY = "loudness_negative_gain_only"
+    private const val KEY_LOUDNESS_OFFSET_MODE = "loudness_offset_mode"
+    private const val KEY_LOUDNESS_OFFSET_PERCENT = "loudness_offset_percent"
+    private const val KEY_LOUDNESS_OFFSET_TENTHS_DB = "loudness_offset_tenths_db"
+
+    const val LOUDNESS_OFFSET_PERCENT_MIN = 80
+    const val LOUDNESS_OFFSET_PERCENT_MAX = 125
+    const val LOUDNESS_OFFSET_PERCENT_DEFAULT = 100
+    const val LOUDNESS_OFFSET_TENTHS_DB_MIN = -25
+    const val LOUDNESS_OFFSET_TENTHS_DB_MAX = 25
+    const val LOUDNESS_OFFSET_TENTHS_DB_DEFAULT = 0
     private const val KEY_USB_EXCLUSIVE_MODE = "usb_exclusive_mode"
     private const val KEY_PLAYBACK_FADE_ENABLED = "playback_fade_enabled"
     private const val KEY_PLAYBACK_FADE_DURATION_MS = "playback_fade_duration_ms"
@@ -120,6 +142,15 @@ object ThemePrefs {
     private val _loudnessNegativeGainOnlyFlow = MutableStateFlow(false)
     val loudnessNegativeGainOnlyFlow: StateFlow<Boolean> = _loudnessNegativeGainOnlyFlow.asStateFlow()
 
+    private val _loudnessOffsetModeFlow = MutableStateFlow(LoudnessOffsetMode.VOLUME_PERCENT)
+    val loudnessOffsetModeFlow: StateFlow<LoudnessOffsetMode> = _loudnessOffsetModeFlow.asStateFlow()
+
+    private val _loudnessOffsetPercentFlow = MutableStateFlow(LOUDNESS_OFFSET_PERCENT_DEFAULT)
+    val loudnessOffsetPercentFlow: StateFlow<Int> = _loudnessOffsetPercentFlow.asStateFlow()
+
+    private val _loudnessOffsetTenthsDbFlow = MutableStateFlow(LOUDNESS_OFFSET_TENTHS_DB_DEFAULT)
+    val loudnessOffsetTenthsDbFlow: StateFlow<Int> = _loudnessOffsetTenthsDbFlow.asStateFlow()
+
     private val _usbExclusiveModeFlow = MutableStateFlow(false)
     val usbExclusiveModeFlow: StateFlow<Boolean> = _usbExclusiveModeFlow.asStateFlow()
 
@@ -162,6 +193,9 @@ object ThemePrefs {
         _targetLoudnessFlow.value = targetLoudnessLufs
         _loudnessPeakLimitFlow.value = loudnessPeakLimitEnabled
         _loudnessNegativeGainOnlyFlow.value = loudnessNegativeGainOnly
+        _loudnessOffsetModeFlow.value = loudnessOffsetMode
+        _loudnessOffsetPercentFlow.value = loudnessOffsetPercent
+        _loudnessOffsetTenthsDbFlow.value = loudnessOffsetTenthsDb
         _usbExclusiveModeFlow.value = usbExclusiveMode
         _playbackFadeEnabledFlow.value = playbackFadeEnabled
         _playbackFadeDurationMsFlow.value = playbackFadeDurationMs
@@ -409,6 +443,68 @@ object ThemePrefs {
             }
             _loudnessNegativeGainOnlyFlow.value = value
         }
+
+    var loudnessOffsetMode: LoudnessOffsetMode
+        get() = if (::prefs.isInitialized) {
+            LoudnessOffsetMode.fromKey(prefs.getString(KEY_LOUDNESS_OFFSET_MODE, LoudnessOffsetMode.VOLUME_PERCENT.key))
+        } else {
+            _loudnessOffsetModeFlow.value
+        }
+        set(value) {
+            if (::prefs.isInitialized) {
+                prefs.edit().putString(KEY_LOUDNESS_OFFSET_MODE, value.key).apply()
+            }
+            _loudnessOffsetModeFlow.value = value
+        }
+
+    var loudnessOffsetPercent: Int
+        get() = (if (::prefs.isInitialized) {
+            prefs.getInt(KEY_LOUDNESS_OFFSET_PERCENT, LOUDNESS_OFFSET_PERCENT_DEFAULT)
+        } else {
+            _loudnessOffsetPercentFlow.value
+        }).coerceIn(LOUDNESS_OFFSET_PERCENT_MIN, LOUDNESS_OFFSET_PERCENT_MAX)
+        set(value) {
+            val clamped = value.coerceIn(LOUDNESS_OFFSET_PERCENT_MIN, LOUDNESS_OFFSET_PERCENT_MAX)
+            if (::prefs.isInitialized) {
+                prefs.edit().putInt(KEY_LOUDNESS_OFFSET_PERCENT, clamped).apply()
+            }
+            _loudnessOffsetPercentFlow.value = clamped
+        }
+
+    /** 以 0.1 dB 为单位的整数存储（-25..25 对应 -2.5 dB..+2.5 dB），避免浮点累加误差 */
+    var loudnessOffsetTenthsDb: Int
+        get() = (if (::prefs.isInitialized) {
+            prefs.getInt(KEY_LOUDNESS_OFFSET_TENTHS_DB, LOUDNESS_OFFSET_TENTHS_DB_DEFAULT)
+        } else {
+            _loudnessOffsetTenthsDbFlow.value
+        }).coerceIn(LOUDNESS_OFFSET_TENTHS_DB_MIN, LOUDNESS_OFFSET_TENTHS_DB_MAX)
+        set(value) {
+            val clamped = value.coerceIn(LOUDNESS_OFFSET_TENTHS_DB_MIN, LOUDNESS_OFFSET_TENTHS_DB_MAX)
+            if (::prefs.isInitialized) {
+                prefs.edit().putInt(KEY_LOUDNESS_OFFSET_TENTHS_DB, clamped).apply()
+            }
+            _loudnessOffsetTenthsDbFlow.value = clamped
+        }
+
+    fun computeLoudnessOffsetDb(
+        mode: LoudnessOffsetMode = loudnessOffsetMode,
+        percent: Int = loudnessOffsetPercent,
+        tenthsDb: Int = loudnessOffsetTenthsDb
+    ): Float {
+        return when (mode) {
+            LoudnessOffsetMode.VOLUME_PERCENT -> {
+                val safePct = percent.coerceIn(LOUDNESS_OFFSET_PERCENT_MIN, LOUDNESS_OFFSET_PERCENT_MAX)
+                if (safePct == LOUDNESS_OFFSET_PERCENT_DEFAULT) 0.0f
+                else (20.0 * log10(safePct / 100.0)).toFloat()
+            }
+            LoudnessOffsetMode.TARGET_DB -> {
+                tenthsDb.coerceIn(LOUDNESS_OFFSET_TENTHS_DB_MIN, LOUDNESS_OFFSET_TENTHS_DB_MAX) / 10.0f
+            }
+        }
+    }
+
+    val effectiveTargetLoudnessLufs: Float
+        get() = targetLoudnessLufs + computeLoudnessOffsetDb()
 
     var usbExclusiveMode: Boolean
         get() = if (::prefs.isInitialized) prefs.getBoolean(KEY_USB_EXCLUSIVE_MODE, false) else _usbExclusiveModeFlow.value

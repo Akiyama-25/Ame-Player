@@ -133,7 +133,7 @@ class AmePlayerEngine @Inject constructor(
     private val _loudnessState = MutableStateFlow(
         LoudnessNormalizationState(
             isEnabled = ThemePrefs.volumeNormalizationEnabled,
-            targetLufs = ThemePrefs.targetLoudnessLufs,
+            targetLufs = ThemePrefs.effectiveTargetLoudnessLufs,
             isNegativeGainOnly = ThemePrefs.loudnessNegativeGainOnly
         )
     )
@@ -1105,15 +1105,23 @@ class AmePlayerEngine @Inject constructor(
             }
         }
 
-        // Observe Volume Normalization preference changes (including Negative Gain Only)
+        // Observe Volume Normalization preference changes (including Negative Gain Only & Loudness Offset)
         scope.launch {
+            val offsetFlow = kotlinx.coroutines.flow.combine(
+                ThemePrefs.loudnessOffsetModeFlow,
+                ThemePrefs.loudnessOffsetPercentFlow,
+                ThemePrefs.loudnessOffsetTenthsDbFlow
+            ) { mode, percent, tenthsDb ->
+                Triple(mode, percent, tenthsDb)
+            }
             kotlinx.coroutines.flow.combine(
                 ThemePrefs.volumeNormalizationFlow,
                 ThemePrefs.targetLoudnessFlow,
                 ThemePrefs.loudnessPeakLimitFlow,
-                ThemePrefs.loudnessNegativeGainOnlyFlow
-            ) { enabled, targetLufs, peakLimit, negativeOnly ->
-                listOf(enabled, targetLufs, peakLimit, negativeOnly)
+                ThemePrefs.loudnessNegativeGainOnlyFlow,
+                offsetFlow
+            ) { enabled, targetLufs, peakLimit, negativeOnly, offset ->
+                listOf(enabled, targetLufs, peakLimit, negativeOnly, offset)
             }.collect {
                 applyLoudnessNormalization()
             }
@@ -1142,7 +1150,7 @@ class AmePlayerEngine @Inject constructor(
                 val existingState = _loudnessState.value
                 val sameTrack = existingState.currentMediaTitle == cur.title
                 if (!sameTrack || previewData.source.priority >= existingState.source.priority) {
-                    val target = ThemePrefs.targetLoudnessLufs
+                    val target = ThemePrefs.effectiveTargetLoudnessLufs
                     val negOnly = ThemePrefs.loudnessNegativeGainOnly
                     val gain = EbuR128Calculator.computeGain(
                         loudness = previewData,
@@ -1187,7 +1195,7 @@ class AmePlayerEngine @Inject constructor(
             )
             val cur = _currentMedia.value
             if (cur?.id == mediaId && !isUsbBitPerfectActive()) {
-                val target = ThemePrefs.targetLoudnessLufs
+                val target = ThemePrefs.effectiveTargetLoudnessLufs
                 val negOnly = ThemePrefs.loudnessNegativeGainOnly
                 val gain = EbuR128Calculator.computeGain(
                     loudness = data,
@@ -1316,7 +1324,7 @@ class AmePlayerEngine @Inject constructor(
         if (media == null || !ThemePrefs.volumeNormalizationEnabled || usbBypass) {
             loudnessAudioProcessor.updateSettings(
                 enabled = ThemePrefs.volumeNormalizationEnabled,
-                target = ThemePrefs.targetLoudnessLufs,
+                target = ThemePrefs.effectiveTargetLoudnessLufs,
                 peakLimit = ThemePrefs.loudnessPeakLimitEnabled,
                 negativeGainOnly = negOnly,
                 usbExclusiveBypass = usbBypass
@@ -1326,7 +1334,7 @@ class AmePlayerEngine @Inject constructor(
         }
         loudnessAudioProcessor.updateSettings(
             enabled = true,
-            target = ThemePrefs.targetLoudnessLufs,
+            target = ThemePrefs.effectiveTargetLoudnessLufs,
             peakLimit = ThemePrefs.loudnessPeakLimitEnabled,
             negativeGainOnly = negOnly,
             usbExclusiveBypass = false
@@ -1457,7 +1465,7 @@ class AmePlayerEngine @Inject constructor(
                                 !loudnessAudioProcessor.isFinalLocked &&
                                 midPreview.source.priority >= loudnessAudioProcessor.currentSource.priority
                             ) {
-                                val target = ThemePrefs.targetLoudnessLufs
+                                val target = ThemePrefs.effectiveTargetLoudnessLufs
                                 val negOnly = ThemePrefs.loudnessNegativeGainOnly
                                 val gain = EbuR128Calculator.computeGain(
                                     loudness = midPreview,
@@ -1521,7 +1529,7 @@ class AmePlayerEngine @Inject constructor(
                         ThemePrefs.volumeNormalizationEnabled &&
                         !isUsbBitPerfectActive()
                     ) {
-                        val target = ThemePrefs.targetLoudnessLufs
+                        val target = ThemePrefs.effectiveTargetLoudnessLufs
                         val negOnly = ThemePrefs.loudnessNegativeGainOnly
                         // 1.2s 对数斜坡无缝交接至锁定静态增益
                         val gain = loudnessAudioProcessor.handoffToStaticGain(
@@ -1581,7 +1589,7 @@ class AmePlayerEngine @Inject constructor(
 
     private fun applyLoudnessNormalization(media: PlayableMedia? = _currentMedia.value) {
         val isEnabled = ThemePrefs.volumeNormalizationEnabled
-        val targetLufs = ThemePrefs.targetLoudnessLufs
+        val targetLufs = ThemePrefs.effectiveTargetLoudnessLufs
         val peakLimitEnabled = ThemePrefs.loudnessPeakLimitEnabled
         val negativeGainOnly = ThemePrefs.loudnessNegativeGainOnly
         val usbBypass = isUsbBitPerfectActive()

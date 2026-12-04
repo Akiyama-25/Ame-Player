@@ -1181,6 +1181,46 @@ class DownloadAndQualityDisplayTest {
         composeTestRule.onNodeWithTag("player_blur_cover_overlay").assertDoesNotExist()
     }
 
+    @Test
+    fun testThemePrefs_loudnessOffsetModesClampingAndDbCalculation() {
+        ThemePrefs.targetLoudnessLufs = -14.0f
+        ThemePrefs.loudnessOffsetMode = LoudnessOffsetMode.VOLUME_PERCENT
+        assertEquals(100, ThemePrefs.loudnessOffsetPercent)
+        assertEquals(0.0f, ThemePrefs.computeLoudnessOffsetDb(), 0.0001f)
+        assertEquals(-14.0f, ThemePrefs.effectiveTargetLoudnessLufs, 0.0001f)
+
+        // Volume percent: 80%..125% (46 discrete integer levels)
+        ThemePrefs.loudnessOffsetPercent = 50
+        assertEquals(80, ThemePrefs.loudnessOffsetPercent)
+        assertEquals(-1.9382f, ThemePrefs.computeLoudnessOffsetDb(), 0.001f)
+
+        ThemePrefs.loudnessOffsetPercent = 150
+        assertEquals(125, ThemePrefs.loudnessOffsetPercent)
+        assertEquals(1.9382f, ThemePrefs.computeLoudnessOffsetDb(), 0.001f)
+
+        // Target dB: -2.5 dB..+2.5 dB in 0.1 dB increments (-25..25, 51 discrete levels)
+        ThemePrefs.loudnessOffsetMode = LoudnessOffsetMode.TARGET_DB
+        assertEquals(0, ThemePrefs.loudnessOffsetTenthsDb)
+        assertEquals(0.0f, ThemePrefs.computeLoudnessOffsetDb(), 0.0001f)
+
+        ThemePrefs.loudnessOffsetTenthsDb = -40
+        assertEquals(-25, ThemePrefs.loudnessOffsetTenthsDb)
+        assertEquals(-2.5f, ThemePrefs.computeLoudnessOffsetDb(), 0.0001f)
+        assertEquals(-16.5f, ThemePrefs.effectiveTargetLoudnessLufs, 0.0001f)
+
+        ThemePrefs.loudnessOffsetTenthsDb = 40
+        assertEquals(25, ThemePrefs.loudnessOffsetTenthsDb)
+        assertEquals(2.5f, ThemePrefs.computeLoudnessOffsetDb(), 0.0001f)
+        assertEquals(-11.5f, ThemePrefs.effectiveTargetLoudnessLufs, 0.0001f)
+
+        // Verify persistence across ThemePrefs.init reload
+        ThemePrefs.loudnessOffsetTenthsDb = 7
+        ThemePrefs.init(context)
+        assertEquals(LoudnessOffsetMode.TARGET_DB, ThemePrefs.loudnessOffsetMode)
+        assertEquals(7, ThemePrefs.loudnessOffsetTenthsDb)
+        assertEquals(-13.3f, ThemePrefs.effectiveTargetLoudnessLufs, 0.001f)
+    }
+
     // ── Synthetic binary audio header builders ──
 
     private fun buildSyntheticFlacBytes(
