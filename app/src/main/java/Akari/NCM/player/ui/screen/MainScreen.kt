@@ -175,7 +175,7 @@ fun MainScreen(
         showSettingsScreen = false
     }
 
-    val searchBackState = rememberPredictiveBackState(enabled = showSearchScreen && !showPlayerScreen && !showSettingsScreen && !showLogScreen && !showWebLoginScreen) {
+    val searchBackState = rememberPredictiveBackState(enabled = showSearchScreen && !showQueueBottomSheet && !showPlayerScreen && !showSettingsScreen && !showLogScreen && !showWebLoginScreen) {
         showSearchScreen = false
     }
 
@@ -342,7 +342,7 @@ fun MainScreen(
     val mainQueueDrawerState = rememberPullDownDrawerState(
         isOpen = showQueueBottomSheet,
         isLandscape = isLandscape,
-        backEnabled = showQueueBottomSheet && !showPlayerScreen && !showSearchScreen && !showSettingsScreen && !showLogScreen && !showWebLoginScreen,
+        backEnabled = showQueueBottomSheet && !showPlayerScreen && !showSettingsScreen && !showLogScreen && !showWebLoginScreen,
         label = "MainQueueParallax",
         onDismiss = { showQueueBottomSheet = false }
     )
@@ -1246,7 +1246,9 @@ fun MainScreen(
                             description = "专辑 · $artistName",
                             isAlbum = true
                         )
-                    }
+                    },
+                    sharedCoverPalette = Triple(queueActiveTrack, queuePalette, queueBlurCoverBg),
+                    isSystemBarOverrideActive = showPlayerScreen
                 )
             }
         }
@@ -1348,7 +1350,9 @@ fun MainScreen(
         PortraitPullDownDrawerOverlay(
             visible = !isLandscape && showQueueBottomSheet,
             drawerState = mainQueueDrawerState,
-            sheetTestTag = "play_queue_sheet"
+            sheetTestTag = "play_queue_sheet",
+            systemBarPalette = queuePalette,
+            systemBarOverrideKey = "main_play_queue_drawer"
         ) {
             SaltPlayQueueView(
                 playerState = playerEngine,

@@ -147,7 +147,9 @@ fun PlayerScreen(
     onAddToPlaylistClick: () -> Unit,
     onToggleQueueClick: () -> Unit,
     onNavigateToArtist: ((NcmArtistBrief) -> Unit)? = null,
-    onNavigateToAlbum: ((albumId: Long, albumName: String, artistName: String, coverUrl: String?) -> Unit)? = null
+    onNavigateToAlbum: ((albumId: Long, albumName: String, artistName: String, coverUrl: String?) -> Unit)? = null,
+    sharedCoverPalette: Triple<PlayableMedia?, PlayerExpressivePalette, Boolean>? = null,
+    isSystemBarOverrideActive: Boolean = true
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -165,7 +167,7 @@ fun PlayerScreen(
         }
     }
     val rawTrack by playerState.currentMedia.collectAsState()
-    val (activeTrack, palette, blurCoverBg) = rememberPlayerCoverPalette(rawTrack)
+    val (activeTrack, palette, blurCoverBg) = sharedCoverPalette ?: rememberPlayerCoverPalette(rawTrack)
 
     // 根据播放页面状态栏与导航栏背后的真实背景明暗同步系统栏图标颜色，避免被主题层覆盖或退出时误还原
     val systemBarController = LocalSystemBarAppearanceController.current
@@ -178,13 +180,17 @@ fun PlayerScreen(
                 }
             }
             SideEffect {
-                systemBarController.setOverride(
-                    key = "player_screen",
-                    isLightStatusBars = palette.isLightStatusBarBackground,
-                    isLightNavigationBars = palette.isLightNavigationBarBackground
-                )
+                if (isSystemBarOverrideActive) {
+                    systemBarController.setOverride(
+                        key = "player_screen",
+                        isLightStatusBars = palette.isLightStatusBarBackground,
+                        isLightNavigationBars = palette.isLightNavigationBarBackground
+                    )
+                } else {
+                    systemBarController.clearOverride("player_screen")
+                }
             }
-        } else {
+        } else if (isSystemBarOverrideActive) {
             SideEffect {
                 val window = (view.context as? Activity)?.window ?: return@SideEffect
                 val insetsController = WindowCompat.getInsetsController(window, view)
@@ -320,7 +326,9 @@ fun PlayerScreen(
         PortraitPullDownDrawerOverlay(
             visible = !isLandscape && showPlayQueuePage,
             drawerState = queueDrawerState,
-            sheetTestTag = "play_queue_sheet"
+            sheetTestTag = "play_queue_sheet",
+            systemBarPalette = palette,
+            systemBarOverrideKey = "player_queue_drawer"
         ) {
             SaltPlayQueueView(
                 playerState = playerState,
@@ -398,7 +406,9 @@ fun PlayerScreen(
         PortraitPullDownDrawerOverlay(
             visible = !isLandscape && showQuickFunctionsPage,
             drawerState = quickFunctionsDrawerState,
-            sheetTestTag = "quick_functions_sheet"
+            sheetTestTag = "quick_functions_sheet",
+            systemBarPalette = palette,
+            systemBarOverrideKey = "player_quick_functions_drawer"
         ) {
             SaltQuickFunctionsView(
                 displayedTrack = activeTrack,
@@ -2255,7 +2265,6 @@ private fun SaltQuickFunctionsView(
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = palette.cardSurfaceColor.copy(alpha = 0.90f),
-                    border = BorderStroke(1.dp, palette.cardOutlineColor.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -2384,8 +2393,7 @@ private fun SaltQuickFunctionsView(
                 Surface(
                     onClick = onDismiss,
                     shape = RoundedCornerShape(22.dp),
-                    color = palette.secondaryButtonContainer,
-                    border = BorderStroke(1.dp, palette.cardOutlineColor.copy(alpha = 0.4f))
+                    color = palette.secondaryButtonContainer
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
@@ -2433,7 +2441,6 @@ private fun QuickFunctionsCards(
     onToggleBlurCoverBg: () -> Unit
 ) {
     val surfaceColor = palette.cardSurfaceColor.copy(alpha = 0.85f)
-    val cardBorder = BorderStroke(1.dp, palette.cardOutlineColor.copy(alpha = 0.35f))
     val cardText = ensureContrast(palette.primaryTextColor, palette.cardSurfaceColor, 4.5f)
     val cardSubText = ensureContrast(palette.secondaryTextColor, palette.cardSurfaceColor, 3.8f)
 
@@ -2448,7 +2455,6 @@ private fun QuickFunctionsCards(
         onClick = onToggleBlurCoverBg,
         shape = RoundedCornerShape(20.dp),
         color = surfaceColor,
-        border = cardBorder,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("quick_toggle_blur_cover_bg")
@@ -2495,7 +2501,6 @@ private fun QuickFunctionsCards(
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = surfaceColor,
-        border = cardBorder,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -2559,7 +2564,6 @@ private fun QuickFunctionsCards(
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = surfaceColor,
-        border = cardBorder,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -2672,7 +2676,6 @@ private fun QuickFunctionsCards(
         onClick = onToggleLoudness,
         shape = RoundedCornerShape(20.dp),
         color = surfaceColor,
-        border = cardBorder,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("quick_card_loudness")
@@ -2740,7 +2743,6 @@ private fun QuickFunctionsCards(
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = surfaceColor,
-        border = cardBorder,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -2818,7 +2820,6 @@ private fun QuickFunctionsCards(
             onClick = { if (!isDownloading) onRequestDownload(downloadableTrack) },
             shape = RoundedCornerShape(20.dp),
             color = surfaceColor,
-            border = cardBorder,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("quick_card_download_audio")
@@ -2952,7 +2953,6 @@ private fun UsbExclusiveSubMenuContent(
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = palette.secondaryButtonContainer.copy(alpha = 0.65f),
-                border = BorderStroke(1.dp, palette.cardOutlineColor.copy(alpha = 0.5f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("usb_pending_permission_banner")
@@ -2985,7 +2985,6 @@ private fun UsbExclusiveSubMenuContent(
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = palette.secondaryButtonContainer.copy(alpha = 0.30f),
-            border = BorderStroke(1.dp, palette.cardOutlineColor.copy(alpha = 0.45f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

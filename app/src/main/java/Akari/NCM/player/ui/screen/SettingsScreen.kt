@@ -239,7 +239,7 @@ fun SettingsScreen(
     val loudnessPeakLimitEnabled by ThemePrefs.loudnessPeakLimitFlow.collectAsState()
     val loudnessNegativeGainOnly by ThemePrefs.loudnessNegativeGainOnlyFlow.collectAsState()
     val playbackFadeEnabled by ThemePrefs.playbackFadeEnabledFlow.collectAsState()
-    val shuffleQueueShowActualOrder by ThemePrefs.shuffleQueueShowActualOrderFlow.collectAsState()
+    val shuffleQueueUseOriginalOrder by ThemePrefs.shuffleQueueUseOriginalOrderFlow.collectAsState()
 
     val isMonet by ThemePrefs.monetFlow.collectAsState()
     val colorVariant by ThemePrefs.colorVariantFlow.collectAsState()
@@ -883,24 +883,24 @@ fun SettingsScreen(
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .clickable { ThemePrefs.shuffleQueueShowActualOrder = !shuffleQueueShowActualOrder }
+                                                    .clickable { ThemePrefs.shuffleQueueUseOriginalOrder = !shuffleQueueUseOriginalOrder }
                                                     .padding(horizontal = 18.dp, vertical = 12.dp)
                                                     .testTag("setting_shuffle_queue_order"),
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Column(modifier = Modifier.weight(1f)) {
                                                     Text(
-                                                        text = "随机播放时显示实际播放顺序",
+                                                        text = "随机播放时使用原始歌单顺序",
                                                         style = MaterialTheme.typography.bodyLarge,
                                                         color = MaterialTheme.colorScheme.onSurface,
                                                         fontWeight = FontWeight.Medium
                                                     )
                                                     Spacer(modifier = Modifier.height(2.dp))
                                                     Text(
-                                                        text = if (shuffleQueueShowActualOrder) {
-                                                            "已开启 · 随机播放时队列按实际打乱后的播放顺序展示（也可在播放队列内随时切换）"
+                                                        text = if (shuffleQueueUseOriginalOrder) {
+                                                            "已开启 · 随机播放时播放列表保持原始歌单顺序，点击其他曲目时将重新生成随机序列"
                                                         } else {
-                                                            "已关闭 · 随机播放时队列保持原始播放列表顺序（也可在播放队列内随时切换）"
+                                                            "已关闭 · 随机播放时播放列表展示实际播放顺序"
                                                         },
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -908,8 +908,8 @@ fun SettingsScreen(
                                                 }
                                                 Spacer(modifier = Modifier.width(12.dp))
                                                 Switch(
-                                                    checked = shuffleQueueShowActualOrder,
-                                                    onCheckedChange = { ThemePrefs.shuffleQueueShowActualOrder = it },
+                                                    checked = shuffleQueueUseOriginalOrder,
+                                                    onCheckedChange = { ThemePrefs.shuffleQueueUseOriginalOrder = it },
                                                     modifier = Modifier.testTag("switch_shuffle_queue_order")
                                                 )
                                             }

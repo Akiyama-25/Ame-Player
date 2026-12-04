@@ -1151,7 +1151,6 @@ fun SearchScreen(
             contentColor = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
                 .predictiveBackForeground(state = detailBackState, pullDownDp = 12f)
         ) {
             OnlinePlaylistDetailView(
@@ -1162,6 +1161,7 @@ fun SearchScreen(
                 currentMedia = currentMedia,
                 isPlaying = isPlaying,
                 showMatchStatusPreference = showMatchStatusPreference,
+                extendUnderStatusBar = true,
                 onBack = { detailStack = detailStack.dropLast(1) },
                 onSongAction = onSongActionClick,
                 onOpenPlaylistTarget = { nextTarget ->

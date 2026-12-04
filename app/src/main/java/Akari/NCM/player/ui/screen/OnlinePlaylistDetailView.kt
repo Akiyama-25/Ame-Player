@@ -52,6 +52,7 @@ fun OnlinePlaylistDetailView(
     currentMedia: PlayableMedia?,
     isPlaying: Boolean,
     showMatchStatusPreference: Boolean,
+    extendUnderStatusBar: Boolean = false,
     onBack: () -> Unit,
     onSongAction: (media: PlayableMedia, playlistContext: CustomPlaylist?) -> Unit,
     onOpenPlaylistTarget: ((OnlinePlaylistTarget) -> Unit)? = null
@@ -470,6 +471,17 @@ fun OnlinePlaylistDetailView(
         )
     }
 
+    val statusBarTop = if (extendUnderStatusBar) {
+        WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    } else {
+        0.dp
+    }
+    val navBarBottom = if (extendUnderStatusBar) {
+        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    } else {
+        0.dp
+    }
+
     Surface(
         color = MaterialTheme.colorScheme.background,
         contentColor = MaterialTheme.colorScheme.onBackground,
@@ -484,7 +496,7 @@ fun OnlinePlaylistDetailView(
         if (target.isArtist && artistTab == 1) {
             // 歌手专辑标签页
             if (isAlbumsLoading || albumsError != null || artistAlbums.isEmpty()) {
-                Column(modifier = Modifier.fillMaxSize()) {
+                Column(modifier = Modifier.fillMaxSize().padding(top = statusBarTop)) {
                     renderTopBar()
                     renderHeaderCard()
                     renderArtistTabs()
@@ -544,7 +556,7 @@ fun OnlinePlaylistDetailView(
                 LazyColumn(
                     state = albumsListState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 96.dp)
+                    contentPadding = PaddingValues(top = statusBarTop, bottom = navBarBottom + 96.dp)
                 ) {
                     item(key = "top_bar") { renderTopBar() }
                     item(key = "header_card") { renderHeaderCard() }
@@ -578,7 +590,7 @@ fun OnlinePlaylistDetailView(
         } else {
             // 歌曲列表（歌单 / 专辑 / 每日推荐 / 歌手单曲）
             if (isLoading || errorMessage != null || displayedSongs.isEmpty()) {
-                Column(modifier = Modifier.fillMaxSize()) {
+                Column(modifier = Modifier.fillMaxSize().padding(top = statusBarTop)) {
                     renderTopBar()
                     renderHeaderCard()
                     if (target.isArtist) {
@@ -652,7 +664,7 @@ fun OnlinePlaylistDetailView(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 96.dp)
+                    contentPadding = PaddingValues(top = statusBarTop, bottom = navBarBottom + 96.dp)
                 ) {
                     item(key = "top_bar") { renderTopBar() }
                     item(key = "header_card") { renderHeaderCard() }

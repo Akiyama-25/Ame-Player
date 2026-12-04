@@ -122,6 +122,9 @@ interface PlayerController {
     fun skipToNext()
     fun skipToPrevious()
     fun skipToIndex(index: Int)
+    fun skipToIndexAndReshuffle(index: Int) {
+        skipToIndex(index)
+    }
     fun setRepeatMode(mode: RepeatMode)
     fun toggleShuffle()
     fun setVolume(volume: Float)

@@ -16,13 +16,23 @@ import Akari.NCM.player.data.ThemePrefs
 import Akari.NCM.player.data.UsbAudioManager
 import Akari.NCM.player.data.UserSessionManager
 import Akari.NCM.player.player.AmePlayerEngine
+import Akari.NCM.player.ui.component.CoverPaletteCache
+import Akari.NCM.player.ui.component.ExtractedCoverColors
 import Akari.NCM.player.ui.component.buildDisplayedQueueEntries
+import Akari.NCM.player.ui.component.rememberPlayerCoverPalette
+import Akari.NCM.player.ui.component.resolveScreenTopCornerRadiusPx
+import Akari.NCM.player.ui.screen.MainScreen
 import Akari.NCM.player.ui.screen.PlayerScreen
+import Akari.NCM.player.ui.theme.LocalSystemBarAppearanceController
+import Akari.NCM.player.ui.theme.SystemBarAppearanceController
 import android.content.Context
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -204,8 +214,54 @@ class PlayerQueuePullDownTest {
     }
 
     @Test
+    fun testAmePlayerEngine_loadPlaylistAndReshuffle_startsWithSelectedTrack() {
+        val tracks = (0 until 8).map { idx ->
+            PlayableMedia.LocalNcm(
+                id = "shuffle_track_$idx",
+                title = "Track $idx",
+                artist = "Artist $idx",
+                album = "Album $idx",
+                uri = "file:///storage/emulated/0/Music/shuffle_$idx.flac",
+                format = AudioFormat.FLAC,
+                isNcm = false
+            )
+        }
+        composeTestRule.runOnUiThread {
+            if (!playerEngine.shuffleEnabled.value) {
+                playerEngine.toggleShuffle()
+            }
+            playerEngine.loadPlaylist(tracks, startIndex = 4)
+        }
+        composeTestRule.waitForIdle()
+
+        val initialOrder = playerEngine.shuffledOrderIndices.value
+        assertEquals(tracks.size, initialOrder.size)
+        assertEquals((0 until tracks.size).toSet(), initialOrder.toSet())
+        assertEquals("loadPlaylist in shuffle mode must start shuffle order at selected index", 4, initialOrder.first())
+
+        // Manually selecting another track in original order mode must regenerate shuffle order starting at that track
+        composeTestRule.runOnUiThread {
+            playerEngine.skipToIndexAndReshuffle(1)
+        }
+        composeTestRule.waitForIdle()
+
+        val reshuffledOrder = playerEngine.shuffledOrderIndices.value
+        assertEquals(tracks.size, reshuffledOrder.size)
+        assertEquals((0 until tracks.size).toSet(), reshuffledOrder.toSet())
+        assertEquals("skipToIndexAndReshuffle must start new shuffle order at clicked track", 1, reshuffledOrder.first())
+
+        // Clicking the currently playing track must keep the existing shuffle sequence untouched
+        val orderBeforeSameClick = playerEngine.shuffledOrderIndices.value
+        composeTestRule.runOnUiThread {
+            playerEngine.skipToIndexAndReshuffle(playerEngine.currentIndex.value)
+        }
+        composeTestRule.waitForIdle()
+        assertEquals(orderBeforeSameClick, playerEngine.shuffledOrderIndices.value)
+    }
+
+    @Test
     @Config(qualifiers = "w400dp-h1200dp")
-    fun testPortraitPlayQueue_shuffleOrderToggleSwitchesBetweenActualAndOriginalOrder() {
+    fun testPortraitPlayQueue_respectsSettingsOrder_iconOnlyModeButton_andReshufflesInOriginalMode() {
         val tracks = listOf(
             PlayableMedia.LocalNcm(id = "a", title = "Track Alpha", artist = "Artist", album = "Album", uri = "file:///a.flac", format = AudioFormat.FLAC, isNcm = false),
             PlayableMedia.LocalNcm(id = "b", title = "Track Beta", artist = "Artist", album = "Album", uri = "file:///b.flac", format = AudioFormat.FLAC, isNcm = false),
@@ -218,6 +274,9 @@ class PlayerQueuePullDownTest {
             initialShuffle = true,
             initialShuffledOrder = listOf(2, 0, 3, 1)
         )
+
+        // Default setting is OFF -> displays actual shuffled playback order [c, a, d, b]
+        assertFalse(ThemePrefs.shuffleQueueUseOriginalOrder)
 
         composeTestRule.setContent {
             PlayerScreen(
@@ -235,10 +294,17 @@ class PlayerQueuePullDownTest {
         composeTestRule.mainClock.advanceTimeBy(600)
         composeTestRule.waitForIdle()
 
-        // Shuffle mode active -> selector bar visible, defaults to actual shuffled playback order [c, a, d, b]
-        composeTestRule.onNodeWithTag("play_queue_shuffle_order_bar", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithTag("btn_queue_order_actual", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithTag("btn_queue_order_original", useUnmergedTree = true).assertIsDisplayed()
+        // Segmented toggle bar is removed from queue (moved into APP Settings)
+        assertEquals(
+            0,
+            composeTestRule.onAllNodesWithTag("play_queue_shuffle_order_bar", useUnmergedTree = true).fetchSemanticsNodes().size
+        )
+        // Icon-only play mode toggle button exists in top mini card (no text label "随机播放")
+        composeTestRule.onNodeWithTag("btn_queue_play_mode", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(
+            0,
+            composeTestRule.onAllNodesWithText("随机播放", useUnmergedTree = true).fetchSemanticsNodes().size
+        )
         composeTestRule.onNodeWithText("1 / 4", useUnmergedTree = true).assertIsDisplayed()
 
         val gammaActualTop = composeTestRule.onNodeWithTag("play_queue_item_c").fetchSemanticsNode().boundsInRoot.top
@@ -249,16 +315,17 @@ class PlayerQueuePullDownTest {
         assertTrue("Actual order should place Track Alpha before Track Delta", alphaActualTop < deltaActualTop)
         assertTrue("Actual order should place Track Delta before Track Beta", deltaActualTop < betaActualTop)
 
-        // Clicking Track Delta in actual order must skip to its original ExoPlayer index (3)
+        // Clicking Track Delta in actual order skips to original index 3 WITHOUT reshuffling
         composeTestRule.onNodeWithTag("play_queue_item_d").performClick()
         composeTestRule.waitForIdle()
         assertEquals(3, fakePlayer.lastSkippedIndex)
+        assertEquals(null, fakePlayer.lastReshuffledIndex)
 
-        // Switch to original playlist order [a, b, c, d]
-        composeTestRule.onNodeWithTag("btn_queue_order_original", useUnmergedTree = true).performClick()
-        composeTestRule.mainClock.advanceTimeBy(400)
+        // Enable "随机播放时使用原始歌单顺序" in settings -> queue switches cleanly to original order [a, b, c, d]
+        ThemePrefs.shuffleQueueUseOriginalOrder = true
+        composeTestRule.mainClock.advanceTimeBy(300)
         composeTestRule.waitForIdle()
-        assertFalse(ThemePrefs.shuffleQueueShowActualOrder)
+        assertTrue(ThemePrefs.shuffleQueueUseOriginalOrder)
         composeTestRule.onNodeWithText("3 / 4", useUnmergedTree = true).assertIsDisplayed()
 
         val alphaOrigTop = composeTestRule.onNodeWithTag("play_queue_item_a").fetchSemanticsNode().boundsInRoot.top
@@ -269,25 +336,107 @@ class PlayerQueuePullDownTest {
         assertTrue("Original order should place Track Beta before Track Gamma", betaOrigTop < gammaOrigTop)
         assertTrue("Original order should place Track Gamma before Track Delta", gammaOrigTop < deltaOrigTop)
 
-        // Clicking Track Beta in original order skips to original index 1
+        // Clicking current track (index 2 = Track Gamma) does NOT trigger reshuffle
+        composeTestRule.onNodeWithTag("play_queue_item_c").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(2, fakePlayer.lastSkippedIndex)
+        assertEquals(null, fakePlayer.lastReshuffledIndex)
+
+        // Clicking another track (index 1 = Track Beta) in original order mode MUST trigger reshuffle starting at index 1
         composeTestRule.onNodeWithTag("play_queue_item_b").performClick()
         composeTestRule.waitForIdle()
+        assertEquals(1, fakePlayer.lastReshuffledIndex)
         assertEquals(1, fakePlayer.lastSkippedIndex)
+    }
 
-        // Switch back to actual shuffled order
-        composeTestRule.onNodeWithTag("btn_queue_order_actual", useUnmergedTree = true).performClick()
-        composeTestRule.mainClock.advanceTimeBy(400)
-        composeTestRule.waitForIdle()
-        assertTrue(ThemePrefs.shuffleQueueShowActualOrder)
-
-        // Disable shuffle -> selector bar hides and list falls back to original order
-        fakePlayer.shuffleEnabled.value = false
-        composeTestRule.mainClock.advanceTimeBy(400)
+    @Test
+    fun testCoverPaletteCache_preventsFallbackAccentFlashOnInitialComposition() {
+        CoverPaletteCache.clear()
+        val cachedUrl = "https://example.com/reweave_cover.jpg"
+        val coverBlueSeed = Color(0xFF2B6CB0)
+        val coverDarkAvg = Color(0xFF1A2230)
+        CoverPaletteCache.put(
+            cachedUrl,
+            ExtractedCoverColors(
+                seed = coverBlueSeed,
+                avg = coverDarkAvg,
+                topAvg = coverDarkAvg,
+                bottomAvg = coverDarkAvg
+            )
+        )
+        val track = PlayableMedia.Online(
+            id = "999",
+            title = "Reweave",
+            artist = "Konomi Suzuki",
+            album = "Reweave",
+            coverUrl = cachedUrl,
+            durationMs = 200_000L
+        )
+        var initialObservedSeed: Color? = null
+        composeTestRule.setContent {
+            val (_, palette, _) = rememberPlayerCoverPalette(track)
+            if (initialObservedSeed == null) {
+                initialObservedSeed = palette.seedColor
+            }
+        }
         composeTestRule.waitForIdle()
         assertEquals(
-            0,
-            composeTestRule.onAllNodesWithTag("play_queue_shuffle_order_bar", useUnmergedTree = true).fetchSemanticsNodes().size
+            "Player palette must initialize immediately from cached cover seed without flashing default accent color",
+            coverBlueSeed,
+            initialObservedSeed
         )
+        CoverPaletteCache.clear()
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h1200dp")
+    fun testMainScreen_playQueueDrawer_updatesSystemBarAppearanceOnExpandAndRestoresOnDismiss() {
+        ThemePrefs.themeMode = ThemePrefs.THEME_LIGHT
+        ThemePrefs.playerBlurCoverBackground = true
+        val track = PlayableMedia.LocalNcm(
+            id = "301",
+            title = "Dark Queue Track",
+            artist = "Artist",
+            album = "Album",
+            uri = "file:///storage/emulated/0/Music/dark.flac",
+            format = AudioFormat.FLAC,
+            isNcm = false
+        )
+        composeTestRule.runOnUiThread {
+            playerEngine.loadPlaylist(listOf(track), startIndex = 0)
+        }
+        val barController = SystemBarAppearanceController()
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalSystemBarAppearanceController provides barController) {
+                MainScreen(playerEngine = playerEngine)
+            }
+        }
+        composeTestRule.waitForIdle()
+        assertEquals(null, barController.activeOverrideOrNull())
+
+        // Expand play queue drawer from MainScreen -> dark queue background requires light status bar icons (isLightStatusBars = false)
+        composeTestRule.onNodeWithTag("mini_player_queue").performClick()
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.waitForIdle()
+
+        val activeOverride = barController.activeOverrideOrNull()
+        assertTrue("Expanding queue drawer should register a system bar override", activeOverride != null)
+        assertFalse(
+            "Dark blurred play queue sheet must use light status bar icons (isLightStatusBars = false)",
+            activeOverride!!.isLightStatusBars
+        )
+
+        // Dismiss drawer -> override must clear so light MainScreen status bar icons restore
+        composeTestRule.onNodeWithTag("play_queue_pull_handle").performClick()
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.waitForIdle()
+        assertEquals(null, barController.activeOverrideOrNull())
+    }
+
+    @Test
+    fun testResolveScreenTopCornerRadiusPx_isNonNegativeAndSafe() {
+        val px = resolveScreenTopCornerRadiusPx(context, null)
+        assertTrue("Resolved screen corner radius px must be non-negative", px >= 0)
     }
 }
 
@@ -317,6 +466,7 @@ private class FakeShuffleQueuePlayer(
     override val loudnessState = MutableStateFlow(LoudnessNormalizationState())
 
     var lastSkippedIndex: Int? = null
+    var lastReshuffledIndex: Int? = null
 
     override fun load(media: PlayableMedia) {}
     override fun loadPlaylist(items: List<PlayableMedia>, startIndex: Int, sourceType: PlaylistSourceType) {}
@@ -327,6 +477,10 @@ private class FakeShuffleQueuePlayer(
     override fun skipToNext() {}
     override fun skipToPrevious() {}
     override fun skipToIndex(index: Int) {
+        lastSkippedIndex = index
+    }
+    override fun skipToIndexAndReshuffle(index: Int) {
+        lastReshuffledIndex = index
         lastSkippedIndex = index
     }
     override fun setRepeatMode(mode: RepeatMode) {

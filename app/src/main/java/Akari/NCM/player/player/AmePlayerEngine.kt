@@ -41,6 +41,7 @@ import androidx.media3.exoplayer.RenderersFactory
 import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.ShuffleOrder
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.Extractor
 import androidx.media3.extractor.ExtractorInput
@@ -221,6 +222,38 @@ class AmePlayerEngine @Inject constructor(
                 }
             }
             return result
+        }
+
+        /**
+         * 生成一份以 [startIndex] 为首项、其余索引随机打乱的全新随机播放序列。
+         */
+        internal fun buildShuffledIndicesStartingAt(
+            size: Int,
+            startIndex: Int,
+            random: kotlin.random.Random = kotlin.random.Random.Default
+        ): IntArray {
+            if (size <= 0) return IntArray(0)
+            val safeStart = startIndex.coerceIn(0, size - 1)
+            val remaining = ArrayList<Int>((size - 1).coerceAtLeast(0))
+            for (i in 0 until size) {
+                if (i != safeStart) remaining.add(i)
+            }
+            remaining.shuffle(random)
+            val result = IntArray(size)
+            result[0] = safeStart
+            for (i in remaining.indices) {
+                result[i + 1] = remaining[i]
+            }
+            return result
+        }
+
+        internal fun buildShuffleOrderStartingAt(
+            size: Int,
+            startIndex: Int,
+            random: kotlin.random.Random = kotlin.random.Random.Default
+        ): ShuffleOrder {
+            val shuffledIndices = buildShuffledIndicesStartingAt(size, startIndex, random)
+            return ShuffleOrder.DefaultShuffleOrder(shuffledIndices, random.nextLong())
         }
     }
 
@@ -2517,6 +2550,9 @@ class AmePlayerEngine @Inject constructor(
         saveLastPlaybackState()
         prepareLoudnessSync(startMedia)
         exoPlayer.setMediaItems(mediaItems, safeStartIndex, C.TIME_UNSET)
+        if (exoPlayer.shuffleModeEnabled && !keepInfiniteMode && mediaItems.isNotEmpty()) {
+            exoPlayer.setShuffleOrder(buildShuffleOrderStartingAt(mediaItems.size, safeStartIndex))
+        }
         refreshShuffledOrderIndices()
         exoPlayer.prepare()
         onTrackChanged(startMedia)
@@ -3164,6 +3200,21 @@ class AmePlayerEngine @Inject constructor(
         }
     }
 
+    override fun skipToIndexAndReshuffle(index: Int) {
+        ensureActive()
+        val size = _playlist.value.size
+        if (exoPlayer.shuffleModeEnabled &&
+            !_infinitePlayMode.value.isActive &&
+            index in 0 until size &&
+            index != _currentIndex.value
+        ) {
+            exoPlayer.setShuffleOrder(buildShuffleOrderStartingAt(size, index))
+            refreshShuffledOrderIndices()
+        }
+        skipToIndex(index)
+        prefetchUpcomingTracksLoudness()
+    }
+
     override fun insertAsNext(media: PlayableMedia) {
         ensureActive()
         val currentList = _playlist.value.toMutableList()
@@ -3214,6 +3265,9 @@ class AmePlayerEngine @Inject constructor(
         }
         val next = !exoPlayer.shuffleModeEnabled
         exoPlayer.shuffleModeEnabled = next
+        if (next && _playlist.value.isNotEmpty()) {
+            exoPlayer.setShuffleOrder(buildShuffleOrderStartingAt(_playlist.value.size, _currentIndex.value))
+        }
         fixedShuffleEnabled = next
         _shuffleEnabled.value = next
         ThemePrefs.playbackShuffleEnabled = next

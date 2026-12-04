@@ -30,6 +30,7 @@ object ThemePrefs {
     private const val KEY_PLAYBACK_REPEAT_MODE = "playback_repeat_mode"
     private const val KEY_PLAYBACK_SHUFFLE_ENABLED = "playback_shuffle_enabled"
     private const val KEY_SHUFFLE_QUEUE_SHOW_ACTUAL_ORDER = "shuffle_queue_show_actual_order"
+    private const val KEY_SHUFFLE_QUEUE_USE_ORIGINAL_ORDER = "shuffle_queue_use_original_order"
     private const val KEY_VOLUME_NORMALIZATION_ENABLED = "volume_normalization_enabled"
     private const val KEY_TARGET_LOUDNESS_LUFS = "target_loudness_lufs"
     private const val KEY_LOUDNESS_PEAK_LIMIT_ENABLED = "loudness_peak_limit_enabled"
@@ -134,8 +135,8 @@ object ThemePrefs {
     private val _autoCheckUpdateFlow = MutableStateFlow(true)
     val autoCheckUpdateFlow: StateFlow<Boolean> = _autoCheckUpdateFlow.asStateFlow()
 
-    private val _shuffleQueueShowActualOrderFlow = MutableStateFlow(true)
-    val shuffleQueueShowActualOrderFlow: StateFlow<Boolean> = _shuffleQueueShowActualOrderFlow.asStateFlow()
+    private val _shuffleQueueUseOriginalOrderFlow = MutableStateFlow(false)
+    val shuffleQueueUseOriginalOrderFlow: StateFlow<Boolean> = _shuffleQueueUseOriginalOrderFlow.asStateFlow()
 
     fun init(context: Context) {
         prefs = context.getSharedPreferences(NAME, Context.MODE_PRIVATE)
@@ -166,7 +167,7 @@ object ThemePrefs {
         _playbackFadeDurationMsFlow.value = playbackFadeDurationMs
         _updateChannelFlow.value = updateChannel
         _autoCheckUpdateFlow.value = autoCheckUpdate
-        _shuffleQueueShowActualOrderFlow.value = shuffleQueueShowActualOrder
+        _shuffleQueueUseOriginalOrderFlow.value = shuffleQueueUseOriginalOrder
     }
 
     var themeMode: String
@@ -351,17 +352,26 @@ object ThemePrefs {
             }
         }
 
-    var shuffleQueueShowActualOrder: Boolean
+    var shuffleQueueUseOriginalOrder: Boolean
         get() = if (::prefs.isInitialized) {
-            prefs.getBoolean(KEY_SHUFFLE_QUEUE_SHOW_ACTUAL_ORDER, true)
+            when {
+                prefs.contains(KEY_SHUFFLE_QUEUE_USE_ORIGINAL_ORDER) ->
+                    prefs.getBoolean(KEY_SHUFFLE_QUEUE_USE_ORIGINAL_ORDER, false)
+                prefs.contains(KEY_SHUFFLE_QUEUE_SHOW_ACTUAL_ORDER) ->
+                    !prefs.getBoolean(KEY_SHUFFLE_QUEUE_SHOW_ACTUAL_ORDER, true)
+                else -> false
+            }
         } else {
-            _shuffleQueueShowActualOrderFlow.value
+            _shuffleQueueUseOriginalOrderFlow.value
         }
         set(value) {
             if (::prefs.isInitialized) {
-                prefs.edit().putBoolean(KEY_SHUFFLE_QUEUE_SHOW_ACTUAL_ORDER, value).apply()
+                prefs.edit()
+                    .putBoolean(KEY_SHUFFLE_QUEUE_USE_ORIGINAL_ORDER, value)
+                    .putBoolean(KEY_SHUFFLE_QUEUE_SHOW_ACTUAL_ORDER, !value)
+                    .apply()
             }
-            _shuffleQueueShowActualOrderFlow.value = value
+            _shuffleQueueUseOriginalOrderFlow.value = value
         }
 
     var volumeNormalizationEnabled: Boolean
