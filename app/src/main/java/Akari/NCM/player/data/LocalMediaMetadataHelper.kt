@@ -227,6 +227,7 @@ object LocalMediaMetadataHelper {
     }
 
     private const val MAX_FALLBACK_TREE_DIRS = 64
+    private const val MAX_FALLBACK_TREE_DURATION_MS = 400L
 
     private fun querySiblingViaDocumentsContract(
         cr: android.content.ContentResolver,
@@ -312,6 +313,12 @@ object LocalMediaMetadataHelper {
 
         // 2. Android SAF content:// 目录树同目录匹配
         if (audioUri.scheme == "content") {
+            // MediaStore URI（如 content://media/external/downloads/...）不属于 SAF DocumentUri，
+            // 不可能与 SAF 目录树中的 DocumentFile URI 匹配；直接跳过避免遍历整个本地曲库造成十余秒卡顿。
+            if (audioUri.authority == "media" || !DocumentsContract.isDocumentUri(context, audioUri)) {
+                return null
+            }
+
             val cr = context.contentResolver
             // 2a. 直接通过 DocumentsContract 推导父目录 ID（一次目录查询，零递归）
             when (val directResult = querySiblingViaDocumentsContract(cr, audioUri, stem, extensionsPriority)) {
@@ -321,13 +328,14 @@ object LocalMediaMetadataHelper {
             }
 
             // 2b. 仅当非标准 DocumentProvider 无法直接查询父目录时，才有限回退遍历已授权的本地扫描目录树
+            val deadlineMs = android.os.SystemClock.elapsedRealtime() + MAX_FALLBACK_TREE_DURATION_MS
             val prefs = context.getSharedPreferences("local_folders", Context.MODE_PRIVATE)
             val dirs = prefs.getStringSet("folders", emptySet()).orEmpty()
             for (dirStr in dirs) {
-                if (Thread.currentThread().isInterrupted) return null
+                if (Thread.currentThread().isInterrupted || android.os.SystemClock.elapsedRealtime() >= deadlineMs) return null
                 val matched = runCatching {
                     val root = DocumentFile.fromTreeUri(context, Uri.parse(dirStr)) ?: return@runCatching null
-                    findSiblingInDocumentTree(root, audioUri, stem, extensionsPriority, cr)
+                    findSiblingInDocumentTree(root, audioUri, stem, extensionsPriority, cr, deadlineMs)
                 }.getOrNull()
                 if (matched != null) return matched
             }
@@ -340,13 +348,14 @@ object LocalMediaMetadataHelper {
         audioUri: Uri,
         stem: String,
         extensionsPriority: List<String>,
-        cr: android.content.ContentResolver
+        cr: android.content.ContentResolver,
+        deadlineMs: Long = Long.MAX_VALUE
     ): SiblingMatch? {
         val queue = ArrayDeque<DocumentFile>()
         queue.add(root)
         var visitedDirs = 0
         while (queue.isNotEmpty() && visitedDirs < MAX_FALLBACK_TREE_DIRS) {
-            if (Thread.currentThread().isInterrupted) return null
+            if (Thread.currentThread().isInterrupted || android.os.SystemClock.elapsedRealtime() >= deadlineMs) return null
             visitedDirs++
             val dir = queue.removeFirst()
             val children = dir.listFiles()

@@ -689,6 +689,36 @@ class AudioDownloadManager(
         return written
     }
 
+    fun updateDownloadedTrackMetadata(targetUri: String, updatedMedia: PlayableMedia.LocalNcm): Boolean {
+        synchronized(recordsLock) {
+            var changed = false
+            val updated = _downloadedTracks.value.map { rec ->
+                if (rec.uri == targetUri) {
+                    changed = true
+                    rec.copy(
+                        songId = updatedMedia.id.ifBlank { rec.songId },
+                        title = updatedMedia.title.ifBlank { rec.title },
+                        artist = updatedMedia.artist.ifBlank { rec.artist },
+                        album = updatedMedia.album.ifBlank { rec.album },
+                        albumId = updatedMedia.albumId.takeIf { it > 0L } ?: rec.albumId,
+                        artistsList = updatedMedia.artistsList.ifEmpty { rec.artistsList },
+                        coverUrl = updatedMedia.coverUrl?.takeIf { it.isNotBlank() } ?: rec.coverUrl,
+                        durationMs = updatedMedia.durationMs.takeIf { it > 0L } ?: rec.durationMs,
+                        hasEmbeddedNcmMetadata = updatedMedia.hasEmbeddedNcmMetadata || rec.hasEmbeddedNcmMetadata
+                    )
+                } else {
+                    rec
+                }
+            }
+            if (changed) {
+                saveRecordsLocked(updated)
+                syncDownloadedPlaylist(updated)
+                _downloadedTracks.value = updated
+            }
+            return changed
+        }
+    }
+
     private fun upsertRecord(record: DownloadedTrackRecord) {
         synchronized(recordsLock) {
             val updated = listOf(record) + _downloadedTracks.value.filterNot { it.songId == record.songId }
@@ -699,6 +729,7 @@ class AudioDownloadManager(
     }
 
     private fun loadRecords() {
+        val recordsNeedingProbe: List<DownloadedTrackRecord>
         synchronized(recordsLock) {
             if (!recordsFile.exists()) {
                 _downloadedTracks.value = emptyList()
@@ -707,13 +738,63 @@ class AudioDownloadManager(
             val loaded = runCatching {
                 json.decodeFromString<List<DownloadedTrackRecord>>(recordsFile.readText())
             }.getOrDefault(emptyList())
-            val existing = loaded.filter { recordExists(it) }
+            val existingPlaylistSongsByUri = playlistManager.playlists.value
+                .firstOrNull { it.ncmPlaylistId == PlaylistManager.DOWNLOADED_PLAYLIST_ID }
+                ?.songs
+                ?.associateBy { it.uri }
+                .orEmpty()
+            var upgradedAny = false
+            val existing = loaded.filter { recordExists(it) }.map { rec ->
+                val savedDto = existingPlaylistSongsByUri[rec.uri]
+                if (!rec.hasEmbeddedNcmMetadata && savedDto?.hasEmbeddedNcmMetadata == true) {
+                    upgradedAny = true
+                    rec.copy(
+                        songId = savedDto.id.ifBlank { rec.songId },
+                        title = savedDto.title.ifBlank { rec.title },
+                        artist = savedDto.artist.ifBlank { rec.artist },
+                        album = savedDto.album.ifBlank { rec.album },
+                        albumId = savedDto.albumId.takeIf { it > 0L } ?: rec.albumId,
+                        artistsList = savedDto.artistsList.ifEmpty { rec.artistsList },
+                        coverUrl = savedDto.coverUrl?.takeIf { it.isNotBlank() } ?: rec.coverUrl,
+                        durationMs = savedDto.durationMs.takeIf { it > 0L } ?: rec.durationMs,
+                        hasEmbeddedNcmMetadata = true
+                    )
+                } else {
+                    rec
+                }
+            }
             _downloadedTracks.value = existing
-            if (existing.size != loaded.size) {
+            if (existing.size != loaded.size || upgradedAny) {
                 saveRecordsLocked(existing)
             }
             if (existing.isNotEmpty()) {
                 syncDownloadedPlaylist(existing)
+            }
+            recordsNeedingProbe = existing.filter { !it.hasEmbeddedNcmMetadata }
+        }
+        // 后台轻量探测旧版已下载文件是否已在磁盘上嵌入了网易云元数据，避免重启后丢失标记
+        if (recordsNeedingProbe.isNotEmpty()) {
+            scope.launch(Dispatchers.IO) {
+                for (rec in recordsNeedingProbe) {
+                    val embedded = AudioMetadataEmbedder.readEmbeddedNcmMetadata(
+                        context.contentResolver,
+                        Uri.parse(rec.uri)
+                    )
+                    if (embedded != null && embedded.songId > 0L) {
+                        val upgradedMedia = rec.toLocalPlayableMedia().copy(
+                            id = embedded.songId.toString(),
+                            title = embedded.title.ifBlank { rec.title },
+                            artist = embedded.artistDisplay.ifBlank { rec.artist },
+                            album = embedded.album.ifBlank { rec.album },
+                            albumId = embedded.albumId.takeIf { it > 0L } ?: rec.albumId,
+                            artistsList = embedded.artists.ifEmpty { rec.artistsList },
+                            coverUrl = embedded.coverUrl?.takeIf { it.isNotBlank() } ?: rec.coverUrl,
+                            durationMs = embedded.durationMs.takeIf { it > 0L } ?: rec.durationMs,
+                            hasEmbeddedNcmMetadata = true
+                        )
+                        updateDownloadedTrackMetadata(rec.uri, upgradedMedia)
+                    }
+                }
             }
         }
     }

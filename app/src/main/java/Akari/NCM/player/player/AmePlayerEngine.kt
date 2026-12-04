@@ -189,6 +189,7 @@ class AmePlayerEngine @Inject constructor(
         ): PlayableMedia? {
             if (sourceType == PlaylistSourceType.LOCAL &&
                 media is PlayableMedia.LocalNcm &&
+                !media.hasEmbeddedNcmMetadata &&
                 !media.coverUrl.isNullOrBlank() &&
                 !media.coverUrl.startsWith("file://") &&
                 !media.coverUrl.startsWith("content://")
@@ -2099,15 +2100,7 @@ class AmePlayerEngine @Inject constructor(
 
                 if (effectiveSourceType == PlaylistSourceType.LOCAL) {
                     if (currentMedia is PlayableMedia.LocalNcm) {
-                        val sibling = LocalMediaMetadataHelper.findSiblingCover(
-                            context = context,
-                            uri = Uri.parse(currentMedia.uri),
-                            fallbackTitle = currentMedia.title
-                        )
-                        if (sibling != null) {
-                            finalCoverUrl = sibling.first.toString()
-                            localCoverBytes = sibling.second
-                        } else if (currentMedia.hasEmbeddedNcmMetadata) {
+                        if (currentMedia.hasEmbeddedNcmMetadata) {
                             val coverDir = File(context.cacheDir, "covers")
                             if (!coverDir.exists()) coverDir.mkdirs()
                             val embeddedCacheFile = File(coverDir, "embedded_v2_${currentMedia.uri.hashCode()}.jpg")
@@ -2125,15 +2118,35 @@ class AmePlayerEngine @Inject constructor(
                                 runCatching { embeddedCacheFile.writeBytes(embeddedBytes) }
                                 finalCoverUrl = "file://${embeddedCacheFile.absolutePath}"
                             } else {
-                                finalCoverUrl = currentMedia.coverUrl
-                                localCoverBytes = null
+                                val sibling = LocalMediaMetadataHelper.findSiblingCover(
+                                    context = context,
+                                    uri = Uri.parse(currentMedia.uri),
+                                    fallbackTitle = currentMedia.title
+                                )
+                                if (sibling != null) {
+                                    finalCoverUrl = sibling.first.toString()
+                                    localCoverBytes = sibling.second
+                                } else {
+                                    finalCoverUrl = currentMedia.coverUrl
+                                    localCoverBytes = null
+                                }
                             }
                         } else {
-                            // 本地歌单无同名封面文件时显式清空封面（不使用 NCM 云端 albumPic 或内嵌封面）
-                            finalCoverUrl = null
-                            localCoverBytes = null
+                            val sibling = LocalMediaMetadataHelper.findSiblingCover(
+                                context = context,
+                                uri = Uri.parse(currentMedia.uri),
+                                fallbackTitle = currentMedia.title
+                            )
+                            if (sibling != null) {
+                                finalCoverUrl = sibling.first.toString()
+                                localCoverBytes = sibling.second
+                            } else {
+                                // 本地歌单无同名封面文件时显式清空封面（不使用 NCM 云端 albumPic 或内嵌封面）
+                                finalCoverUrl = null
+                                localCoverBytes = null
+                            }
                         }
-                        if (finalCoverUrl != currentMedia.coverUrl) {
+                        if (finalCoverUrl != currentMedia.coverUrl || finalCoverUrl != _currentMedia.value?.coverUrl) {
                             val updatedMedia = currentMedia.copy(coverUrl = finalCoverUrl)
                             mediaMap[updatedMedia.id] = updatedMedia
                             withContext(Dispatchers.Main) {
@@ -3426,6 +3439,44 @@ class AmePlayerEngine @Inject constructor(
         resolvedDetailsCache.clear()
     }
 
+    /**
+     * 当用户为本地曲目手动搜索并嵌入网易云元数据后，立即同步当前播放队列与正在播放的曲目，
+     * 清理旧封面缓存并重新解析内嵌封面与内嵌歌词，无需切歌即可实时生效。
+     */
+    fun refreshLocalTrackMetadata(updatedMedia: PlayableMedia.LocalNcm) {
+        val coverDir = File(context.cacheDir, "covers")
+        runCatching { File(coverDir, "embedded_v2_${updatedMedia.uri.hashCode()}.jpg").delete() }
+        runCatching { File(coverDir, "embedded_${updatedMedia.uri.hashCode()}.jpg").delete() }
+
+        val curList = _playlist.value
+        var listChanged = false
+        val newList = curList.map { item ->
+            if (item is PlayableMedia.LocalNcm && item.uri == updatedMedia.uri) {
+                listChanged = true
+                mediaMap.remove(item.id)
+                mediaMap[updatedMedia.id] = updatedMedia
+                updatedMedia
+            } else {
+                item
+            }
+        }
+        if (listChanged) {
+            _playlist.value = newList
+        }
+
+        val active = _currentMedia.value
+        if (active is PlayableMedia.LocalNcm && active.uri == updatedMedia.uri) {
+            mediaMap.remove(active.id)
+            mediaMap[updatedMedia.id] = updatedMedia
+            _currentMedia.value = sanitizeMediaForSource(updatedMedia, _playlistSourceType.value)
+            activeTrackTaskKey = null
+            onTrackChanged(updatedMedia)
+        }
+        if (listChanged) {
+            saveLastPlaybackState()
+        }
+    }
+
     // --- Helpers ---
 
     private fun buildMediaItem(
@@ -3444,18 +3495,21 @@ class AmePlayerEngine @Inject constructor(
         }
 
         val effectiveSource = effectiveSourceTypeFor(media)
-        val localCoverBytes = if (includeLocalArtworkBytes &&
-            effectiveSource == PlaylistSourceType.ONLINE &&
-            media is PlayableMedia.LocalNcm
-        ) {
-            val embeddedFile = File(File(context.cacheDir, "covers"), "embedded_v2_${media.uri.hashCode()}.jpg")
-            if (embeddedFile.exists()) {
-                runCatching { embeddedFile.readBytes() }.getOrNull()?.takeIf { LocalMediaMetadataHelper.isValidImageHeader(it) }
-            } else null
+        val allowEmbeddedLocalArt = media is PlayableMedia.LocalNcm &&
+            (effectiveSource == PlaylistSourceType.ONLINE || media.hasEmbeddedNcmMetadata)
+        val embeddedCacheFile = if (allowEmbeddedLocalArt && media is PlayableMedia.LocalNcm) {
+            File(File(context.cacheDir, "covers"), "embedded_v2_${media.uri.hashCode()}.jpg")
+        } else null
+        val localCoverBytes = if (includeLocalArtworkBytes && embeddedCacheFile != null && embeddedCacheFile.exists()) {
+            runCatching { embeddedCacheFile.readBytes() }.getOrNull()?.takeIf { LocalMediaMetadataHelper.isValidImageHeader(it) }
         } else null
 
         val initialArtworkUrl = if (effectiveSource == PlaylistSourceType.LOCAL) {
-            media.coverUrl?.takeIf { it.startsWith("file://") || it.startsWith("content://") }
+            when {
+                embeddedCacheFile != null && embeddedCacheFile.exists() -> "file://${embeddedCacheFile.absolutePath}"
+                allowEmbeddedLocalArt -> media.coverUrl
+                else -> media.coverUrl?.takeIf { it.startsWith("file://") || it.startsWith("content://") }
+            }
         } else {
             media.coverUrl?.takeUnless { it.contains("/covers/embedded_") && !it.contains("/covers/embedded_v2_") }
         }

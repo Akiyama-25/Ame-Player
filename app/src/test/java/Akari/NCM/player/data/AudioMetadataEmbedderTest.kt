@@ -462,6 +462,108 @@ class AudioMetadataEmbedderTest {
         assertEquals("[00:00.00]一群嗜血的蚂蚁", onDisk.lyrics)
     }
 
+    @Test
+    fun testPostEmbedImmediateMetadata_preservesCoverAndSurvivesDownloadManagerRestart() = runBlocking {
+        // 1. MediaStore content://media/... URI must return immediately without walking SAF local_folders
+        context.getSharedPreferences("local_folders", Context.MODE_PRIVATE)
+            .edit()
+            .putStringSet("folders", setOf("content://com.android.externalstorage.documents/tree/primary%3AMusic"))
+            .commit()
+        val mediaStoreUri = Uri.parse("content://media/external/downloads/23434")
+        assertNull(LocalMediaMetadataHelper.findSiblingCover(context, mediaStoreUri, "Once Forgotten"))
+        assertNull(LocalMediaMetadataHelper.findSiblingLyrics(context, mediaStoreUri, "Once Forgotten"))
+
+        // 2. sanitizeMediaForSource keeps coverUrl in LOCAL mode when hasEmbeddedNcmMetadata == true,
+        //    while still clearing http(s) coverUrl for unembedded local tracks
+        val unembedded = PlayableMedia.LocalNcm(
+            id = "3314380749",
+            title = "Once Forgotten",
+            artist = "Raphiel",
+            album = "Album",
+            coverUrl = "https://p1.music.126.net/test.jpg",
+            uri = mediaStoreUri.toString(),
+            format = AudioFormat.FLAC,
+            isNcm = false,
+            hasEmbeddedNcmMetadata = false
+        )
+        assertNull(
+            (Akari.NCM.player.player.AmePlayerEngine.sanitizeMediaForSource(unembedded, PlaylistSourceType.LOCAL)
+                as PlayableMedia.LocalNcm).coverUrl
+        )
+        val embeddedTrack = unembedded.copy(hasEmbeddedNcmMetadata = true)
+        assertEquals(
+            "https://p1.music.126.net/test.jpg",
+            (Akari.NCM.player.player.AmePlayerEngine.sanitizeMediaForSource(embeddedTrack, PlaylistSourceType.LOCAL)
+                as PlayableMedia.LocalNcm).coverUrl
+        )
+
+        // 3. Updating a downloaded track after manual embedding persists hasEmbeddedNcmMetadata=true across restarts
+        val srcFlac = File(workDir, "legacy_dl.flac").apply {
+            writeBytes(buildSyntheticFlacWithVorbis(byteArrayOf(0xFF.toByte(), 0xF8.toByte(), 0x69, 0x18, 0x55, 0x66)))
+        }
+        val downloadsDir = File(workDir, "dl_restart").apply { mkdirs() }
+        val sessionManager = UserSessionManager(context)
+        val playlistManager = PlaylistManager(context)
+        val ncmApi = NcmApi(sessionManager)
+
+        val dlManager1 = AudioDownloadManager(
+            context = context,
+            ncmApi = ncmApi,
+            sessionManager = sessionManager,
+            playlistManager = playlistManager,
+            downloadsDirOverride = downloadsDir,
+            songUrlResolver = { _, q ->
+                ResolvedSongUrl(
+                    url = Uri.fromFile(srcFlac).toString(),
+                    bitrate = 950,
+                    sampleRate = 44100,
+                    formatType = "flac",
+                    level = q.value,
+                    size = srcFlac.length(),
+                    isFreeTrial = false
+                )
+            }
+        )
+        val song = PlayableMedia.Online(
+            id = "3314380749",
+            title = "Once Forgotten, Nothing Remains (OFNR)",
+            artist = "Raphiel",
+            album = "Once Forgotten Nothing Remains",
+            coverUrl = "https://p1.music.126.net/ofnr.jpg"
+        )
+        val record = dlManager1.downloadSongBlocking(song, QualityLevel.LOSSLESS).getOrThrow()
+
+        // Simulate a legacy downloaded_tracks.json where hasEmbeddedNcmMetadata was false
+        val manualUpdated = record.toLocalPlayableMedia().copy(
+            albumId = 349181786L,
+            artistsList = listOf(NcmArtistBrief(id = 12345L, name = "Raphiel")),
+            hasEmbeddedNcmMetadata = true
+        )
+        assertTrue(dlManager1.updateDownloadedTrackMetadata(record.uri, manualUpdated))
+
+        // Simulate app restart with fresh PlaylistManager + AudioDownloadManager instances
+        val restartedPlaylistManager = PlaylistManager(context)
+        val dlManager2 = AudioDownloadManager(
+            context = context,
+            ncmApi = ncmApi,
+            sessionManager = sessionManager,
+            playlistManager = restartedPlaylistManager,
+            downloadsDirOverride = downloadsDir
+        )
+        val reloadedRecord = dlManager2.getDownloadedRecord(song.id)
+        assertNotNull(reloadedRecord)
+        assertTrue("hasEmbeddedNcmMetadata must persist across restarts", reloadedRecord!!.hasEmbeddedNcmMetadata)
+        assertEquals(349181786L, reloadedRecord.albumId)
+
+        val downloadedPlaylist = restartedPlaylistManager.playlists.value
+            .firstOrNull { it.ncmPlaylistId == PlaylistManager.DOWNLOADED_PLAYLIST_ID }
+        assertNotNull(downloadedPlaylist)
+        assertTrue(
+            "Downloaded playlist item must retain hasEmbeddedNcmMetadata=true after restart",
+            downloadedPlaylist!!.songs.first().hasEmbeddedNcmMetadata
+        )
+    }
+
     // -------------------------------------------------------------------------
     // Synthetic container builders for deterministic lossless container tests
     // -------------------------------------------------------------------------

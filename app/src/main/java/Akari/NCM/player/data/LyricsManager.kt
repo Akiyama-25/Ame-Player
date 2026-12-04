@@ -50,12 +50,18 @@ class LyricsManager(
         }
 
         // === 分支 1：本地歌单播放 ===
-        // 优先通过文件名匹配本地同目录歌词文件（.ttml 优先，其次 .lrc）；
-        // 若为已嵌入网易云元数据的本地曲目（hasEmbeddedNcmMetadata = true），则回退读取其内嵌歌词与翻译；
-        // 普通未嵌入本地文件仍严格保持仅匹配同目录文件，不读内嵌、不查云端。
+        // - 若为已嵌入网易云元数据的本地曲目（hasEmbeddedNcmMetadata = true）：优先直读文件内嵌歌词与翻译，缺失时回退同目录同名歌词文件；
+        // - 普通未嵌入本地文件：严格保持仅按文件名匹配同目录 .ttml / .lrc 文件，不读内嵌、不查云端。
         if (effectiveSource == PlaylistSourceType.LOCAL) {
             if (media is PlayableMedia.LocalNcm) {
                 val uri = Uri.parse(media.uri)
+                if (media.hasEmbeddedNcmMetadata) {
+                    val embeddedMerged = loadEmbeddedLyricsWithTranslation(uri, media.isNcm)
+                    if (embeddedMerged.isNotEmpty()) {
+                        AppLogger.d("LyricsManager", "Local playlist loaded embedded NCM lyrics for ${media.title}")
+                        return@withContext LyricResult(embeddedMerged, LyricSource.EMBEDDED)
+                    }
+                }
                 val sibling = LocalMediaMetadataHelper.findSiblingLyrics(context, uri, media.title)
                 if (sibling != null) {
                     val (content, src) = sibling
@@ -67,13 +73,6 @@ class LyricsManager(
                     if (parsed.isNotEmpty()) {
                         AppLogger.d("LyricsManager", "Local playlist matched sibling ${src.name} by filename for ${media.title}")
                         return@withContext LyricResult(parsed, src)
-                    }
-                }
-                if (media.hasEmbeddedNcmMetadata) {
-                    val embeddedMerged = loadEmbeddedLyricsWithTranslation(uri, media.isNcm)
-                    if (embeddedMerged.isNotEmpty()) {
-                        AppLogger.d("LyricsManager", "Local playlist loaded embedded NCM lyrics for ${media.title}")
-                        return@withContext LyricResult(embeddedMerged, LyricSource.EMBEDDED)
                     }
                 }
             }

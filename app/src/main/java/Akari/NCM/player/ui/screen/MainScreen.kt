@@ -1542,6 +1542,8 @@ fun MainScreen(
             onEmbedSuccess = { updatedLocal ->
                 mediaToEmbedMetadata = null
                 playlistManager.updateLocalTrackMetadata(updatedLocal.uri, updatedLocal)
+                audioDownloadManager.updateDownloadedTrackMetadata(updatedLocal.uri, updatedLocal)
+                playerEngine.refreshLocalTrackMetadata(updatedLocal)
                 selectedPlaylistForDetail = selectedPlaylistForDetail?.let { cur ->
                     playlistManager.playlists.value.find { it.id == cur.id } ?: cur
                 }
