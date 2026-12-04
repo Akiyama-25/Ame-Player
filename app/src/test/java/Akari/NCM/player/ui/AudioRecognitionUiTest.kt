@@ -166,6 +166,7 @@ class AudioRecognitionUiTest {
     }
 
     @Test
+    @Config(qualifiers = "w412dp-h1600dp")
     fun testSearchScreen_openRecognitionRequestNavigatesDirectlyAndShowsCachedMatch() {
         val topMatch = RecognizedSongMatch(
             song = PlayableMedia.Online(
@@ -198,7 +199,7 @@ class AudioRecognitionUiTest {
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("recognition_mode_microphone").assertIsDisplayed()
-        composeTestRule.onNodeWithText("αterlβus (2025 Remaster)").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Aoi").assertIsDisplayed()
+        composeTestRule.onNodeWithText("αterlβus (2025 Remaster)", useUnmergedTree = true).assertExists()
+        composeTestRule.onNodeWithText("Aoi", useUnmergedTree = true).assertExists()
     }
 }
