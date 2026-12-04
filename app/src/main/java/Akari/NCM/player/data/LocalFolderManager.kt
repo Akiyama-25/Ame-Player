@@ -48,9 +48,16 @@ class LocalFolderManager @Inject constructor(
             try {
                 val treeUri = Uri.parse(dirUriStr)
                 try {
-                    cr.takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                } catch (e: Exception) {
-                    AppLogger.w("LocalFolder", "takePersistableUriPermission failed for $dirUriStr")
+                    cr.takePersistableUriPermission(
+                        treeUri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    )
+                } catch (_: Exception) {
+                    try {
+                        cr.takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    } catch (e: Exception) {
+                        AppLogger.w("LocalFolder", "takePersistableUriPermission failed for $dirUriStr")
+                    }
                 }
                 
                 val root = DocumentFile.fromTreeUri(context, treeUri) ?: continue

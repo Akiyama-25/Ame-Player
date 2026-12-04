@@ -45,8 +45,13 @@ object LocalMediaMetadataHelper {
         }.getOrNull()
         if (!directParsed.isNullOrBlank()) return directParsed
 
-        // 2. 非 NCM 回退 Android MediaMetadataRetriever（覆盖 M4A/MP4 等其他容器）
+        // 2. 非 NCM 回退纯 Kotlin MP4 标签解析与 Android MediaMetadataRetriever（覆盖 M4A/MP4 等其他容器）
         if (!isNcm) {
+            val mp4Lyrics = AudioMetadataEmbedder.readEmbeddedNcmMetadata(context.contentResolver, uri)
+                ?.lyrics
+                ?.takeIf { it.isNotBlank() }
+            if (!mp4Lyrics.isNullOrBlank()) return mp4Lyrics
+
             val retriever = MediaMetadataRetriever()
             return try {
                 if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
@@ -119,7 +124,13 @@ object LocalMediaMetadataHelper {
             return directCover
         }
 
-        // 回退 MediaMetadataRetriever.embeddedPicture（覆盖 M4A/MP4/OGG 等容器）
+        // 纯 Kotlin MP4/M4A covr 原子提取
+        val mp4Cover = AudioMetadataEmbedder.extractEmbeddedMp4CoverBytes(context.contentResolver, uri)
+        if (isValidImageHeader(mp4Cover)) {
+            return mp4Cover
+        }
+
+        // 回退 MediaMetadataRetriever.embeddedPicture（覆盖 OGG 等其他容器）
         val retriever = MediaMetadataRetriever()
         return try {
             if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {

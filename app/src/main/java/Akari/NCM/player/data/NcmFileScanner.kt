@@ -23,7 +23,26 @@ object NcmFileScanner {
         val rawBaseName = displayName.substringBeforeLast('.').ifBlank { displayName }
 
         if (!isNcm) {
-            // 读取非NCM文件时不做处理，将原始文件名称显示在APP上，不区分艺术家与歌名
+            if (contentResolver != null) {
+                val embedded = AudioMetadataEmbedder.readEmbeddedNcmMetadata(contentResolver, uri)
+                if (embedded != null && embedded.songId > 0L) {
+                    return PlayableMedia.LocalNcm(
+                        id = embedded.songId.toString(),
+                        title = embedded.title.ifBlank { rawBaseName },
+                        artist = embedded.artistDisplay,
+                        album = embedded.album,
+                        coverUrl = embedded.coverUrl,
+                        durationMs = embedded.durationMs,
+                        uri = uri.toString(),
+                        format = format,
+                        isNcm = false,
+                        albumId = embedded.albumId,
+                        artistsList = embedded.artists,
+                        hasEmbeddedNcmMetadata = true
+                    )
+                }
+            }
+            // 读取未嵌入网易云元数据的非NCM文件时不做处理，将原始文件名称显示在APP上，不区分艺术家与歌名
             return PlayableMedia.LocalNcm(
                 id = uri.toString().hashCode().toString(),
                 title = rawBaseName,
@@ -33,7 +52,8 @@ object NcmFileScanner {
                 durationMs = 0L,
                 uri = uri.toString(),
                 format = format,
-                isNcm = false
+                isNcm = false,
+                hasEmbeddedNcmMetadata = false
             )
         }
 

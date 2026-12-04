@@ -36,7 +36,8 @@ data class PlayableMediaDTO(
     val alias: String? = null,
     val transName: String? = null,
     val albumId: Long = 0L,
-    val artistsList: List<NcmArtistBrief> = emptyList()
+    val artistsList: List<NcmArtistBrief> = emptyList(),
+    val hasEmbeddedNcmMetadata: Boolean = false
 ) {
     fun toPlayableMedia(): PlayableMedia {
         val isRealLocalUri = uri != null && (uri.startsWith("content://") || uri.startsWith("file://"))
@@ -50,7 +51,10 @@ data class PlayableMediaDTO(
                 durationMs = durationMs,
                 uri = uri!!,
                 format = if (format.equals("FLAC", ignoreCase = true)) AudioFormat.FLAC else AudioFormat.MP3,
-                isNcm = isNcm
+                isNcm = isNcm,
+                albumId = albumId,
+                artistsList = artistsList,
+                hasEmbeddedNcmMetadata = hasEmbeddedNcmMetadata
             )
         } else {
             PlayableMedia.Online(
@@ -81,7 +85,10 @@ data class PlayableMediaDTO(
                     uri = media.uri,
                     format = media.format.name,
                     isNcm = media.isNcm,
-                    isLocal = true
+                    isLocal = true,
+                    albumId = media.albumId,
+                    artistsList = media.artistsList,
+                    hasEmbeddedNcmMetadata = media.hasEmbeddedNcmMetadata
                 )
                 is PlayableMedia.Online -> PlayableMediaDTO(
                     id = media.id,
@@ -196,8 +203,9 @@ class PlaylistManager(private val context: Context) {
         for (dto in localPlaylist?.songs.orEmpty()) {
             val media = dto.toPlayableMedia() as? PlayableMedia.LocalNcm ?: continue
 
-            // 优先记录具有 NCM ID 的项
-            if (media.isNcm) {
+            // 优先记录具有 NCM ID 或已嵌入网易云元数据的本地曲目
+            val hasValidEmbeddedUid = media.hasEmbeddedNcmMetadata && (media.id.toLongOrNull() ?: 0L) > 0L
+            if (media.isNcm || hasValidEmbeddedUid) {
                 idMap.putIfAbsent(media.id, media)
                 val k1 = layer1Key(media.title, media.artist)
                 val k2 = layer2Key(media.title, media.artist)
@@ -258,7 +266,7 @@ class PlaylistManager(private val context: Context) {
      * 查找与云端歌曲匹配的本地音频条目原始扫描对象
      */
     fun findLocalMatchRaw(onlineMedia: PlayableMedia.Online): PlayableMedia.LocalNcm? {
-        // 1. 优先使用 NCM 文件内的 ID 进行匹配
+        // 1. 优先使用 NCM 文件内或已嵌入的网易云歌曲 ID 进行精确匹配
         ncmIdMatchCache[onlineMedia.id]?.let { return it }
 
         val k1 = layer1Key(onlineMedia.title, onlineMedia.artist)
@@ -311,7 +319,9 @@ class PlaylistManager(private val context: Context) {
             artist = onlineMedia.artist,
             album = onlineMedia.album,
             coverUrl = onlineMedia.coverUrl ?: matched.coverUrl,
-            durationMs = if (onlineMedia.durationMs > 0L) onlineMedia.durationMs else matched.durationMs
+            durationMs = if (onlineMedia.durationMs > 0L) onlineMedia.durationMs else matched.durationMs,
+            albumId = onlineMedia.albumId.takeIf { it > 0L } ?: matched.albumId,
+            artistsList = onlineMedia.artistsList.ifEmpty { matched.artistsList }
         )
     }
 
@@ -721,6 +731,34 @@ init {
             } else playlist
         }
         savePlaylists()
+    }
+
+    /**
+     * 当用户为本地音频文件手动嵌入网易云 UID 与元数据后，即时同步本地扫描歌单及各本地歌单中的对应条目，
+     * 并刷新本地 UID 匹配缓存，以便云端歌单可立即精准识别。
+     */
+    fun updateLocalTrackMetadata(targetUri: String, updatedMedia: PlayableMedia.LocalNcm): Boolean {
+        val updatedDto = PlayableMediaDTO.fromPlayableMedia(updatedMedia)
+        var changed = false
+        val newList = _playlists.value.map { playlist ->
+            val hasMatch = playlist.songs.any { it.isLocal && it.uri == targetUri }
+            if (hasMatch) {
+                changed = true
+                playlist.copy(
+                    songs = playlist.songs.map { dto ->
+                        if (dto.isLocal && dto.uri == targetUri) updatedDto else dto
+                    }
+                )
+            } else {
+                playlist
+            }
+        }
+        if (changed) {
+            _playlists.value = newList
+            savePlaylists()
+            updateLocalMatchCache(newList)
+        }
+        return changed
     }
 
     fun isFavorite(songId: String): Boolean {

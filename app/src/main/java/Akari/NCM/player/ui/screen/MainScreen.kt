@@ -23,6 +23,7 @@ import Akari.NCM.player.ui.component.AdaptiveButtonGroup
 import Akari.NCM.player.ui.component.AdaptiveButtonSpec
 import Akari.NCM.player.ui.component.AddToPlaylistDialog
 import Akari.NCM.player.ui.component.DownloadQualitySelectionDialog
+import Akari.NCM.player.ui.component.EmbedMetadataDialog
 import Akari.NCM.player.ui.component.ExpressiveButtonStyle
 import Akari.NCM.player.ui.component.PortraitPullDownDrawerOverlay
 import Akari.NCM.player.ui.component.PredictiveBackEasing
@@ -231,6 +232,7 @@ fun MainScreen(
     val localFolderManager = remember { LocalFolderManager(context, sessionManager, playlistManager, ncmApi) }
     val audioDownloadManager = remember { AudioDownloadManager(context, ncmApi, sessionManager, playlistManager) }
     var pendingDownloadSong by remember { mutableStateOf<PlayableMedia.Online?>(null) }
+    var mediaToEmbedMetadata by remember { mutableStateOf<PlayableMedia.LocalNcm?>(null) }
 
     LaunchedEffect(playlistManager) {
         playerEngine.localTrackMatcher = { online ->
@@ -1436,6 +1438,7 @@ fun MainScreen(
             val status = downloadableMedia?.let { activeDownloadTasks[it.id]?.status }
             status == DownloadStatus.QUEUED || status == DownloadStatus.DOWNLOADING
         }
+        val localEmbedCandidate = (targetActionMedia as? PlayableMedia.LocalNcm)?.takeIf { !it.isNcm }
         SongActionBottomSheet(
             media = targetActionMedia,
             currentPlaylist = actionPlaylistContext,
@@ -1444,6 +1447,8 @@ fun MainScreen(
             showDownloadAction = hasApi && downloadableMedia != null,
             isDownloaded = isAlreadyDownloaded,
             isDownloading = isCurrentlyDownloading,
+            showEmbedMetadataAction = hasApi && localEmbedCandidate != null,
+            hasEmbeddedMetadata = localEmbedCandidate?.hasEmbeddedNcmMetadata == true,
             onDismiss = {
                 actionMedia = null
                 actionPlaylistContext = null
@@ -1476,6 +1481,9 @@ fun MainScreen(
             },
             onDownloadClick = {
                 downloadableMedia?.let { pendingDownloadSong = it }
+            },
+            onEmbedMetadataClick = {
+                localEmbedCandidate?.let { mediaToEmbedMetadata = it }
             },
             onRemoveFromCurrentPlaylist = actionRemoveCallback
         )
@@ -1522,6 +1530,27 @@ fun MainScreen(
                 }
             },
             onDismiss = { pendingDownloadSong = null }
+        )
+    }
+
+    // 手动搜索并嵌入网易云元数据弹窗（支持为未嵌入或需重新匹配的本地歌曲写入 UID 与完整标签）
+    mediaToEmbedMetadata?.let { localTarget ->
+        EmbedMetadataDialog(
+            localMedia = localTarget,
+            ncmApi = ncmApi,
+            onDismiss = { mediaToEmbedMetadata = null },
+            onEmbedSuccess = { updatedLocal ->
+                mediaToEmbedMetadata = null
+                playlistManager.updateLocalTrackMetadata(updatedLocal.uri, updatedLocal)
+                selectedPlaylistForDetail = selectedPlaylistForDetail?.let { cur ->
+                    playlistManager.playlists.value.find { it.id == cur.id } ?: cur
+                }
+                Toast.makeText(
+                    context,
+                    "已嵌入网易云元数据 (UID: ${updatedLocal.id})",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
         )
     }
 

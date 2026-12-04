@@ -2107,6 +2107,27 @@ class AmePlayerEngine @Inject constructor(
                         if (sibling != null) {
                             finalCoverUrl = sibling.first.toString()
                             localCoverBytes = sibling.second
+                        } else if (currentMedia.hasEmbeddedNcmMetadata) {
+                            val coverDir = File(context.cacheDir, "covers")
+                            if (!coverDir.exists()) coverDir.mkdirs()
+                            val embeddedCacheFile = File(coverDir, "embedded_v2_${currentMedia.uri.hashCode()}.jpg")
+                            val embeddedBytes = LocalMediaMetadataHelper.extractEmbeddedCoverBytes(
+                                context = context,
+                                uri = Uri.parse(currentMedia.uri),
+                                isNcm = currentMedia.isNcm
+                            )
+                            val decodedEmbedded = embeddedBytes?.takeIf { it.isNotEmpty() }?.let {
+                                MediaMetadataHelper.decodeSafeBitmap(it)
+                            }
+                            if (embeddedBytes != null && decodedEmbedded != null) {
+                                localCoverBytes = embeddedBytes
+                                preDecodedBitmap = decodedEmbedded
+                                runCatching { embeddedCacheFile.writeBytes(embeddedBytes) }
+                                finalCoverUrl = "file://${embeddedCacheFile.absolutePath}"
+                            } else {
+                                finalCoverUrl = currentMedia.coverUrl
+                                localCoverBytes = null
+                            }
                         } else {
                             // 本地歌单无同名封面文件时显式清空封面（不使用 NCM 云端 albumPic 或内嵌封面）
                             finalCoverUrl = null

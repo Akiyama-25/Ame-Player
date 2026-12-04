@@ -4,6 +4,7 @@ import Akari.NCM.player.api.NcmApi
 import Akari.NCM.player.api.ResolvedSongUrl
 import Akari.NCM.player.core.AppLogger
 import Akari.NCM.player.core.AudioFormat
+import Akari.NCM.player.core.NcmArtistBrief
 import Akari.NCM.player.core.PlayableMedia
 import Akari.NCM.player.core.QualityLevel
 import android.content.ContentValues
@@ -62,6 +63,8 @@ data class DownloadedTrackRecord(
     val title: String,
     val artist: String,
     val album: String = "",
+    val albumId: Long = 0L,
+    val artistsList: List<NcmArtistBrief> = emptyList(),
     val coverUrl: String? = null,
     val durationMs: Long = 0L,
     val filePath: String,
@@ -75,6 +78,7 @@ data class DownloadedTrackRecord(
     val channels: Int = 2,
     val mimeType: String? = null,
     val fileSizeBytes: Long = 0L,
+    val hasEmbeddedNcmMetadata: Boolean = false,
     val downloadedAt: Long = System.currentTimeMillis()
 ) {
     fun toLocalPlayableMedia(): PlayableMedia.LocalNcm {
@@ -94,7 +98,10 @@ data class DownloadedTrackRecord(
             durationMs = durationMs,
             uri = uri,
             format = resolvedFormat,
-            isNcm = false
+            isNcm = false,
+            albumId = albumId,
+            artistsList = artistsList,
+            hasEmbeddedNcmMetadata = hasEmbeddedNcmMetadata
         )
     }
 }
@@ -116,6 +123,7 @@ class AudioDownloadManager(
     private val downloadsDirOverride: File? = null,
     private val isWifiConnectedProvider: (() -> Boolean)? = null,
     private val songUrlResolver: (suspend (PlayableMedia.Online, QualityLevel) -> ResolvedSongUrl?)? = null,
+    private val metadataEnricher: (suspend (PlayableMedia.Online) -> Pair<EmbeddedNcmMetadata, ByteArray?>)? = null,
     private val httpClient: OkHttpClient = defaultHttpClient(),
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 ) {
@@ -306,13 +314,39 @@ class AudioDownloadManager(
                 throw IOException("下载的音频文件为空")
             }
 
+            // 1.5 为下载的音频文件嵌入网易云歌曲 UID、歌词、歌手与 UID、专辑与 UID 及封面
+            val (embeddedMeta, coverBytes) = runCatching {
+                metadataEnricher?.invoke(song)
+                    ?: AudioMetadataEmbedder.fetchCompleteMetadataForSong(
+                        song = song,
+                        ncmApi = ncmApi,
+                        httpClient = httpClient,
+                        allowNetworkFetch = (songUrlResolver == null) && sessionManager.getApiBaseUrl().isNotBlank()
+                    )
+            }.getOrElse {
+                AudioMetadataEmbedder.fetchCompleteMetadataForSong(
+                    song = song,
+                    ncmApi = null,
+                    httpClient = httpClient,
+                    allowNetworkFetch = false
+                )
+            }
+            val embeddedOk = runCatching {
+                AudioMetadataEmbedder.embedMetadataIntoFile(
+                    file = tempFile,
+                    extension = ext,
+                    metadata = embeddedMeta,
+                    coverBytes = coverBytes
+                )
+            }.getOrDefault(false)
+
             val finalSizeBytes = tempFile.length()
             val formatEnum = if (ext.equals("flac", ignoreCase = true)) AudioFormat.FLAC else AudioFormat.MP3
             val inspected = LocalAudioFileInspector.inspectFile(
                 file = tempFile,
                 isNcm = false,
                 fallbackFormat = formatEnum,
-                knownDurationMs = song.durationMs
+                knownDurationMs = embeddedMeta.durationMs.takeIf { it > 0L } ?: song.durationMs
             )
 
             // 2. 删除同一 songId 的历史下载文件（若用户重新下载了不同音质）
@@ -330,11 +364,13 @@ class AudioDownloadManager(
 
             val record = DownloadedTrackRecord(
                 songId = song.id,
-                title = song.title,
-                artist = song.artist,
-                album = song.album,
-                coverUrl = song.coverUrl,
-                durationMs = song.durationMs,
+                title = embeddedMeta.title.ifBlank { song.title },
+                artist = embeddedMeta.artistDisplay.ifBlank { song.artist },
+                album = embeddedMeta.album.ifBlank { song.album },
+                albumId = embeddedMeta.albumId.takeIf { it > 0L } ?: song.albumId,
+                artistsList = embeddedMeta.artists.ifEmpty { song.artistsList },
+                coverUrl = embeddedMeta.coverUrl?.takeIf { it.isNotBlank() } ?: song.coverUrl,
+                durationMs = embeddedMeta.durationMs.takeIf { it > 0L } ?: song.durationMs,
                 filePath = savedTarget.filePath,
                 uri = savedTarget.uriString,
                 format = formatEnum.name,
@@ -346,6 +382,7 @@ class AudioDownloadManager(
                 channels = inspected?.channels?.takeIf { it > 0 } ?: 2,
                 mimeType = inspected?.mimeType ?: mimeType,
                 fileSizeBytes = finalSizeBytes,
+                hasEmbeddedNcmMetadata = embeddedOk,
                 downloadedAt = System.currentTimeMillis()
             )
 

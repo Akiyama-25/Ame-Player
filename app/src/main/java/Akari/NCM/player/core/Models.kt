@@ -19,7 +19,10 @@ sealed class PlayableMedia {
         override val durationMs: Long = 0L,
         val uri: String,  // content:// or file:// URI
         val format: AudioFormat = AudioFormat.MP3,
-        override val isNcm: Boolean = false  // true = needs NCM decryption
+        override val isNcm: Boolean = false,  // true = needs NCM decryption
+        val albumId: Long = 0L,
+        val artistsList: List<NcmArtistBrief> = emptyList(),
+        val hasEmbeddedNcmMetadata: Boolean = false
     ) : PlayableMedia()
 
     data class Online(
@@ -88,8 +91,12 @@ data class NcmArtistBrief(
 )
 
 fun PlayableMedia.extractArtistCandidates(): List<NcmArtistBrief> {
-    if (this is PlayableMedia.Online && artistsList.isNotEmpty()) {
-        return artistsList.filter { it.name.isNotBlank() }
+    val explicit = when (this) {
+        is PlayableMedia.Online -> artistsList
+        is PlayableMedia.LocalNcm -> artistsList
+    }
+    if (explicit.isNotEmpty()) {
+        return explicit.filter { it.name.isNotBlank() }
     }
     return artist.split('/', ',')
         .map { it.trim() }

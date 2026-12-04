@@ -14,6 +14,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.ManageSearch
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -38,11 +39,14 @@ fun SongActionBottomSheet(
     showDownloadAction: Boolean = false,
     isDownloaded: Boolean = false,
     isDownloading: Boolean = false,
+    showEmbedMetadataAction: Boolean = false,
+    hasEmbeddedMetadata: Boolean = false,
     onDismiss: () -> Unit,
     onPlayNext: () -> Unit,
     onToggleFavorite: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onDownloadClick: (() -> Unit)? = null,
+    onEmbedMetadataClick: (() -> Unit)? = null,
     onRemoveFromCurrentPlaylist: (() -> Unit)? = null
 ) {
     ModalBottomSheet(
@@ -51,131 +55,183 @@ fun SongActionBottomSheet(
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         dragHandle = { BottomSheetDefaults.DragHandle() }
     ) {
-        Column(
+        SongActionSheetContent(
+            media = media,
+            currentPlaylist = currentPlaylist,
+            isFavorite = isFavorite,
+            showFavoriteAction = showFavoriteAction,
+            showDownloadAction = showDownloadAction,
+            isDownloaded = isDownloaded,
+            isDownloading = isDownloading,
+            showEmbedMetadataAction = showEmbedMetadataAction,
+            hasEmbeddedMetadata = hasEmbeddedMetadata,
+            onDismiss = onDismiss,
+            onPlayNext = onPlayNext,
+            onToggleFavorite = onToggleFavorite,
+            onAddToPlaylist = onAddToPlaylist,
+            onDownloadClick = onDownloadClick,
+            onEmbedMetadataClick = onEmbedMetadataClick,
+            onRemoveFromCurrentPlaylist = onRemoveFromCurrentPlaylist
+        )
+    }
+}
+
+@Composable
+internal fun SongActionSheetContent(
+    media: PlayableMedia,
+    currentPlaylist: CustomPlaylist? = null,
+    isFavorite: Boolean,
+    showFavoriteAction: Boolean = true,
+    showDownloadAction: Boolean = false,
+    isDownloaded: Boolean = false,
+    isDownloading: Boolean = false,
+    showEmbedMetadataAction: Boolean = false,
+    hasEmbeddedMetadata: Boolean = false,
+    onDismiss: () -> Unit,
+    onPlayNext: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onAddToPlaylist: () -> Unit,
+    onDownloadClick: (() -> Unit)? = null,
+    onEmbedMetadataClick: (() -> Unit)? = null,
+    onRemoveFromCurrentPlaylist: (() -> Unit)? = null
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 24.dp)
+    ) {
+        // ── 歌曲 Header 卡片 ─────────────────────────────────────────
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 24.dp)
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            // ── 歌曲 Header 卡片 ─────────────────────────────────────────
-            Row(
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .size(54.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(54.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (!media.coverUrl.isNullOrBlank()) {
-                        AsyncImage(
-                            model = media.coverUrl,
-                            contentDescription = null,
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop
-                        )
-                    } else {
-                        Icon(
-                            painter = androidx.compose.ui.res.painterResource(id = Akari.NCM.player.R.drawable.ic_ame_status),
-                            contentDescription = null,
-                            modifier = Modifier.size(28.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "歌曲 : ${media.title}",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                if (!media.coverUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = media.coverUrl,
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
                     )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = media.artist.ifBlank { "未知歌手" } + if (media.album.isNotBlank()) " · ${media.album}" else "",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                } else {
+                    Icon(
+                        painter = androidx.compose.ui.res.painterResource(id = Akari.NCM.player.R.drawable.ic_ame_status),
+                        contentDescription = null,
+                        modifier = Modifier.size(28.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
-
-            HorizontalDivider(
-                modifier = Modifier.padding(vertical = 8.dp),
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-            )
-
-            SongActionItem(
-                icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                title = "下一首播放",
-                onClick = {
-                    onPlayNext()
-                    onDismiss()
-                }
-            )
-
-            if (showFavoriteAction) {
-                SongActionItem(
-                    icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                    iconTint = if (isFavorite) Color(0xFFE53935) else MaterialTheme.colorScheme.onSurface,
-                    title = if (isFavorite) "取消喜欢" else "添加喜欢",
-                    onClick = {
-                        onToggleFavorite()
-                        onDismiss()
-                    }
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "歌曲 : ${media.title}",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = media.artist.ifBlank { "未知歌手" } + if (media.album.isNotBlank()) " · ${media.album}" else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
+        }
 
-            SongActionItem(
-                icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                title = "收藏到歌单",
-                onClick = {
-                    onDismiss()
-                    onAddToPlaylist()
-                }
-            )
+        HorizontalDivider(
+            modifier = Modifier.padding(vertical = 8.dp),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+        )
 
-            if (showDownloadAction && onDownloadClick != null) {
-                SongActionItem(
-                    icon = if (isDownloaded) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
-                    iconTint = if (isDownloaded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                    title = when {
-                        isDownloading -> "正在下载音频..."
-                        isDownloaded -> "重新下载音频 (已下载)"
-                        else -> "下载音频"
-                    },
-                    enabled = !isDownloading,
-                    modifier = Modifier.testTag("song_action_download"),
-                    onClick = {
-                        onDismiss()
-                        onDownloadClick()
-                    }
-                )
+        SongActionItem(
+            icon = Icons.AutoMirrored.Rounded.QueueMusic,
+            title = "下一首播放",
+            onClick = {
+                onPlayNext()
+                onDismiss()
             }
+        )
 
-            val isFavoritePlaylist = currentPlaylist?.let {
-                it.name.contains("喜欢的音乐") || it.name.contains("My Favorite") || it.name.contains("红心歌单")
-            } ?: false
-            val isCanRemove = onRemoveFromCurrentPlaylist != null && !isFavoritePlaylist
-
+        if (showFavoriteAction) {
             SongActionItem(
-                icon = Icons.Rounded.DeleteOutline,
-                title = if (isFavoritePlaylist) "移出当前歌单 (在喜欢歌单中禁用)" else "移出当前歌单",
-                enabled = isCanRemove,
+                icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                iconTint = if (isFavorite) Color(0xFFE53935) else MaterialTheme.colorScheme.onSurface,
+                title = if (isFavorite) "取消喜欢" else "添加喜欢",
                 onClick = {
-                    if (isCanRemove) {
-                        onRemoveFromCurrentPlaylist?.invoke()
-                        onDismiss()
-                    }
+                    onToggleFavorite()
+                    onDismiss()
                 }
             )
         }
+
+        SongActionItem(
+            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+            title = "收藏到歌单",
+            onClick = {
+                onDismiss()
+                onAddToPlaylist()
+            }
+        )
+
+        if (showDownloadAction && onDownloadClick != null) {
+            SongActionItem(
+                icon = if (isDownloaded) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
+                iconTint = if (isDownloaded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                title = when {
+                    isDownloading -> "正在下载音频..."
+                    isDownloaded -> "重新下载音频 (已下载)"
+                    else -> "下载音频"
+                },
+                enabled = !isDownloading,
+                modifier = Modifier.testTag("song_action_download"),
+                onClick = {
+                    onDismiss()
+                    onDownloadClick()
+                }
+            )
+        }
+
+        if (showEmbedMetadataAction && onEmbedMetadataClick != null) {
+            SongActionItem(
+                icon = Icons.Rounded.ManageSearch,
+                iconTint = if (hasEmbeddedMetadata) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                title = if (hasEmbeddedMetadata) "重新匹配并嵌入网易云元数据" else "搜索并嵌入网易云元数据",
+                modifier = Modifier.testTag("song_action_embed_metadata"),
+                onClick = {
+                    onDismiss()
+                    onEmbedMetadataClick()
+                }
+            )
+        }
+
+        val isFavoritePlaylist = currentPlaylist?.let {
+            it.name.contains("喜欢的音乐") || it.name.contains("My Favorite") || it.name.contains("红心歌单")
+        } ?: false
+        val isCanRemove = onRemoveFromCurrentPlaylist != null && !isFavoritePlaylist
+
+        SongActionItem(
+            icon = Icons.Rounded.DeleteOutline,
+            title = if (isFavoritePlaylist) "移出当前歌单 (在喜欢歌单中禁用)" else "移出当前歌单",
+            enabled = isCanRemove,
+            onClick = {
+                if (isCanRemove) {
+                    onRemoveFromCurrentPlaylist?.invoke()
+                    onDismiss()
+                }
+            }
+        )
     }
 }
 

@@ -721,7 +721,11 @@ private fun PlayerMainContentView(
             val artistCandidates = remember(currentTrack) {
                 currentTrack?.extractArtistCandidates().orEmpty()
             }
-            val onlineAlbumId = (currentTrack as? PlayableMedia.Online)?.albumId ?: 0L
+            val onlineAlbumId = when (val track = currentTrack) {
+                is PlayableMedia.Online -> track.albumId
+                is PlayableMedia.LocalNcm -> track.albumId
+                null -> 0L
+            }
             val hasAlbum = !currentTrack?.album.isNullOrBlank()
             var showArtistSelector by remember(currentTrack?.id) { mutableStateOf(false) }
             var artistAnchorHeightPx by remember { mutableIntStateOf(0) }

@@ -50,7 +50,9 @@ class LyricsManager(
         }
 
         // === 分支 1：本地歌单播放 ===
-        // 仅通过文件名匹配本地同目录歌词文件（.ttml 优先，其次 .lrc），不查云端、不搜歌名
+        // 优先通过文件名匹配本地同目录歌词文件（.ttml 优先，其次 .lrc）；
+        // 若为已嵌入网易云元数据的本地曲目（hasEmbeddedNcmMetadata = true），则回退读取其内嵌歌词与翻译；
+        // 普通未嵌入本地文件仍严格保持仅匹配同目录文件，不读内嵌、不查云端。
         if (effectiveSource == PlaylistSourceType.LOCAL) {
             if (media is PlayableMedia.LocalNcm) {
                 val uri = Uri.parse(media.uri)
@@ -67,6 +69,13 @@ class LyricsManager(
                         return@withContext LyricResult(parsed, src)
                     }
                 }
+                if (media.hasEmbeddedNcmMetadata) {
+                    val embeddedMerged = loadEmbeddedLyricsWithTranslation(uri, media.isNcm)
+                    if (embeddedMerged.isNotEmpty()) {
+                        AppLogger.d("LyricsManager", "Local playlist loaded embedded NCM lyrics for ${media.title}")
+                        return@withContext LyricResult(embeddedMerged, LyricSource.EMBEDDED)
+                    }
+                }
             }
             return@withContext LyricResult(emptyList(), LyricSource.NONE)
         }
@@ -75,17 +84,10 @@ class LyricsManager(
         // 第 1 优先：若存在本地文件，优先读取本地文件自身内嵌歌词元数据
         if (media is PlayableMedia.LocalNcm) {
             val uri = Uri.parse(media.uri)
-            val embeddedRaw = LocalMediaMetadataHelper.extractEmbeddedLyrics(context, uri, media.isNcm)
-            if (!embeddedRaw.isNullOrBlank()) {
-                val parsed = if (embeddedRaw.contains("<tt", ignoreCase = true) && embeddedRaw.contains("<p", ignoreCase = true)) {
-                    TtmlLyricParser.parse(embeddedRaw)
-                } else {
-                    LrcParser.parse(embeddedRaw)
-                }
-                if (parsed.isNotEmpty()) {
-                    AppLogger.d("LyricsManager", "Cloud playlist loaded local embedded lyrics for ${media.title}")
-                    return@withContext LyricResult(parsed, LyricSource.EMBEDDED)
-                }
+            val embeddedMerged = loadEmbeddedLyricsWithTranslation(uri, media.isNcm)
+            if (embeddedMerged.isNotEmpty()) {
+                AppLogger.d("LyricsManager", "Cloud playlist loaded local embedded lyrics for ${media.title}")
+                return@withContext LyricResult(embeddedMerged, LyricSource.EMBEDDED)
             }
         }
 
@@ -146,5 +148,24 @@ class LyricsManager(
 
         // 不通过歌曲名搜索歌词，精确 ID 未命中直接返回无歌词
         LyricResult(emptyList(), LyricSource.NONE)
+    }
+
+    private fun loadEmbeddedLyricsWithTranslation(uri: Uri, isNcm: Boolean): List<LyricLine> {
+        val embeddedRaw = LocalMediaMetadataHelper.extractEmbeddedLyrics(context, uri, isNcm)
+            ?: return emptyList()
+        val parsed = if (embeddedRaw.contains("<tt", ignoreCase = true) && embeddedRaw.contains("<p", ignoreCase = true)) {
+            TtmlLyricParser.parse(embeddedRaw)
+        } else {
+            LrcParser.parse(embeddedRaw)
+        }
+        if (parsed.isEmpty()) return emptyList()
+        val embeddedTrans = AudioMetadataEmbedder.extractEmbeddedTranslatedLyrics(context, uri, isNcm)
+        if (!embeddedTrans.isNullOrBlank()) {
+            val transParsed = LrcParser.parse(embeddedTrans)
+            if (transParsed.isNotEmpty()) {
+                return LrcParser.mergeWithTranslation(parsed, transParsed)
+            }
+        }
+        return parsed
     }
 }
