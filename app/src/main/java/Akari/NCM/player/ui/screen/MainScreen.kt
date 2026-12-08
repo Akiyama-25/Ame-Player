@@ -930,7 +930,10 @@ fun MainScreen(
                                                                                     playlistManager.findLocalMatch(m) ?: m
                                                                                 } else m
                                                                             }
-                                                                            playerEngine.loadPlaylist(playableList, 0, detailPlaylistSourceType)
+                                                                            val startIndex = if (playerEngine.shuffleEnabled.value && playableList.size > 1) {
+                                                                                kotlin.random.Random.nextInt(playableList.size)
+                                                                            } else 0
+                                                                            playerEngine.loadPlaylist(playableList, startIndex, detailPlaylistSourceType)
                                                                             playerEngine.play()
                                                                         },
                                                                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)

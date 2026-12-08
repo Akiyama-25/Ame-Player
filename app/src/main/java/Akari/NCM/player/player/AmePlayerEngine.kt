@@ -2042,7 +2042,7 @@ class AmePlayerEngine @Inject constructor(
 
     private fun updateAudioOffloadPreferences(media: PlayableMedia? = _currentMedia.value) {
         val isHiResSampleRate = (exoPlayer.audioFormat?.sampleRate ?: 0) > 48_000
-        val isHighQualityOnline = media is PlayableMedia.Online && _currentQuality.value.lowercase() in setOf(
+        val isHighQualityOnline = media is PlayableMedia.Online && sessionManager.getEffectiveQualityLevel().value.lowercase() in setOf(
             "hires", "jyeffect", "sky", "jymaster", "dolby"
         )
         val allowOffload = !ThemePrefs.volumeNormalizationEnabled &&
