@@ -521,6 +521,45 @@ class LoudnessAudioProcessor : BaseAudioProcessor() {
         val c2 = s2Coeffs
         val useTier3LookAhead = tier3RingActiveForTrack && tier3RingFrames > 0
 
+        // 2. 静态锁定快路径：当无需流式分析、无前瞻环、增益已收敛且不会触及 -1.0 dBTP 真峰值天花板时，
+        // 跳过逐样本数组拷贝、when(encoding) 分发与 4x 过采样限幅器，显著降低后台听歌 CPU 功耗。
+        if (!shouldAnalyzeStream && !useTier3LookAhead && !rampActive && abs(targetGainDb - currentGainDb) < 1e-6) {
+            if (cachedGainDb.isNaN() || abs(currentGainDb - cachedGainDb) >= 1e-4) {
+                cachedGainDb = currentGainDb
+                cachedLinearGain = dbToLinear(currentGainDb)
+            }
+            val linearGain = cachedLinearGain
+            // 仅在用户关闭真峰值限幅时才跳过末端 4x True Peak Limiter，防止元数据 truePeak 偏低时漏控采样点间过冲
+            val limiterCanBypass = !peakLimitEnabled || limiterRingFrames <= 0
+
+            if (limiterCanBypass) {
+                if (abs(linearGain - 1.0f) < 1e-5f) {
+                    out.put(inputBuffer)
+                    out.flip()
+                    return
+                }
+                val sampleCount = frameCount * channels
+                when (encoding) {
+                    C.ENCODING_PCM_16BIT -> {
+                        for (s in 0 until sampleCount) {
+                            val scaled = (inputBuffer.short * linearGain).coerceIn(-32768.0f, 32767.0f)
+                            out.putShort(scaled.toInt().toShort())
+                        }
+                        out.flip()
+                        return
+                    }
+                    C.ENCODING_PCM_FLOAT -> {
+                        for (s in 0 until sampleCount) {
+                            val scaled = (inputBuffer.float * linearGain).coerceIn(-1.0f, 1.0f)
+                            out.putFloat(scaled)
+                        }
+                        out.flip()
+                        return
+                    }
+                }
+            }
+        }
+
         for (i in 0 until frameCount) {
             for (c in 0 until channels) {
                 channelScratch[c] = readSampleNormalized(inputBuffer, encoding)

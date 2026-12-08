@@ -678,7 +678,10 @@ fun SearchScreen(
                                                         val playableList = mixedResult.songs.map { m ->
                                                             playlistManager.findLocalMatch(m) ?: m
                                                         }
-                                                        playerController.loadPlaylist(playableList, 0, PlaylistSourceType.ONLINE)
+                                                        val startIndex = if (playerState.shuffleEnabled.value && playableList.size > 1) {
+                                                            kotlin.random.Random.nextInt(playableList.size)
+                                                        } else 0
+                                                        playerController.loadPlaylist(playableList, startIndex, PlaylistSourceType.ONLINE)
                                                         playerController.play()
                                                     },
                                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
@@ -797,7 +800,10 @@ fun SearchScreen(
                                                 val playableList = categorySongs.map { m ->
                                                     playlistManager.findLocalMatch(m) ?: m
                                                 }
-                                                playerController.loadPlaylist(playableList, 0, PlaylistSourceType.ONLINE)
+                                                val startIndex = if (playerState.shuffleEnabled.value && playableList.size > 1) {
+                                                    kotlin.random.Random.nextInt(playableList.size)
+                                                } else 0
+                                                playerController.loadPlaylist(playableList, startIndex, PlaylistSourceType.ONLINE)
                                                 playerController.play()
                                             },
                                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),

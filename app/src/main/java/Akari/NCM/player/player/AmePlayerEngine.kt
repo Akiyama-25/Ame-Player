@@ -99,6 +99,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.os.PowerManager
 import android.os.SystemClock
 import coil.imageLoader
 import coil.request.ImageRequest
@@ -719,13 +720,13 @@ class AmePlayerEngine @Inject constructor(
         val mediaSourceFactory = DefaultMediaSourceFactory(context, DefaultExtractorsFactory())
             .setDataSourceFactory(routingDataSourceFactory)
 
-        // Larger buffer for high-bitrate FLAC (96kHz stereo ≈ 3Mbps)
+        // Larger max buffer for high-bitrate FLAC (96kHz stereo ≈ 3Mbps), with fast startup thresholds
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 15_000,  // minBufferMs
                 50_000,  // maxBufferMs
-                5_000,   // bufferForPlaybackMs
-                10_000   // bufferForPlaybackAfterRebufferMs
+                1_800,   // bufferForPlaybackMs (fast track start & seek)
+                3_500    // bufferForPlaybackAfterRebufferMs
             )
             .build()
 
@@ -737,9 +738,15 @@ class AmePlayerEngine @Inject constructor(
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
 
-        // Audio offload disabled for maximum high-sample-rate stability (192kHz/384kHz)
+        // Dynamic audio offload: enabled for standard <=48kHz playback when software DSP & USB exclusive are inactive;
+        // disabled for Hi-Res (>48kHz), USB exclusive, or active loudness DSP to preserve stability & audio fidelity.
+        val initialOffloadMode = if (!ThemePrefs.volumeNormalizationEnabled && !isUsbBitPerfectActive()) {
+            TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
+        } else {
+            TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
+        }
         val offloadPrefs = TrackSelectionParameters.AudioOffloadPreferences.Builder()
-            .setAudioOffloadMode(TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED)
+            .setAudioOffloadMode(initialOffloadMode)
             .build()
         player.trackSelectionParameters = player.trackSelectionParameters
             .buildUpon()
@@ -981,7 +988,9 @@ class AmePlayerEngine @Inject constructor(
             _isPlaying.collectLatest { playing ->
                 if (!playing) return@collectLatest
                 var islandTickCounter = 0
+                val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
                 while (isActive) {
+                    val isInteractive = powerManager?.isInteractive != false
                     val pos = exoPlayer.currentPosition
                     _currentPositionMs.value = pos
                     val dur = exoPlayer.duration.takeIf { it != C.TIME_UNSET } ?: 0L
@@ -989,9 +998,11 @@ class AmePlayerEngine @Inject constructor(
                         _durationMs.value = dur
                     }
                     val currentMedia = _currentMedia.value
-                    val lyricChanged = updateCurrentLyricForPosition(pos)
+                    val needLyricTick = isInteractive || isLiveIslandEnabled
+                    val lyricChanged = if (needLyricTick) updateCurrentLyricForPosition(pos) else false
                     islandTickCounter++
-                    if (islandTickCounter % 3 == 0 &&
+                    if (isInteractive &&
+                        islandTickCounter % 3 == 0 &&
                         ThemePrefs.volumeNormalizationEnabled &&
                         !isUsbBitPerfectActive() &&
                         loudnessAudioProcessor.isRealtimeAgcRunning &&
@@ -1016,7 +1027,8 @@ class AmePlayerEngine @Inject constructor(
                         islandTickCounter = 0
                         syncIslandState()
                     }
-                    delay(100.milliseconds)
+                    // 熄屏且未启用实况通知时降频至 1.5s，减少后台主线程高频唤醒
+                    delay(if (isInteractive || isLiveIslandEnabled) 100.milliseconds else 1500.milliseconds)
                 }
             }
         }
@@ -1588,6 +1600,7 @@ class AmePlayerEngine @Inject constructor(
     }
 
     private fun applyLoudnessNormalization(media: PlayableMedia? = _currentMedia.value) {
+        updateAudioOffloadPreferences()
         val isEnabled = ThemePrefs.volumeNormalizationEnabled
         val targetLufs = ThemePrefs.effectiveTargetLoudnessLufs
         val peakLimitEnabled = ThemePrefs.loudnessPeakLimitEnabled
@@ -2027,9 +2040,38 @@ class AmePlayerEngine @Inject constructor(
         return changed
     }
 
+    private fun updateAudioOffloadPreferences(media: PlayableMedia? = _currentMedia.value) {
+        val isHiResSampleRate = (exoPlayer.audioFormat?.sampleRate ?: 0) > 48_000
+        val isHighQualityOnline = media is PlayableMedia.Online && sessionManager.getEffectiveQualityLevel().value.lowercase() in setOf(
+            "hires", "jyeffect", "sky", "jymaster", "dolby"
+        )
+        val allowOffload = !ThemePrefs.volumeNormalizationEnabled &&
+            !isUsbBitPerfectActive() &&
+            !isHiResSampleRate &&
+            !isHighQualityOnline
+        val targetMode = if (allowOffload) {
+            TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
+        } else {
+            TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
+        }
+        val currentMode = exoPlayer.trackSelectionParameters.audioOffloadPreferences.audioOffloadMode
+        if (currentMode != targetMode) {
+            val offloadPrefs = TrackSelectionParameters.AudioOffloadPreferences.Builder()
+                .setAudioOffloadMode(targetMode)
+                .build()
+            runCatching {
+                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                    .buildUpon()
+                    .setAudioOffloadPreferences(offloadPrefs)
+                    .build()
+            }
+        }
+    }
+
     private fun updateWakeModeForMedia(media: PlayableMedia?) {
         val targetWakeMode = if (media is PlayableMedia.Online) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL
         runCatching { exoPlayer.setWakeMode(targetWakeMode) }
+        updateAudioOffloadPreferences(media)
     }
 
     private fun onTrackChanged(currentMedia: PlayableMedia?) {

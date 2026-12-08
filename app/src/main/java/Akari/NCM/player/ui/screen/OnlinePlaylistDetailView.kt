@@ -449,7 +449,10 @@ fun OnlinePlaylistDetailView(
                     val playableList = searchFilteredTracks.map { onlineMedia ->
                         playlistManager.findLocalMatch(onlineMedia) ?: onlineMedia
                     }
-                    playerEngine.loadPlaylist(playableList, 0, PlaylistSourceType.ONLINE)
+                    val startIndex = if (playerEngine.shuffleEnabled.value && playableList.size > 1) {
+                        kotlin.random.Random.nextInt(playableList.size)
+                    } else 0
+                    playerEngine.loadPlaylist(playableList, startIndex, PlaylistSourceType.ONLINE)
                     playerEngine.play()
                 }
             },

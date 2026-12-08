@@ -418,12 +418,20 @@ fun PlayerBackgroundLayer(
                     .graphicsLayer { alpha = blurOverlayAlpha }
                     .testTag("player_blur_cover_overlay")
             ) {
+                val blurContext = LocalContext.current
+                val downsampledBlurModel = remember(effectiveCoverUrl, blurContext) {
+                    ImageRequest.Builder(blurContext)
+                        .data(effectiveCoverUrl)
+                        .size(96, 96)
+                        .crossfade(false)
+                        .build()
+                }
                 AsyncImage(
-                    model = effectiveCoverUrl,
+                    model = downsampledBlurModel,
                     contentDescription = null,
                     modifier = Modifier
                         .fillMaxSize()
-                        .blur(72.dp),
+                        .blur(20.dp),
                     contentScale = ContentScale.Crop,
                     alpha = 0.82f
                 )
