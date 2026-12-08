@@ -194,6 +194,13 @@ android {
             isReturnDefaultValues = true
             all {
                 it.maxHeapSize = "2048m"
+                // Use Google's Maven Central GCS mirror for Robolectric android-all-instrumented jars
+                // to avoid intermittent repo1.maven.org HTTP failures in GitHub Actions CI.
+                it.systemProperty("robolectric.dependency.repo.id", "gcs-maven-central")
+                it.systemProperty(
+                    "robolectric.dependency.repo.url",
+                    "https://maven-central.storage-download.googleapis.com/maven2"
+                )
             }
         }
     }
