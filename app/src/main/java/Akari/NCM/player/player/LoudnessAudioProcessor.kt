@@ -529,11 +529,8 @@ class LoudnessAudioProcessor : BaseAudioProcessor() {
                 cachedLinearGain = dbToLinear(currentGainDb)
             }
             val linearGain = cachedLinearGain
-            val ld = currentLoudnessData
-            val limiterCanBypass = !peakLimitEnabled ||
-                limiterRingFrames <= 0 ||
-                (ld != null && ld.truePeak > 0f && ld.truePeak * linearGain <= TRUE_PEAK_CEILING_LINEAR &&
-                    limiterGain >= 0.9999f && limiterFilledFrames == 0)
+            // 仅在用户关闭真峰值限幅时才跳过末端 4x True Peak Limiter，防止元数据 truePeak 偏低时漏控采样点间过冲
+            val limiterCanBypass = !peakLimitEnabled || limiterRingFrames <= 0
 
             if (limiterCanBypass) {
                 if (abs(linearGain - 1.0f) < 1e-5f) {
