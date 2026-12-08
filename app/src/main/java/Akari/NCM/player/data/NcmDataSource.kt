@@ -247,10 +247,14 @@ class NcmDataSource : DataSource {
         }
 
         // Utility: scan NCM metadata from URI (without decrypting audio)
-        fun scanMetadata(cr: ContentResolver, uri: Uri): Triple<NcmMetadata, AudioFormat, ByteArray?>? {
+        fun scanMetadata(
+            cr: ContentResolver,
+            uri: Uri,
+            readCover: Boolean = true
+        ): Triple<NcmMetadata, AudioFormat, ByteArray?>? {
             return try {
                 cr.openInputStream(uri)?.use { stream ->
-                    scanMetadataFromStream(stream)
+                    scanMetadataFromStream(stream, readCover = readCover)
                 }
             } catch (e: Exception) {
                 AppLogger.e("[AME_COVER_DEBUG]", "scanMetadata exception=${e.javaClass.simpleName}: ${e.message}", e)
@@ -258,7 +262,10 @@ class NcmDataSource : DataSource {
             }
         }
 
-        internal fun scanMetadataFromStream(stream: InputStream): Triple<NcmMetadata, AudioFormat, ByteArray?>? {
+        internal fun scanMetadataFromStream(
+            stream: InputStream,
+            readCover: Boolean = true
+        ): Triple<NcmMetadata, AudioFormat, ByteArray?>? {
             // Verify magic
             val magic = readBytesStatic(stream, 8)
             val expected = byteArrayOf(67, 84, 69, 78, 70, 68, 65, 77)
@@ -288,6 +295,10 @@ class NcmDataSource : DataSource {
             val format = if (metadata.format.equals("flac", ignoreCase = true)) {
                 AudioFormat.FLAC
             } else AudioFormat.MP3
+
+            if (!readCover) {
+                return Triple(metadata, format, null)
+            }
 
             // Extract embedded cover image:
             // NCM binary layout after meta block:

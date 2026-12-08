@@ -206,8 +206,10 @@ class IslandLiveNotificationManager(private val context: Context) {
         // Xiaomi HyperOS / MIUI 具备原生系统级 MediaSession 控制卡片，
         // 严禁在此类设备上发送重复的独立通知卡片，避免遮挡或多发实时通知；系统媒体控制完全由 AmePlaybackService 原生托管
         if (isXiaomiDevice) {
-            runCatching { NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID) }
-            isIslandActive = false
+            if (isIslandActive) {
+                runCatching { NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID) }
+                isIslandActive = false
+            }
             return
         }
 

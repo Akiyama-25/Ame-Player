@@ -68,7 +68,7 @@ object NcmFileScanner {
 
         if (contentResolver != null) {
             try {
-                val scanResult = NcmDataSource.scanMetadata(contentResolver, uri)
+                val scanResult = NcmDataSource.scanMetadata(contentResolver, uri, readCover = false)
                 if (scanResult != null) {
                     val meta = scanResult.first
                     if (meta.musicId > 0L) {

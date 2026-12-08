@@ -13,10 +13,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import java.io.BufferedWriter
 import java.io.File
 import java.io.FileOutputStream
 import java.io.FileWriter
 import java.text.SimpleDateFormat
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.Date
 import java.util.Locale
 import java.util.zip.ZipEntry
@@ -49,17 +52,26 @@ object AppLogger {
     private var logFile: File? = null
     private var crashHandlerInstalled = false
 
-    private val _currentLevel = MutableStateFlow(LogLevel.DEBUG)
+    private val defaultLogLevel: LogLevel
+        get() = if (BuildConfig.DEBUG) LogLevel.DEBUG else LogLevel.WARN
+
+    private val _currentLevel = MutableStateFlow(defaultLogLevel)
     val currentLevel: StateFlow<LogLevel> = _currentLevel.asStateFlow()
 
     private val _maxFileSizeKb = MutableStateFlow(DEFAULT_MAX_SIZE_KB)
     val maxFileSizeKb: StateFlow<Long> = _maxFileSizeKb.asStateFlow()
 
     private val timeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.getDefault())
+    private val pendingLines = ConcurrentLinkedQueue<String>()
+    private val drainScheduled = AtomicBoolean(false)
+    private var bufferedWriter: BufferedWriter? = null
+    private var bufferedFile: File? = null
+    private var currentFileBytes: Long = 0L
 
     fun init(context: Context) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val levelStr = prefs.getString(KEY_LOG_LEVEL, LogLevel.DEBUG.name) ?: LogLevel.DEBUG.name
+        val fallbackLevel = defaultLogLevel.name
+        val levelStr = prefs.getString(KEY_LOG_LEVEL, fallbackLevel) ?: fallbackLevel
         _currentLevel.value = LogLevel.fromString(levelStr)
         _maxFileSizeKb.value = prefs.getLong(KEY_MAX_FILE_SIZE_KB, DEFAULT_MAX_SIZE_KB)
 
@@ -82,10 +94,12 @@ object AppLogger {
     }
 
     fun flush() {
+        drainPendingLinesSync(forceFlush = true)
         runBlocking {
             val children = scope.coroutineContext[Job]?.children?.toList().orEmpty()
             children.forEach { it.join() }
         }
+        drainPendingLinesSync(forceFlush = true)
     }
 
     fun setLogLevel(context: Context, level: LogLevel) {
@@ -157,28 +171,79 @@ object AppLogger {
         } ?: ""
         val line = "[$timestamp] [${level.label}] [$tag]: $message$stackTrace\n"
 
-        scope.launch {
-            writeLogLine(line)
+        pendingLines.add(line)
+        val urgentFlush = level.priority >= LogLevel.ERROR.priority
+        if (drainScheduled.compareAndSet(false, true)) {
+            scope.launch {
+                try {
+                    drainPendingLinesSync(forceFlush = urgentFlush)
+                } finally {
+                    drainScheduled.set(false)
+                    if (pendingLines.isNotEmpty() && drainScheduled.compareAndSet(false, true)) {
+                        scope.launch {
+                            try {
+                                drainPendingLinesSync(forceFlush = true)
+                            } finally {
+                                drainScheduled.set(false)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
     @Synchronized
-    private fun writeLogLine(line: String) {
+    private fun closeWriterLocked() {
+        runCatching { bufferedWriter?.flush() }
+        runCatching { bufferedWriter?.close() }
+        bufferedWriter = null
+        bufferedFile = null
+    }
+
+    @Synchronized
+    private fun ensureWriterLocked(file: File): BufferedWriter {
+        if (bufferedWriter != null && bufferedFile == file && file.exists()) {
+            return bufferedWriter!!
+        }
+        closeWriterLocked()
+        if (!file.exists()) {
+            file.parentFile?.mkdirs()
+            file.createNewFile()
+        }
+        currentFileBytes = file.length()
+        val writer = BufferedWriter(FileWriter(file, true), 8192)
+        bufferedWriter = writer
+        bufferedFile = file
+        return writer
+    }
+
+    @Synchronized
+    private fun drainPendingLinesSync(forceFlush: Boolean) {
         val file = logFile ?: return
+        var wroteAny = false
         try {
-            if (!file.exists()) {
-                file.parentFile?.mkdirs()
-                file.createNewFile()
-            }
             val maxBytes = _maxFileSizeKb.value * 1024L
-            if (file.length() + line.toByteArray().size > maxBytes) {
-                rotateFile(file)
-            }
-            FileWriter(file, true).use { writer ->
+            while (true) {
+                val line = pendingLines.poll() ?: break
+                val lineBytes = line.toByteArray(Charsets.UTF_8).size
+                if (bufferedWriter == null || bufferedFile != file || !file.exists()) {
+                    ensureWriterLocked(file)
+                }
+                if (currentFileBytes + lineBytes > maxBytes) {
+                    rotateFile(file)
+                }
+                val writer = ensureWriterLocked(file)
                 writer.write(line)
+                currentFileBytes += lineBytes
+                wroteAny = true
+            }
+            if (wroteAny || forceFlush) {
+                bufferedWriter?.flush()
             }
         } catch (e: Exception) {
-            Log.e("AppLogger", "Failed to write log line: ${e.message}")
+            closeWriterLocked()
+            Log.e("AppLogger", "Failed to write log batch: ${e.message}")
         }
     }
 
@@ -192,12 +257,14 @@ object AppLogger {
 
     private fun rotateFile(file: File) {
         try {
+            closeWriterLocked()
             val oldBackup = File(file.parentFile, "app_log.1.txt")
             if (oldBackup.exists()) {
                 oldBackup.delete()
             }
             file.renameTo(oldBackup)
             file.createNewFile()
+            currentFileBytes = 0L
         } catch (e: Exception) {
             Log.e("AppLogger", "Failed to rotate log file: ${e.message}")
         }
@@ -232,6 +299,9 @@ object AppLogger {
     fun clearLogs() {
         flush()
         synchronized(this) {
+            closeWriterLocked()
+            pendingLines.clear()
+            currentFileBytes = 0L
             val dir = logDir ?: return
             dir.listFiles()?.forEach { it.delete() }
             logFile = File(dir, LOG_FILE_NAME)

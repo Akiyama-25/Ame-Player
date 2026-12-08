@@ -11,3 +11,7 @@ find_library(log-lib log)
 target_link_libraries(decent_usb_audio
     ${log-lib}
 )
+
+target_compile_options(decent_usb_audio PRIVATE
+    $<$<CONFIG:Release>:-O3>
+)

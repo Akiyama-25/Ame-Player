@@ -1810,14 +1810,16 @@ private fun PlayerCurrentLyricSection(
             )
         } else {
             val positionMs by playerState.currentPositionMs.collectAsState()
-            val smoothPositionMs by rememberSmoothPosition(
+            val smoothPositionState = rememberSmoothPosition(
                 positionMs = positionMs,
                 isPlaying = isPlaying,
                 durationMs = durationMs,
                 enabled = isPlaying && lyricResult.lines.isNotEmpty()
             )
-            val currentLineIndex = remember(lyricResult.lines, smoothPositionMs) {
-                lyricResult.lines.indexOfLast { it.timeMs <= smoothPositionMs }.let { if (it == -1) 0 else it }
+            val currentLineIndex by remember(lyricResult.lines) {
+                derivedStateOf {
+                    findActiveLyricLineIndex(lyricResult.lines, smoothPositionState.value)
+                }
             }
             val currentLyricLine = lyricResult.lines.getOrNull(currentLineIndex)
             if (currentLyricLine != null) {
@@ -1833,7 +1835,7 @@ private fun PlayerCurrentLyricSection(
                 ) {
                     WordByWordLyricView(
                         line = currentLyricLine,
-                        currentPositionMs = smoothPositionMs,
+                        positionProvider = { smoothPositionState.value },
                         fontSize = 22.sp,
                         lineHeight = 30.sp,
                         activeColor = palette.playedLyricColor,
@@ -1910,14 +1912,16 @@ private fun PlayerShortLandscapeLyricSection(
             )
         } else {
             val positionMs by playerState.currentPositionMs.collectAsState()
-            val smoothPositionMs by rememberSmoothPosition(
+            val smoothPositionState = rememberSmoothPosition(
                 positionMs = positionMs,
                 isPlaying = isPlaying,
                 durationMs = durationMs,
                 enabled = isPlaying && lyricResult.lines.isNotEmpty()
             )
-            val currentLineIndex = remember(lyricResult.lines, smoothPositionMs) {
-                lyricResult.lines.indexOfLast { it.timeMs <= smoothPositionMs }.let { if (it == -1) 0 else it }
+            val currentLineIndex by remember(lyricResult.lines) {
+                derivedStateOf {
+                    findActiveLyricLineIndex(lyricResult.lines, smoothPositionState.value)
+                }
             }
             val actualCurrent = maxOf(0, currentLineIndex)
             val start = maxOf(0, actualCurrent - (maxLinesCount - 1) / 2)
@@ -1949,7 +1953,7 @@ private fun PlayerShortLandscapeLyricSection(
                             } else 3600L
                             WordByWordLyricView(
                                 line = line,
-                                currentPositionMs = smoothPositionMs,
+                                positionProvider = { smoothPositionState.value },
                                 fontSize = 21.sp,
                                 lineHeight = 27.sp,
                                 activeColor = palette.playedLyricColor,
@@ -2000,27 +2004,48 @@ private fun PlayerLiveFullLyricsSection(
 ) {
     val hasLyrics = lyricResult.lines.isNotEmpty()
     val positionMs by playerState.currentPositionMs.collectAsState()
-    val smoothPositionMs by rememberSmoothPosition(
+    val smoothPositionState = rememberSmoothPosition(
         positionMs = positionMs,
         isPlaying = isPlaying,
         durationMs = durationMs,
         enabled = isPlaying && hasLyrics
     )
-    val currentLineIndex = remember(lyricResult.lines, smoothPositionMs) {
-        if (!hasLyrics) -1
-        else lyricResult.lines.indexOfLast { it.timeMs <= smoothPositionMs }.let { if (it == -1) 0 else it }
+    val currentLineIndex by remember(lyricResult.lines, hasLyrics) {
+        derivedStateOf {
+            if (!hasLyrics) -1 else findActiveLyricLineIndex(lyricResult.lines, smoothPositionState.value)
+        }
     }
     SaltFullLyricsView(
         modifier = modifier,
         lyricResult = lyricResult,
         currentIndex = currentLineIndex,
-        currentPositionMs = smoothPositionMs,
+        positionProvider = { smoothPositionState.value },
         showTranslation = showTranslation,
         palette = palette,
         listState = listState,
         onLyricClick = onLyricClick,
         onCollapseLyrics = onCollapseLyrics
     )
+}
+
+/**
+ * O(log N) 二分查找当前时间点对应的歌词行索引，避免每帧 O(N) 线性遍历。
+ */
+private fun findActiveLyricLineIndex(lines: List<Akari.NCM.player.core.LyricLine>, positionMs: Long): Int {
+    if (lines.isEmpty()) return -1
+    var low = 0
+    var high = lines.lastIndex
+    var ans = 0
+    while (low <= high) {
+        val mid = (low + high) ushr 1
+        if (lines[mid].timeMs <= positionMs) {
+            ans = mid
+            low = mid + 1
+        } else {
+            high = mid - 1
+        }
+    }
+    return ans
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2033,7 +2058,7 @@ private fun SaltFullLyricsView(
     modifier: Modifier = Modifier,
     lyricResult: LyricResult,
     currentIndex: Int,
-    currentPositionMs: Long,
+    positionProvider: () -> Long,
     showTranslation: Boolean,
     palette: PlayerExpressivePalette,
     listState: androidx.compose.foundation.lazy.LazyListState,
@@ -2203,7 +2228,7 @@ private fun SaltFullLyricsView(
 
                                         WordByWordLyricView(
                                             line = line,
-                                            currentPositionMs = currentPositionMs,
+                                            positionProvider = positionProvider,
                                             fontSize = 22.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             lineHeight = 30.sp,

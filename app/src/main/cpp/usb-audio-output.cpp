@@ -20,6 +20,7 @@
 #include <cstring>
 #include <new>
 #include <unistd.h>
+#include <poll.h>
 #include <time.h>
 #include <sys/ioctl.h>
 #include <linux/usbdevice_fs.h>
@@ -298,10 +299,13 @@ static int submitRingUrb(UsbAudioContext *ctx, const int *pktSizes, int numPacke
  */
 static int reapOldestUrb(UsbAudioContext *ctx, int timeoutMs) {
     struct usbdevfs_urb *c = nullptr;
+    struct timespec startTs{};
+    clock_gettime(CLOCK_MONOTONIC, &startTs);
+    const int64_t deadlineMs =
+        static_cast<int64_t>(startTs.tv_sec) * 1000LL + startTs.tv_nsec / 1000000LL + timeoutMs;
 
-    // Poll with 125µs interval matching USB high-speed microframe timing.
-    int iterations = timeoutMs * 8;  // 8 iterations per ms (125µs each)
-    for (int i = 0; i < iterations; i++) {
+    // Event-driven wait on usbdevfs POLLOUT instead of 8,000Hz usleep(125) busy-polling.
+    while (true) {
         int ret = ioctl(ctx->fd, USBDEVFS_REAPURBNDELAY, &c);
         if (ret == 0 && c != nullptr) {
             // Check if this is a feedback URB (not an audio URB)
@@ -319,9 +323,33 @@ static int reapOldestUrb(UsbAudioContext *ctx, int timeoutMs) {
             LOGE("reapOldestUrb: error errno=%d (%s)", errno, strerror(errno));
             return -1;
         }
-        usleep(125);  // 125µs = 1 USB microframe
+
+        struct timespec nowTs{};
+        clock_gettime(CLOCK_MONOTONIC, &nowTs);
+        const int64_t nowMs =
+            static_cast<int64_t>(nowTs.tv_sec) * 1000LL + nowTs.tv_nsec / 1000000LL;
+        const int remainingMs = static_cast<int>(deadlineMs - nowMs);
+        if (remainingMs <= 0) {
+            return -2;  // timeout
+        }
+
+        struct pollfd pfd{};
+        pfd.fd = ctx->fd;
+        pfd.events = POLLOUT;
+        const int pret = poll(&pfd, 1, remainingMs);
+        if (pret < 0) {
+            if (errno == EINTR) continue;
+            LOGE("reapOldestUrb: poll error errno=%d (%s)", errno, strerror(errno));
+            return -1;
+        }
+        if (pret == 0) {
+            return -2;  // timeout
+        }
+        if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+            LOGE("reapOldestUrb: poll device disconnected revents=0x%x", pfd.revents);
+            return -1;
+        }
     }
-    return -2;  // timeout
 }
 
 /**
