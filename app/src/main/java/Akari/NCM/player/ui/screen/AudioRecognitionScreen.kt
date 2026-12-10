@@ -164,7 +164,7 @@ fun AudioRecognitionScreen(
     // 待授权后自动触发的动作标志
     var pendingStartSource by remember { mutableStateOf<AudioRecognitionSource?>(null) }
 
-    // 麦克风权限状态（进入外录模式时主动申请，并在从系统设置返回后自动刷新）
+    // 麦克风权限状态（仅在触发识别或点击授权按钮时申请，并在从系统设置返回后自动刷新）
     var hasRecordAudioPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(
@@ -174,7 +174,6 @@ fun AudioRecognitionScreen(
         )
     }
     var micPermissionPermanentlyDenied by remember { mutableStateOf(false) }
-    var hasAutoRequestedMicPermission by remember { mutableStateOf(false) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, context) {
@@ -488,14 +487,12 @@ fun AudioRecognitionScreen(
             val activity = context.findActivity()
             val canAskAgain = activity != null &&
                 ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.RECORD_AUDIO)
-            if (next != null) {
-                if (!canAskAgain) {
-                    micPermissionPermanentlyDenied = true
-                    errorMessage = "麦克风权限已被拒绝，请前往系统设置开启录音权限后再使用环境音识曲"
-                    Toast.makeText(context, "请前往系统设置开启麦克风权限", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(context, "需要录音权限才能进行听歌识曲", Toast.LENGTH_SHORT).show()
-                }
+            if (!canAskAgain) {
+                micPermissionPermanentlyDenied = true
+                errorMessage = "麦克风权限已被拒绝，请前往系统设置开启录音权限后再使用环境音识曲"
+                Toast.makeText(context, "请前往系统设置开启麦克风权限", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "需要录音权限才能进行听歌识曲", Toast.LENGTH_SHORT).show()
             }
             return@rememberLauncherForActivityResult
         }
@@ -508,21 +505,15 @@ fun AudioRecognitionScreen(
         }
     }
 
-    // 进入或切换至「环境音（外录）」模式时，若尚未授权则主动弹出麦克风权限申请
+    // 切换模式时仅同步当前麦克风权限状态，不自动弹出系统权限申请弹窗
     LaunchedEffect(selectedSource) {
-        if (selectedSource == AudioRecognitionSource.MICROPHONE) {
-            val grantedNow = ContextCompat.checkSelfPermission(
+        if (selectedSource == AudioRecognitionSource.MICROPHONE ||
+            selectedSource == AudioRecognitionSource.INTERNAL_PLAYBACK
+        ) {
+            hasRecordAudioPermission = ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.RECORD_AUDIO
             ) == PackageManager.PERMISSION_GRANTED
-            hasRecordAudioPermission = grantedNow
-            if (!grantedNow && !hasAutoRequestedMicPermission) {
-                hasAutoRequestedMicPermission = true
-                pendingStartSource = null
-                runCatching {
-                    recordPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                }
-            }
         }
     }
 
@@ -946,7 +937,7 @@ fun AudioRecognitionScreen(
                                     if (micPermissionPermanentlyDenied) {
                                         openAppPermissionSettings()
                                     } else {
-                                        pendingStartSource = AudioRecognitionSource.MICROPHONE
+                                        pendingStartSource = null
                                         recordPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                     }
                                 },
