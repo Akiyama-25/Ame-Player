@@ -21,10 +21,13 @@ import Akari.NCM.player.data.recognition.MediaFileAudioDecoder
 import android.Manifest
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -75,7 +78,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -93,6 +100,12 @@ import kotlin.math.min
 import kotlin.math.roundToLong
 
 private enum class TrimDragTarget { NONE, START, END, WINDOW }
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 /**
  * 听歌识曲页面：
@@ -150,6 +163,51 @@ fun AudioRecognitionScreen(
 
     // 待授权后自动触发的动作标志
     var pendingStartSource by remember { mutableStateOf<AudioRecognitionSource?>(null) }
+
+    // 麦克风权限状态（进入外录模式时主动申请，并在从系统设置返回后自动刷新）
+    var hasRecordAudioPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var micPermissionPermanentlyDenied by remember { mutableStateOf(false) }
+    var hasAutoRequestedMicPermission by remember { mutableStateOf(false) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val grantedNow = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+                hasRecordAudioPermission = grantedNow
+                if (grantedNow) {
+                    micPermissionPermanentlyDenied = false
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    fun openAppPermissionSettings() {
+        runCatching {
+            val intent = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", context.packageName, null)
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }.onFailure { e ->
+            AppLogger.w("AME_AUDIO_MATCH", "Failed to open app settings: ${e.message}")
+            Toast.makeText(context, "请在系统设置中为本应用开启麦克风权限", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     fun stopPreviewPlayback() {
         previewPlayer?.let { player ->
@@ -425,14 +483,46 @@ fun AudioRecognitionScreen(
     ) { granted ->
         val next = pendingStartSource
         pendingStartSource = null
+        hasRecordAudioPermission = granted
         if (!granted) {
-            Toast.makeText(context, "需要录音权限才能进行听歌识曲", Toast.LENGTH_SHORT).show()
+            val activity = context.findActivity()
+            val canAskAgain = activity != null &&
+                ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.RECORD_AUDIO)
+            if (next != null) {
+                if (!canAskAgain) {
+                    micPermissionPermanentlyDenied = true
+                    errorMessage = "麦克风权限已被拒绝，请前往系统设置开启录音权限后再使用环境音识曲"
+                    Toast.makeText(context, "请前往系统设置开启麦克风权限", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "需要录音权限才能进行听歌识曲", Toast.LENGTH_SHORT).show()
+                }
+            }
             return@rememberLauncherForActivityResult
         }
+        micPermissionPermanentlyDenied = false
+        errorMessage = null
         when (next) {
             AudioRecognitionSource.MICROPHONE -> startMicrophoneRecognition()
             AudioRecognitionSource.INTERNAL_PLAYBACK -> launchInternalPlaybackConsent()
             else -> Unit
+        }
+    }
+
+    // 进入或切换至「环境音（外录）」模式时，若尚未授权则主动弹出麦克风权限申请
+    LaunchedEffect(selectedSource) {
+        if (selectedSource == AudioRecognitionSource.MICROPHONE) {
+            val grantedNow = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            hasRecordAudioPermission = grantedNow
+            if (!grantedNow && !hasAutoRequestedMicPermission) {
+                hasAutoRequestedMicPermission = true
+                pendingStartSource = null
+                runCatching {
+                    recordPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            }
         }
     }
 
@@ -445,8 +535,13 @@ fun AudioRecognitionScreen(
             context,
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
+        hasRecordAudioPermission = hasAudioPermission
 
         if (!hasAudioPermission) {
+            if (micPermissionPermanentlyDenied) {
+                openAppPermissionSettings()
+                return
+            }
             pendingStartSource = source
             recordPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         } else {
@@ -807,6 +902,58 @@ fun AudioRecognitionScreen(
                                 onRecognizeSegment = { recognizeTrimmedMedia() },
                                 onCancelRecognition = { stopActiveRecognition() }
                             )
+                        }
+                    }
+                }
+            }
+
+            // 环境音模式缺少麦克风权限时的快捷授权 / 去设置入口
+            if (selectedSource == AudioRecognitionSource.MICROPHONE && !hasRecordAudioPermission) {
+                item(key = "recognition_mic_permission_banner") {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("recognition_mic_permission_card"),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MicOff,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = if (micPermissionPermanentlyDenied) {
+                                    "麦克风权限已被拒绝，请前往系统设置开启"
+                                } else {
+                                    "环境音外录需要麦克风权限"
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            FilledTonalButton(
+                                onClick = {
+                                    if (micPermissionPermanentlyDenied) {
+                                        openAppPermissionSettings()
+                                    } else {
+                                        pendingStartSource = AudioRecognitionSource.MICROPHONE
+                                        recordPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text(if (micPermissionPermanentlyDenied) "去设置" else "去授权")
+                            }
                         }
                     }
                 }
