@@ -27,6 +27,9 @@ import javax.inject.Singleton
 private val JsonElement?.asJsonObjectOrNull: JsonObject?
     get() = this as? JsonObject
 
+private val JsonElement?.asJsonArrayOrNull: JsonArray?
+    get() = this as? JsonArray
+
 data class ResolvedSongUrl(
     val url: String,
     val gain: Float? = null,
@@ -2710,7 +2713,7 @@ data class NcmPlaylistDetailResult(
             val code = root["code"]?.jsonPrimitive?.intOrNull ?: httpStatus
             val msg = root["message"]?.jsonPrimitive?.contentOrNull
                 ?: root["msg"]?.jsonPrimitive?.contentOrNull
-            val resultArray = root["data"]?.asJsonObjectOrNull?.get("result")?.jsonArray
+            val resultArray = root["data"]?.asJsonObjectOrNull?.get("result")?.asJsonArrayOrNull
                 ?: emptyList()
             val matches = resultArray.mapNotNull { el ->
                 val obj = el.asJsonObjectOrNull ?: return@mapNotNull null
@@ -2749,7 +2752,7 @@ data class NcmPlaylistDetailResult(
         return try {
             val id = json["id"]?.jsonPrimitive?.longOrNull ?: return null
             val name = json["name"]?.jsonPrimitive?.contentOrNull ?: ""
-            val rawArtistsArray = json["ar"]?.jsonArray ?: json["artists"]?.jsonArray
+            val rawArtistsArray = json["ar"]?.asJsonArrayOrNull ?: json["artists"]?.asJsonArrayOrNull
             val artistsList = rawArtistsArray?.mapNotNull { el ->
                 val obj = el.asJsonObjectOrNull ?: return@mapNotNull null
                 val artistName = obj["name"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
@@ -2763,10 +2766,10 @@ data class NcmPlaylistDetailResult(
             val albumName = albumObj?.get("name")?.jsonPrimitive?.contentOrNull ?: ""
             val picUrl = albumObj?.get("picUrl")?.jsonPrimitive?.contentOrNull
 
-            val alias = json["alia"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull }?.firstOrNull { it.isNotBlank() }
-                ?: json["alias"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull }?.firstOrNull { it.isNotBlank() }
-            val transName = json["tns"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull }?.firstOrNull { it.isNotBlank() }
-                ?: json["transNames"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull }?.firstOrNull { it.isNotBlank() }
+            val alias = json["alia"]?.asJsonArrayOrNull?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }?.firstOrNull { it.isNotBlank() }
+                ?: json["alias"]?.asJsonArrayOrNull?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }?.firstOrNull { it.isNotBlank() }
+            val transName = json["tns"]?.asJsonArrayOrNull?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }?.firstOrNull { it.isNotBlank() }
+                ?: json["transNames"]?.asJsonArrayOrNull?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }?.firstOrNull { it.isNotBlank() }
 
             // 机会缓存歌曲详情中携带的分音质 vd（l/m/h/sq/hr），供 Tier 1 零额外请求复用
             val vds = HashMap<String, Double>(5)
@@ -2809,13 +2812,13 @@ data class NcmPlaylistDetailResult(
             val id = json["id"]?.jsonPrimitive?.longOrNull ?: return null
             val name = json["name"]?.jsonPrimitive?.contentOrNull ?: return null
             val artistName = json["artist"]?.asJsonObjectOrNull?.get("name")?.jsonPrimitive?.contentOrNull
-                ?: json["artists"]?.jsonArray?.firstOrNull()?.asJsonObjectOrNull?.get("name")?.jsonPrimitive?.contentOrNull
+                ?: json["artists"]?.asJsonArrayOrNull?.firstOrNull()?.asJsonObjectOrNull?.get("name")?.jsonPrimitive?.contentOrNull
                 ?: ""
             val picUrl = json["picUrl"]?.jsonPrimitive?.contentOrNull
             val size = json["size"]?.jsonPrimitive?.intOrNull ?: 0
             val publishTime = json["publishTime"]?.jsonPrimitive?.longOrNull ?: 0L
-            val transNames = json["transNames"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList()
-            val alias = json["alias"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList()
+            val transNames = json["transNames"]?.asJsonArrayOrNull?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList()
+            val alias = json["alias"]?.asJsonArrayOrNull?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList()
 
             NcmAlbum(
                 id = id,
@@ -2841,9 +2844,9 @@ data class NcmPlaylistDetailResult(
                 ?: json["img1v1Url"]?.jsonPrimitive?.contentOrNull
             val albumCount = json["albumSize"]?.jsonPrimitive?.intOrNull ?: 0
             val songCount = json["musicSize"]?.jsonPrimitive?.intOrNull ?: 0
-            val alias = json["alias"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList()
+            val alias = json["alias"]?.asJsonArrayOrNull?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList()
             val trans = json["trans"]?.jsonPrimitive?.contentOrNull
-                ?: json["transNames"]?.jsonArray?.firstOrNull()?.jsonPrimitive?.contentOrNull
+                ?: json["transNames"]?.asJsonArrayOrNull?.firstOrNull()?.let { (it as? JsonPrimitive)?.contentOrNull }
 
             NcmArtist(
                 id = id,

@@ -202,4 +202,30 @@ class AudioRecognitionUiTest {
         composeTestRule.onNodeWithText("αterlβus (2025 Remaster)", useUnmergedTree = true).assertExists()
         composeTestRule.onNodeWithText("Aoi", useUnmergedTree = true).assertExists()
     }
+
+    @Test
+    fun testParseAudioMatchResponse_handlesNullResultAndNullSongArraysSafely() {
+        val nullResultResp = ncmApi.parseAudioMatchResponse(
+            body = """{"code":200,"data":{"result":null}}""",
+            httpStatus = 200
+        )
+        assertEquals(200, nullResultResp.apiCode)
+        assertTrue(nullResultResp.matches.isEmpty())
+
+        val nullDataResp = ncmApi.parseAudioMatchResponse(
+            body = """{"code":200,"data":null}""",
+            httpStatus = 200
+        )
+        assertEquals(200, nullDataResp.apiCode)
+        assertTrue(nullDataResp.matches.isEmpty())
+
+        val nullSongFieldsResp = ncmApi.parseAudioMatchResponse(
+            body = """{"code":200,"data":{"result":[{"startTime":12000,"score":0.92,"song":{"id":123456,"name":"Apollo","ar":null,"artists":null,"al":{"id":1,"name":"Arcaea","picUrl":"http://example.com/a.jpg"},"alia":null,"tns":null}}]}}""",
+            httpStatus = 200
+        )
+        assertEquals(200, nullSongFieldsResp.apiCode)
+        assertEquals(1, nullSongFieldsResp.matches.size)
+        assertEquals("Apollo", nullSongFieldsResp.matches.first().song.title)
+        assertEquals("https://example.com/a.jpg", nullSongFieldsResp.matches.first().song.coverUrl)
+    }
 }
