@@ -847,21 +847,9 @@ fun SettingsScreen(
                                                         -23.0f -> "广电参考 (-23.0 LUFS)"
                                                         else -> "标准 (-14.0 LUFS)"
                                                     }
-                                                    val offsetTag = when {
-                                                        loudnessOffsetMode == LoudnessOffsetMode.VOLUME_PERCENT &&
-                                                            loudnessOffsetPercent != ThemePrefs.LOUDNESS_OFFSET_PERCENT_DEFAULT ->
-                                                            " · 偏移 ${loudnessOffsetPercent}%"
-                                                        loudnessOffsetMode == LoudnessOffsetMode.TARGET_DB &&
-                                                            loudnessOffsetTenthsDb != ThemePrefs.LOUDNESS_OFFSET_TENTHS_DB_DEFAULT -> {
-                                                            val db = loudnessOffsetTenthsDb / 10.0f
-                                                            val sign = if (db > 0f) "+" else ""
-                                                            " · 偏移 ${sign}${String.format(java.util.Locale.US, "%.1f", db)} dB"
-                                                        }
-                                                        else -> ""
-                                                    }
                                                     val negTag = if (loudnessNegativeGainOnly) " · 仅降不升" else ""
                                                     Text(
-                                                        text = if (volumeNormalizationEnabled) "已启用 · $targetDesc$offsetTag$negTag · -1.0 dBTP 限幅"
+                                                        text = if (volumeNormalizationEnabled) "已启用 · $targetDesc$negTag · -1.0 dBTP 限幅"
                                                         else "云端元数据 + 11×3s 稀疏抽样 + 实时前瞻 AGC 三级响度均衡，自动拉平曲目音量差异",
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant

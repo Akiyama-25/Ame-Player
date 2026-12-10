@@ -404,27 +404,53 @@ fun LogScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(bottom = 12.dp)
                     )
-                    presets.chunked(3).forEach { rowPresets ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            rowPresets.forEach { size ->
-                                val isSelected = selectedSizeKb == size
-                                FilterChip(
-                                    selected = isSelected,
-                                    onClick = { selectedSizeKb = size },
-                                    label = {
-                                        Text(
-                                            if (size == 1024L) "1 MB (默认)" else if (size >= 1024L) "${size / 1024} MB" else "$size KB",
-                                            fontSize = 11.sp
-                                        )
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                )
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        presets.forEach { size ->
+                            val isSelected = selectedSizeKb == size
+                            val label = when {
+                                size == 1024L -> "1 MB（默认）"
+                                size >= 1024L -> "${size / 1024} MB"
+                                else -> "$size KB"
+                            }
+                            Surface(
+                                onClick = { selectedSizeKb = size },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RadioButton(
+                                        selected = isSelected,
+                                        onClick = { selectedSizeKb = size }
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
                         }
-                        Spacer(modifier = Modifier.height(6.dp))
                     }
                 }
             },
