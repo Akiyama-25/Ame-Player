@@ -652,7 +652,7 @@ fun PlayerScreen(
 }
 
 @SuppressLint("DefaultLocale")
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 private fun PlayerMainContentView(
     playerState: PlayerState,
