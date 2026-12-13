@@ -367,7 +367,10 @@ class QueueQuickFunctionsAndUsbStateUiTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("quick_functions_sheet", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithTag("quick_submenu_playback_status", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithText("音量均衡状态 (EBU R128)", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(0, composeTestRule.onAllNodesWithText("音量均衡状态 (EBU R128)", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(0, composeTestRule.onAllNodesWithText("未来队列预计算", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(0, composeTestRule.onAllNodesWithText("BS.1770 全曲锁定", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(0, composeTestRule.onAllNodesWithText("收起菜单", useUnmergedTree = true).fetchSemanticsNodes().size)
 
         // 3. 点击「独占 USB 通道」：切换到 USB 独占二级菜单，抽屉保持打开
         composeTestRule.onNodeWithTag("quick_card_usb_exclusive").performScrollTo().performClick()

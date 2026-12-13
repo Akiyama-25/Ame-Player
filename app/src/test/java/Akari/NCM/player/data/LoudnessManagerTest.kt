@@ -6,9 +6,14 @@ import Akari.NCM.player.core.loudness.LoudnessData
 import Akari.NCM.player.core.loudness.LoudnessSource
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -27,6 +32,9 @@ class LoudnessManagerTest {
         context = ApplicationProvider.getApplicationContext()
         context.getSharedPreferences("ame_loudness_cache", Context.MODE_PRIVATE)
             .edit().clear().commit()
+        context.getSharedPreferences("ame_theme_prefs", Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        ThemePrefs.init(context)
         context.deleteDatabase("ame_loudness_cache.db")
         val sessionManager = UserSessionManager(context)
         val ncmApi = NcmApi(sessionManager)
@@ -257,4 +265,225 @@ class LoudnessManagerTest {
         assertEquals(-9.6f, afterFinal.integratedLufs, 0.01f)
         assertEquals(LoudnessSource.BS1770_SCAN, afterFinal.source)
     }
+
+    @Test
+    fun `ThemePrefs预加载数量默认3首并严格钳制在0到20且持久化生效`() {
+        assertEquals(ThemePrefs.LOUDNESS_PREFETCH_COUNT_DEFAULT, ThemePrefs.loudnessPrefetchCount)
+        assertEquals(3, ThemePrefs.loudnessPrefetchCount)
+        assertEquals(3, ThemePrefs.loudnessPrefetchCountFlow.value)
+
+        // 低于 0 自动钳制为 0（禁用）
+        ThemePrefs.loudnessPrefetchCount = -5
+        assertEquals(0, ThemePrefs.loudnessPrefetchCount)
+        assertEquals(0, ThemePrefs.loudnessPrefetchCountFlow.value)
+
+        // 高于 20 自动钳制为 20
+        ThemePrefs.loudnessPrefetchCount = 42
+        assertEquals(20, ThemePrefs.loudnessPrefetchCount)
+        assertEquals(20, ThemePrefs.loudnessPrefetchCountFlow.value)
+
+        // 合法值 12 持久化并在重新 init 后保持不变
+        ThemePrefs.loudnessPrefetchCount = 12
+        ThemePrefs.init(context)
+        assertEquals(12, ThemePrefs.loudnessPrefetchCount)
+        assertEquals(12, ThemePrefs.loudnessPrefetchCountFlow.value)
+
+        // 若持久化文件中写入越界值，读取时同样钳制到 0..20
+        context.getSharedPreferences("ame_theme_prefs", Context.MODE_PRIVATE)
+            .edit().putInt("loudness_prefetch_count", 99).commit()
+        ThemePrefs.init(context)
+        assertEquals(20, ThemePrefs.loudnessPrefetchCount)
+        assertEquals(20, ThemePrefs.loudnessPrefetchCountFlow.value)
+
+        context.getSharedPreferences("ame_theme_prefs", Context.MODE_PRIVATE)
+            .edit().putInt("loudness_prefetch_count", -3).commit()
+        ThemePrefs.init(context)
+        assertEquals(0, ThemePrefs.loudnessPrefetchCount)
+        assertEquals(0, ThemePrefs.loudnessPrefetchCountFlow.value)
+    }
+
+    @Test
+    fun `LoudnessManager预加载数量为0时完全禁用且清空预加载状态`() = runBlocking {
+        val queue = (1..10).map { i ->
+            PlayableMedia.Online(
+                id = "disabled_track_$i",
+                title = "Track $i",
+                artist = "Artist",
+                album = "Album",
+                durationMs = 180_000L
+            )
+        }
+        // 先跑一次预加载填充状态
+        ThemePrefs.loudnessPrefetchCount = 3
+        val initialJob = loudnessManager.prefetchUpcomingTracks(
+            scope = this,
+            upcomingTracks = queue,
+            normalizationEnabled = true,
+            prefetchCount = 3,
+            dispatcher = Dispatchers.Unconfined,
+            interTrackDelayMs = 0L
+        ) {
+            LoudnessData(-12.0f, 0.9f, LoudnessSource.NETEASE_ONLINE)
+        }
+        assertNotNull(initialJob)
+        initialJob!!.join()
+        assertEquals(3, loudnessManager.prefetchStatus.value.prefetchedCount)
+        assertEquals(3, loudnessManager.prefetchStatus.value.totalCount)
+        assertEquals(3, loudnessManager.prefetchStatus.value.maxCount)
+        assertTrue(loudnessManager.prefetchStatus.value.isEnabled)
+
+        // 设置为 0（禁用）：不启动任何后台协程、不触发任何单曲预加载、并清空状态
+        ThemePrefs.loudnessPrefetchCount = 0
+        assertEquals(0, loudnessManager.resolvePrefetchLimit())
+        assertTrue(loudnessManager.selectTracksForPrefetch(queue).isEmpty())
+
+        var invokedCount = 0
+        val statusUpdates = mutableListOf<LoudnessPrefetchStatus>()
+        val disabledJob = loudnessManager.prefetchUpcomingTracks(
+            scope = this,
+            upcomingTracks = queue,
+            normalizationEnabled = true,
+            prefetchCount = ThemePrefs.loudnessPrefetchCount,
+            dispatcher = Dispatchers.Unconfined,
+            interTrackDelayMs = 0L,
+            onStatusUpdated = { statusUpdates.add(it) }
+        ) {
+            invokedCount++
+            LoudnessData(-10.0f, 0.95f, LoudnessSource.NETEASE_ONLINE)
+        }
+
+        assertNull(disabledJob)
+        assertEquals(0, invokedCount)
+        assertEquals(1, statusUpdates.size)
+        val status = loudnessManager.prefetchStatus.value
+        assertFalse(status.isEnabled)
+        assertFalse(status.isPrefetching)
+        assertEquals(0, status.maxCount)
+        assertEquals(0, status.prefetchedCount)
+        assertEquals(0, status.totalCount)
+        assertNull(status.upcomingAverageLufs)
+    }
+
+    @Test
+    fun `LoudnessManager支持自定义预加载数量并在超过20首时上限钳制为20首`() = runBlocking {
+        val queue = (1..25).map { i ->
+            PlayableMedia.Online(
+                id = "custom_track_$i",
+                title = "Track $i",
+                artist = "Artist",
+                album = "Album",
+                durationMs = 200_000L
+            )
+        }
+
+        // 1. 自定义为 7 首
+        val fetchedIds7 = mutableListOf<String>()
+        val job7 = loudnessManager.prefetchUpcomingTracks(
+            scope = this,
+            upcomingTracks = queue,
+            normalizationEnabled = true,
+            prefetchCount = 7,
+            dispatcher = Dispatchers.Unconfined,
+            interTrackDelayMs = 0L
+        ) { track ->
+            fetchedIds7.add(track.id)
+            LoudnessData(-10.0f, 0.92f, LoudnessSource.NETEASE_ONLINE)
+        }
+        assertNotNull(job7)
+        job7!!.join()
+        assertEquals((1..7).map { "custom_track_$it" }, fetchedIds7)
+        val status7 = loudnessManager.prefetchStatus.value
+        assertTrue(status7.isEnabled)
+        assertFalse(status7.isPrefetching)
+        assertEquals(7, status7.maxCount)
+        assertEquals(7, status7.totalCount)
+        assertEquals(7, status7.prefetchedCount)
+        assertEquals(-10.0f, status7.upcomingAverageLufs!!, 0.01f)
+
+        // 2. 请求 30 首（超过上限 20）-> 仅预加载前 20 首
+        val fetchedIds20 = mutableListOf<String>()
+        val job20 = loudnessManager.prefetchUpcomingTracks(
+            scope = this,
+            upcomingTracks = queue,
+            normalizationEnabled = true,
+            prefetchCount = 30,
+            dispatcher = Dispatchers.Unconfined,
+            interTrackDelayMs = 0L
+        ) { track ->
+            fetchedIds20.add(track.id)
+            LoudnessData(-14.0f, 0.90f, LoudnessSource.NETEASE_ONLINE)
+        }
+        assertNotNull(job20)
+        job20!!.join()
+        assertEquals(20, fetchedIds20.size)
+        assertEquals((1..20).map { "custom_track_$it" }, fetchedIds20)
+        val status20 = loudnessManager.prefetchStatus.value
+        assertTrue(status20.isEnabled)
+        assertFalse(status20.isPrefetching)
+        assertEquals(20, status20.maxCount)
+        assertEquals(20, status20.totalCount)
+        assertEquals(20, status20.prefetchedCount)
+        assertNotNull(status20.upcomingAverageLufs)
+    }
+
+    @Test
+    fun `预加载进行中切换为禁用0首时立即取消旧任务并保持状态清空`() = runBlocking {
+        val queue = (1..10).map { i ->
+            PlayableMedia.Online(
+                id = "cancel_track_$i",
+                title = "Cancel Track $i",
+                artist = "Artist",
+                album = "Album",
+                durationMs = 180_000L
+            )
+        }
+
+        val firstTrackEntered = CompletableDeferred<Unit>()
+        val releaseFirstTrack = CompletableDeferred<Unit>()
+        val fetchedIds = mutableListOf<String>()
+
+        val runningJob = loudnessManager.prefetchUpcomingTracks(
+            scope = this,
+            upcomingTracks = queue,
+            normalizationEnabled = true,
+            prefetchCount = 10,
+            dispatcher = Dispatchers.Default,
+            interTrackDelayMs = 0L
+        ) { track ->
+            fetchedIds.add(track.id)
+            if (track.id == "cancel_track_1") {
+                firstTrackEntered.complete(Unit)
+                releaseFirstTrack.await()
+            }
+            LoudnessData(-11.0f, 0.95f, LoudnessSource.NETEASE_ONLINE)
+        }
+        assertNotNull(runningJob)
+        firstTrackEntered.await()
+
+        // 切到 0（禁用）-> 应立刻取消 runningJob，并且不继续抓取后续曲目
+        val disabledJob = loudnessManager.prefetchUpcomingTracks(
+            scope = this,
+            upcomingTracks = queue,
+            normalizationEnabled = true,
+            prefetchCount = 0,
+            dispatcher = Dispatchers.Default,
+            interTrackDelayMs = 0L
+        ) {
+            LoudnessData(-11.0f, 0.95f, LoudnessSource.NETEASE_ONLINE)
+        }
+        assertNull(disabledJob)
+        releaseFirstTrack.complete(Unit)
+        runningJob!!.join()
+
+        assertTrue(runningJob.isCancelled)
+        assertEquals(listOf("cancel_track_1"), fetchedIds)
+        val finalStatus = loudnessManager.prefetchStatus.value
+        assertFalse(finalStatus.isEnabled)
+        assertFalse(finalStatus.isPrefetching)
+        assertEquals(0, finalStatus.maxCount)
+        assertEquals(0, finalStatus.prefetchedCount)
+        assertEquals(0, finalStatus.totalCount)
+        assertNull(finalStatus.upcomingAverageLufs)
+    }
 }
+

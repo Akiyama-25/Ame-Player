@@ -159,7 +159,6 @@ class AmePlayerEngine @Inject constructor(
 
     companion object {
         private const val INTER_TRACK_GAP_MS = 1000L
-        private const val UPCOMING_PREFETCH_COUNT = 3
 
         /**
          * 兼容历史持久化队列：旧版 MainScreen 曾将已同步的网易云歌单保存为 LOCAL。
@@ -1139,6 +1138,18 @@ class AmePlayerEngine @Inject constructor(
             }
         }
 
+        // Observe loudness prefetch count / normalization toggle so changes take effect immediately
+        scope.launch {
+            kotlinx.coroutines.flow.combine(
+                ThemePrefs.volumeNormalizationFlow,
+                ThemePrefs.loudnessPrefetchCountFlow
+            ) { enabled, count ->
+                enabled to count
+            }.drop(1).collect {
+                prefetchUpcomingTracksLoudness()
+            }
+        }
+
         loudnessAudioProcessor.onPreviewLoudnessMeasured = { mediaId, previewData ->
             val details = resolvedDetailsCache[mediaId]
             val platform = if (mediaMap[mediaId] is PlayableMedia.LocalNcm) {
@@ -1768,11 +1779,12 @@ class AmePlayerEngine @Inject constructor(
     }
 
     /**
-     * 提取未来最多 3 首待播曲目（兼容顺序、列表循环与随机播放）
+     * 提取未来最多 [count] 首待播曲目（兼容顺序、列表循环与随机播放）；count <= 0 时返回空列表。
      */
-    private fun getUpcomingTracks(count: Int = UPCOMING_PREFETCH_COUNT): List<PlayableMedia> {
+    private fun getUpcomingTracks(count: Int = ThemePrefs.loudnessPrefetchCount): List<PlayableMedia> {
+        val safeCount = loudnessManager.resolvePrefetchLimit(count)
         val list = _playlist.value
-        if (list.size <= 1) return emptyList()
+        if (safeCount <= 0 || list.size <= 1) return emptyList()
 
         val result = mutableListOf<PlayableMedia>()
         val seenIds = HashSet<String>()
@@ -1783,7 +1795,7 @@ class AmePlayerEngine @Inject constructor(
             var idx = exoPlayer.currentMediaItemIndex
             val repeat = exoPlayer.repeatMode
             val shuffle = exoPlayer.shuffleModeEnabled
-            for (step in 0 until count) {
+            for (step in 0 until safeCount) {
                 val nextIdx = timeline.getNextWindowIndex(idx, repeat, shuffle)
                 if (nextIdx == C.INDEX_UNSET || nextIdx == exoPlayer.currentMediaItemIndex) break
                 val mediaId = exoPlayer.getMediaItemAt(nextIdx).mediaId
@@ -1797,7 +1809,7 @@ class AmePlayerEngine @Inject constructor(
 
         if (result.isEmpty()) {
             val curIdx = _currentIndex.value
-            for (offset in 1..count) {
+            for (offset in 1..safeCount) {
                 val nextIdx = curIdx + offset
                 val media = if (nextIdx < list.size) {
                     list[nextIdx]
@@ -1815,104 +1827,98 @@ class AmePlayerEngine @Inject constructor(
     }
 
     /**
-     * 后台预获取并预计算未来 3 首歌曲（含非本地在线曲目）的响度与平均响度基准（提前写入 P0 SQLite 缓存）
+     * 按配置（0..20 首，0 表示禁用）在后台预获取并预计算未来待播歌曲的响度与平均响度基准（提前写入 P0 SQLite 缓存）
      */
     private fun prefetchUpcomingTracksLoudness() {
-        val upcoming = getUpcomingTracks(UPCOMING_PREFETCH_COUNT)
-        val (initialAvg, initialReady) = loudnessManager.computeUpcomingAverageLoudness(upcoming)
-        upcomingAverageLufs = initialAvg
-        upcomingPrefetchedCount = initialReady
-        upcomingPrefetchedTotalCount = upcoming.size
-        _loudnessState.value = _loudnessState.value.copy(
-            upcomingAverageLufs = initialAvg,
-            prefetchedCount = initialReady,
-            prefetchedTotalCount = upcoming.size
-        )
+        val prefetchCount = loudnessManager.resolvePrefetchLimit(ThemePrefs.loudnessPrefetchCount)
+        val normalizationEnabled = ThemePrefs.volumeNormalizationEnabled
+        val upcoming = if (normalizationEnabled && prefetchCount > 0) {
+            getUpcomingTracks(prefetchCount)
+        } else {
+            emptyList()
+        }
 
-        prefetchLoudnessJob?.cancel()
-        if (upcoming.isEmpty()) return
-
-        prefetchLoudnessJob = scope.launch(Dispatchers.IO) {
-            for (track in upcoming) {
-                if (!isActive) break
-                val cachedDetails = resolvedDetailsCache[track.id]
-                val trackSourceType = effectiveSourceTypeFor(track)
-                val qLevel = if (track is PlayableMedia.LocalNcm) "local" else cachedDetails?.level.orEmpty()
-                val fileSig = if (track is PlayableMedia.LocalNcm) resolveLocalFileSignature(track) else cachedDetails?.fileSignature.orEmpty()
-                var resolved = loudnessManager.getLoudness(
-                    media = track,
-                    qualityLevel = qLevel,
-                    fileSignature = fileSig,
-                    sourceType = trackSourceType
-                )
-
-                if (track is PlayableMedia.Online) {
-                    val needUrl = resolvedUrlCache[track.id].isNullOrBlank()
-                    if (needUrl || resolved == null) {
-                        val details = resolveOnlineSongDetails(track)
-                        if (details != null) {
-                            val cloudLoudness = loudnessManager.registerOnlineLoudness(
-                                songId = track.id,
-                                gainDb = details.gain,
-                                peak = details.peak,
-                                vdDb = details.vdDb,
-                                isFreeTrial = details.isFreeTrial,
-                                qualityLevel = details.level.orEmpty(),
-                                fileSignature = details.fileSignature
-                            )
-                            if (cloudLoudness != null) {
-                                resolved = cloudLoudness
-                            } else if (resolved == null) {
-                                val sparse = Akari.NCM.player.core.loudness.TrackLoudnessScanner.scanTrackSparse11x3s(
-                                    context = context,
-                                    dataSource = details.url
-                                )?.loudnessData
-                                if (sparse != null && isActive) {
-                                    loudnessManager.saveLoudness(
-                                        mediaId = track.id,
-                                        data = sparse,
-                                        sourcePlatform = LoudnessManager.PLATFORM_NETEASE,
-                                        qualityLevel = details.level.orEmpty(),
-                                        fileSignature = details.fileSignature
-                                    )
-                                    resolved = sparse
-                                }
-                            }
-                        }
-                    }
-                } else if (track is PlayableMedia.LocalNcm && resolved == null) {
-                    val sparse = Akari.NCM.player.core.loudness.TrackLoudnessScanner.scanTrackSparse11x3s(
-                        context = context,
-                        dataSource = track.uri
-                    )?.loudnessData
-                    if (sparse != null && isActive) {
-                        loudnessManager.saveLoudness(
-                            mediaId = track.id,
-                            data = sparse,
-                            sourcePlatform = LoudnessManager.PLATFORM_LOCAL,
-                            qualityLevel = "local",
-                            fileSignature = resolveLocalFileSignature(track)
-                        )
-                        resolved = sparse
-                    }
-                }
-
-                val (avg, readyCount) = loudnessManager.computeUpcomingAverageLoudness(upcoming, _playlistSourceType.value)
-                upcomingAverageLufs = avg
-                upcomingPrefetchedCount = readyCount
-                upcomingPrefetchedTotalCount = upcoming.size
-                withContext(Dispatchers.Main) {
+        prefetchLoudnessJob = loudnessManager.prefetchUpcomingTracks(
+            scope = scope,
+            upcomingTracks = upcoming,
+            sourceType = _playlistSourceType.value,
+            normalizationEnabled = normalizationEnabled,
+            prefetchCount = prefetchCount,
+            onStatusUpdated = { status ->
+                upcomingAverageLufs = status.upcomingAverageLufs
+                upcomingPrefetchedCount = status.prefetchedCount
+                upcomingPrefetchedTotalCount = status.totalCount
+                scope.launch(Dispatchers.Main.immediate) {
                     _loudnessState.value = _loudnessState.value.copy(
-                        upcomingAverageLufs = avg,
-                        prefetchedCount = readyCount,
-                        prefetchedTotalCount = upcoming.size
+                        upcomingAverageLufs = status.upcomingAverageLufs,
+                        prefetchedCount = status.prefetchedCount,
+                        prefetchedTotalCount = status.totalCount
                     )
                 }
             }
-            AppLogger.d(
-                "[AME_LOUDNESS]",
-                "Prefetched ${upcomingPrefetchedCount}/${upcoming.size} upcoming tracks, avgLufs=${upcomingAverageLufs}"
+        ) { track ->
+            val cachedDetails = resolvedDetailsCache[track.id]
+            val trackSourceType = effectiveSourceTypeFor(track)
+            val qLevel = if (track is PlayableMedia.LocalNcm) "local" else cachedDetails?.level.orEmpty()
+            val fileSig = if (track is PlayableMedia.LocalNcm) resolveLocalFileSignature(track) else cachedDetails?.fileSignature.orEmpty()
+            var resolved = loudnessManager.getLoudness(
+                media = track,
+                qualityLevel = qLevel,
+                fileSignature = fileSig,
+                sourceType = trackSourceType
             )
+
+            if (track is PlayableMedia.Online) {
+                val needUrl = resolvedUrlCache[track.id].isNullOrBlank()
+                if (needUrl || resolved == null) {
+                    val details = resolveOnlineSongDetails(track)
+                    if (details != null) {
+                        val cloudLoudness = loudnessManager.registerOnlineLoudness(
+                            songId = track.id,
+                            gainDb = details.gain,
+                            peak = details.peak,
+                            vdDb = details.vdDb,
+                            isFreeTrial = details.isFreeTrial,
+                            qualityLevel = details.level.orEmpty(),
+                            fileSignature = details.fileSignature
+                        )
+                        if (cloudLoudness != null) {
+                            resolved = cloudLoudness
+                        } else if (resolved == null) {
+                            val sparse = Akari.NCM.player.core.loudness.TrackLoudnessScanner.scanTrackSparse11x3s(
+                                context = context,
+                                dataSource = details.url
+                            )?.loudnessData
+                            if (sparse != null && kotlinx.coroutines.currentCoroutineContext().isActive) {
+                                loudnessManager.saveLoudness(
+                                    mediaId = track.id,
+                                    data = sparse,
+                                    sourcePlatform = LoudnessManager.PLATFORM_NETEASE,
+                                    qualityLevel = details.level.orEmpty(),
+                                    fileSignature = details.fileSignature
+                                )
+                                resolved = sparse
+                            }
+                        }
+                    }
+                }
+            } else if (track is PlayableMedia.LocalNcm && resolved == null) {
+                val sparse = Akari.NCM.player.core.loudness.TrackLoudnessScanner.scanTrackSparse11x3s(
+                    context = context,
+                    dataSource = track.uri
+                )?.loudnessData
+                if (sparse != null && kotlinx.coroutines.currentCoroutineContext().isActive) {
+                    loudnessManager.saveLoudness(
+                        mediaId = track.id,
+                        data = sparse,
+                        sourcePlatform = LoudnessManager.PLATFORM_LOCAL,
+                        qualityLevel = "local",
+                        fileSignature = resolveLocalFileSignature(track)
+                    )
+                    resolved = sparse
+                }
+            }
+            resolved
         }
     }
 
@@ -3462,6 +3468,7 @@ class AmePlayerEngine @Inject constructor(
         qualitySwitchJob?.cancel()
         interTrackWaitJob?.cancel()
         prefetchLoudnessJob?.cancel()
+        loudnessManager.cancelPrefetch()
         persistPlaylistJob?.cancel()
         scanJob?.cancel()
         loudnessJob?.cancel()

@@ -8,14 +8,19 @@ import Akari.NCM.player.core.PlaylistSourceType
 import Akari.NCM.player.data.CustomPlaylist
 import Akari.NCM.player.data.PlaylistManager
 import Akari.NCM.player.player.AmePlayerEngine
+import Akari.NCM.player.ui.component.AddSongsToPlaylistDialog
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,6 +30,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -32,8 +38,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -42,7 +50,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun OnlinePlaylistDetailView(
     target: OnlinePlaylistTarget,
@@ -76,6 +84,16 @@ fun OnlinePlaylistDetailView(
     var retryTrigger by remember { mutableIntStateOf(0) }
     var inPlaylistSearchQuery by remember(targetKey) { mutableStateOf("") }
     var isPlaylistSearchActive by remember(targetKey) { mutableStateOf(false) }
+
+    // 曲目长按多选状态
+    var isMultiSelectMode by remember(targetKey) { mutableStateOf(false) }
+    var selectedSongIds by remember(targetKey) { mutableStateOf<Set<String>>(emptySet()) }
+    var showBatchAddDialog by remember(targetKey) { mutableStateOf(false) }
+
+    BackHandler(enabled = isMultiSelectMode) {
+        isMultiSelectMode = false
+        selectedSongIds = emptySet()
+    }
 
     // 歌手详情页状态
     var artistTab by rememberSaveable(targetKey) { mutableIntStateOf(0) } // 0: 单曲, 1: 专辑
@@ -675,25 +693,66 @@ fun OnlinePlaylistDetailView(
                         item(key = "artist_tabs") { renderArtistTabs() }
                     }
                     item(key = "in_playlist_search") { renderInPlaylistSearch() }
-                    item(key = "action_row") { renderActionRow() }
+                    item(key = "action_row") {
+                        if (isMultiSelectMode) {
+                            TrackMultiSelectActionBar(
+                                selectedCount = selectedSongIds.size,
+                                totalCount = displayedSongs.size,
+                                onExit = {
+                                    isMultiSelectMode = false
+                                    selectedSongIds = emptySet()
+                                },
+                                onToggleSelectAll = {
+                                    val allDisplayedIds = displayedSongs.map { it.second.id }.toSet()
+                                    selectedSongIds = if (allDisplayedIds.isNotEmpty() && selectedSongIds.containsAll(allDisplayedIds)) {
+                                        emptySet()
+                                    } else {
+                                        allDisplayedIds
+                                    }
+                                },
+                                onAddToPlaylist = {
+                                    if (selectedSongIds.isNotEmpty()) {
+                                        showBatchAddDialog = true
+                                    }
+                                }
+                            )
+                        } else {
+                            renderActionRow()
+                        }
+                    }
                     items(displayedSongs, key = { "${it.first}_${it.second.id}" }) { (_, onlineMedia, isMatched) ->
+                        val isSongSelected = onlineMedia.id in selectedSongIds
                         SongItem(
                             media = onlineMedia,
                             isCurrentTrack = currentMedia?.id == onlineMedia.id,
                             isPlaying = isPlaying && currentMedia?.id == onlineMedia.id,
                             isLocalMatch = isMatched,
+                            isMultiSelectMode = isMultiSelectMode,
+                            isSelected = isSongSelected,
+                            onLongClick = {
+                                isMultiSelectMode = true
+                                selectedSongIds = selectedSongIds + onlineMedia.id
+                            },
                             onClick = {
-                                val songsSource = if (inPlaylistSearchQuery.isNotBlank() || matchFilterMode == 0) {
-                                    currentTracks
+                                if (isMultiSelectMode) {
+                                    selectedSongIds = if (isSongSelected) {
+                                        selectedSongIds - onlineMedia.id
+                                    } else {
+                                        selectedSongIds + onlineMedia.id
+                                    }
                                 } else {
-                                    displayedSongs.map { it.second }
+                                    val songsSource = if (inPlaylistSearchQuery.isNotBlank() || matchFilterMode == 0) {
+                                        currentTracks
+                                    } else {
+                                        displayedSongs.map { it.second }
+                                    }
+                                    val playableList = songsSource.map { m ->
+                                        playlistManager.findLocalMatch(m) ?: m
+                                    }
+                                    val targetIndex = playableList.indexOfFirst { it.id == onlineMedia.id }.coerceAtLeast(0)
+                                    playerEngine.loadPlaylist(playableList, targetIndex, PlaylistSourceType.ONLINE)
+                                    playerEngine.play()
                                 }
-                                val playableList = songsSource.map { m ->
-                                    playlistManager.findLocalMatch(m) ?: m
-                                }
-                                val targetIndex = playableList.indexOfFirst { it.id == onlineMedia.id }.coerceAtLeast(0)
-                                playerEngine.loadPlaylist(playableList, targetIndex, PlaylistSourceType.ONLINE)
-                                playerEngine.play()
                             },
                             onActionClick = {
                                 onSongAction(onlineMedia, null)
@@ -711,6 +770,37 @@ fun OnlinePlaylistDetailView(
                 }
             }
         }
+        }
+    }
+
+    if (showBatchAddDialog) {
+        val selectedMedias = remember(currentTracks, selectedSongIds) {
+            currentTracks.filter { it.id in selectedSongIds }
+        }
+        if (selectedMedias.isNotEmpty()) {
+            AddSongsToPlaylistDialog(
+                songs = selectedMedias,
+                playlistManager = playlistManager,
+                ncmApi = ncmApi,
+                excludedNcmPlaylistId = if (!target.isAlbum && !target.isArtist && !target.isDailyRecommend && resolvedId > 0L) {
+                    resolvedId
+                } else {
+                    null
+                },
+                onDismiss = { showBatchAddDialog = false },
+                onAdded = { playlistName, addedCount ->
+                    val msg = if (addedCount > 0) {
+                        "已添加 $addedCount 首歌曲至《$playlistName》"
+                    } else {
+                        "所选歌曲已在《$playlistName》中"
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    isMultiSelectMode = false
+                    selectedSongIds = emptySet()
+                }
+            )
+        } else {
+            showBatchAddDialog = false
         }
     }
 }
@@ -802,6 +892,7 @@ private fun OnlinePlaylistTopBar(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun OnlinePlaylistHeaderCard(
     target: OnlinePlaylistTarget,
@@ -868,13 +959,16 @@ private fun OnlinePlaylistHeaderCard(
 
             Spacer(modifier = Modifier.width(14.dp))
 
+            val headerContext = LocalContext.current
+            val headerHaptic = LocalHapticFeedback.current
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .padding(vertical = 2.dp)
             ) {
+                val rawHeaderTitle = playlistMeta.title.trim()
                 Text(
-                    text = playlistMeta.title.ifBlank {
+                    text = rawHeaderTitle.ifBlank {
                         when {
                             target.isDailyRecommend -> "每日推荐"
                             target.isAlbum -> "专辑详情"
@@ -886,12 +980,39 @@ private fun OnlinePlaylistHeaderCard(
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .combinedClickable(
+                            enabled = rawHeaderTitle.isNotBlank(),
+                            onClick = {},
+                            onLongClick = {
+                                headerHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                val label = when {
+                                    target.isAlbum -> "专辑"
+                                    target.isArtist -> "歌手"
+                                    else -> "歌单"
+                                }
+                                copyOriginalTextToClipboard(headerContext, label, rawHeaderTitle, "已复制$label")
+                            }
+                        )
                 )
 
                 if (playlistMeta.creatorName.isNotBlank()) {
                     Spacer(modifier = Modifier.height(6.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .combinedClickable(
+                                onClick = {},
+                                onLongClick = {
+                                    headerHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    val label = if (target.isAlbum || target.isArtist) "歌手" else "创建者"
+                                    copyOriginalTextToClipboard(headerContext, label, playlistMeta.creatorName, "已复制$label")
+                                }
+                            )
+                    ) {
                         Icon(
                             Icons.Rounded.AccountCircle,
                             contentDescription = null,
@@ -1130,5 +1251,89 @@ private fun formatPlayCount(count: Long): String {
         count >= 10_000 -> String.format("%.1f万", count / 10_000.0)
         count > 0 -> count.toString()
         else -> ""
+    }
+}
+
+@Composable
+internal fun TrackMultiSelectActionBar(
+    selectedCount: Int,
+    totalCount: Int,
+    onExit: () -> Unit,
+    onToggleSelectAll: () -> Unit,
+    onAddToPlaylist: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val allSelected = totalCount > 0 && selectedCount >= totalCount
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .testTag("track_multi_select_bar")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = onExit,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .testTag("btn_exit_track_multi_select")
+                ) {
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = "退出多选",
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                }
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = "已选 $selectedCount 首",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                TextButton(
+                    onClick = onToggleSelectAll,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.testTag("btn_toggle_select_all_tracks")
+                ) {
+                    Text(
+                        text = if (allSelected) "取消全选" else "全选",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Button(
+                    onClick = onAddToPlaylist,
+                    enabled = selectedCount > 0,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .heightIn(min = 34.dp)
+                        .testTag("btn_batch_add_to_playlist")
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.PlaylistAdd,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("添加到歌单", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
     }
 }

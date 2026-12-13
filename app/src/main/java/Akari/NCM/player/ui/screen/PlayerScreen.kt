@@ -48,13 +48,19 @@ import Akari.NCM.player.ui.theme.PlayerExpressivePalette
 import Akari.NCM.player.ui.theme.ensureContrast
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.res.Configuration
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.draggable
@@ -89,6 +95,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -99,6 +106,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -123,6 +131,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -133,7 +142,7 @@ private fun lerpF(a: Float, b: Float, t: Float) = a + (b - a) * t.coerceIn(0f, 1
 private val EaseInOut = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
 
 @SuppressLint("DefaultLocale")
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun PlayerScreen(
     playerState: PlayerState,
@@ -698,6 +707,15 @@ private fun PlayerMainContentView(
         fallbackResult
     }
     var showTranslation by remember { mutableStateOf(true) }
+    var showRomaji by remember { mutableStateOf(true) }
+    var isLyricCopyMode by remember { mutableStateOf(false) }
+    var selectedLyricIndices by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    val haptic = LocalHapticFeedback.current
+
+    LaunchedEffect(currentTrack?.id) {
+        isLyricCopyMode = false
+        selectedLyricIndices = emptySet()
+    }
 
     // ── 动画 ───────────────────────────────────────────────────────────────────
     val progress = remember { Animatable(0f) }
@@ -723,6 +741,8 @@ private fun PlayerMainContentView(
     }
 
     fun goToCover() {
+        isLyricCopyMode = false
+        selectedLyricIndices = emptySet()
         jobRef.job?.cancel()
         isLyricsBackDragging = false
         lyricsBackDragProgress = 0f
@@ -755,7 +775,12 @@ private fun PlayerMainContentView(
         val isShortLandscape = isLandscape && maxHeight < 500.dp
         val supportsLyricsToggle = !isLandscape || isShortLandscape
 
-        PredictiveBackHandler(enabled = isLyricsMode && supportsLyricsToggle && !isQueueOpen) { backEvents ->
+        BackHandler(enabled = isLyricCopyMode && !isQueueOpen) {
+            isLyricCopyMode = false
+            selectedLyricIndices = emptySet()
+        }
+
+        PredictiveBackHandler(enabled = isLyricsMode && supportsLyricsToggle && !isQueueOpen && !isLyricCopyMode) { backEvents ->
             jobRef.job?.cancel()
             try {
                 isLyricsBackDragging = true
@@ -814,7 +839,21 @@ private fun PlayerMainContentView(
                     fontWeight = FontWeight.ExtraBold,
                     color = palette.primaryTextColor,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .combinedClickable(
+                            enabled = currentTrack != null,
+                            onClick = {},
+                            onLongClick = {
+                                val title = currentTrack?.title.orEmpty()
+                                if (title.isNotBlank()) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    copyOriginalTextToClipboard(context, "曲名", title, "已复制曲名")
+                                }
+                            }
+                        )
+                        .testTag("player_title_text")
                 )
                 Spacer(Modifier.height(4.dp))
                 Row(
@@ -835,13 +874,23 @@ private fun PlayerMainContentView(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .clickable(enabled = currentTrack != null && artistCandidates.isNotEmpty()) {
-                                    if (artistCandidates.size > 1) {
-                                        showArtistSelector = true
-                                    } else {
-                                        artistCandidates.firstOrNull()?.let { onNavigateToArtist?.invoke(it) }
+                                .combinedClickable(
+                                    enabled = currentTrack != null,
+                                    onClick = {
+                                        if (artistCandidates.size > 1) {
+                                            showArtistSelector = true
+                                        } else {
+                                            artistCandidates.firstOrNull()?.let { onNavigateToArtist?.invoke(it) }
+                                        }
+                                    },
+                                    onLongClick = {
+                                        val artist = currentTrack?.artist.orEmpty()
+                                        if (artist.isNotBlank()) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            copyOriginalTextToClipboard(context, "歌手", artist, "已复制歌手")
+                                        }
                                     }
-                                }
+                                )
                                 .testTag("player_artist_click")
                         )
                         if (showArtistSelector && artistCandidates.size > 1) {
@@ -872,10 +921,16 @@ private fun PlayerMainContentView(
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .clickable {
-                                                        showArtistSelector = false
-                                                        onNavigateToArtist?.invoke(candidate)
-                                                    }
+                                                    .combinedClickable(
+                                                        onClick = {
+                                                            showArtistSelector = false
+                                                            onNavigateToArtist?.invoke(candidate)
+                                                        },
+                                                        onLongClick = {
+                                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                            copyOriginalTextToClipboard(context, "歌手", candidate.name, "已复制歌手")
+                                                        }
+                                                    )
                                                     .padding(horizontal = 14.dp, vertical = 10.dp),
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
@@ -919,11 +974,23 @@ private fun PlayerMainContentView(
                             modifier = Modifier
                                 .weight(1f, fill = false)
                                 .clip(RoundedCornerShape(6.dp))
-                                .clickable(enabled = currentTrack != null && (onlineAlbumId > 0L || onNavigateToAlbum != null)) {
-                                    val albumName = currentTrack?.album.orEmpty()
-                                    val artistName = currentTrack?.artist.orEmpty()
-                                    onNavigateToAlbum?.invoke(onlineAlbumId, albumName, artistName, currentTrack?.coverUrl)
-                                }
+                                .combinedClickable(
+                                    enabled = currentTrack != null,
+                                    onClick = {
+                                        if (onlineAlbumId > 0L || onNavigateToAlbum != null) {
+                                            val albumName = currentTrack?.album.orEmpty()
+                                            val artistName = currentTrack?.artist.orEmpty()
+                                            onNavigateToAlbum?.invoke(onlineAlbumId, albumName, artistName, currentTrack?.coverUrl)
+                                        }
+                                    },
+                                    onLongClick = {
+                                        val album = currentTrack?.album.orEmpty()
+                                        if (album.isNotBlank()) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            copyOriginalTextToClipboard(context, "专辑", album, "已复制专辑")
+                                        }
+                                    }
+                                )
                                 .testTag("player_album_click")
                         )
                     }
@@ -938,6 +1005,7 @@ private fun PlayerMainContentView(
                 durationMs = durationMs,
                 lyricResult = lyricResult,
                 showTranslation = showTranslation,
+                showRomaji = showRomaji,
                 palette = palette,
                 align = align
             )
@@ -1241,7 +1309,7 @@ private fun PlayerMainContentView(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable(
-                                            enabled = isLyricsMode,
+                                            enabled = isLyricsMode && !isLyricCopyMode,
                                             interactionSource = remember { MutableInteractionSource() },
                                             indication = null,
                                             onClick = { goToCover() }
@@ -1249,20 +1317,16 @@ private fun PlayerMainContentView(
                                         .padding(bottom = 8.dp),
                                     contentAlignment = Alignment.CenterEnd
                                 ) {
-                                    Surface(
-                                        onClick = { showTranslation = !showTranslation },
-                                        shape = CircleShape,
-                                        color = if (showTranslation) palette.secondaryButtonContainer else Color.Transparent,
-                                        modifier = Modifier.size(48.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                Icons.Rounded.Translate,
-                                                contentDescription = "翻译开关",
-                                                tint = if (showTranslation) palette.onSecondaryButton else palette.secondaryTextColor
-                                            )
-                                        }
-                                    }
+                                    LyricTranslateToggleButton(
+                                        hasTranslation = lyricResult.hasTranslation,
+                                        hasRomaji = lyricResult.hasRomaji,
+                                        showTranslation = showTranslation,
+                                        showRomaji = showRomaji,
+                                        onToggleTranslation = { showTranslation = !showTranslation },
+                                        onToggleRomaji = { showRomaji = !showRomaji },
+                                        palette = palette,
+                                        modifier = Modifier.testTag("btn_player_top_translate")
+                                    )
                                 }
 
                                 Box(
@@ -1277,10 +1341,43 @@ private fun PlayerMainContentView(
                                             durationMs = durationMs,
                                             lyricResult = lyricResult,
                                             showTranslation = showTranslation,
+                                            showRomaji = showRomaji,
                                             palette = palette,
                                             listState = lyricsListState,
                                             onLyricClick = { playerController.seekTo(it) },
-                                            onCollapseLyrics = { goToCover() }
+                                            onCollapseLyrics = { goToCover() },
+                                            isCopyMode = isLyricCopyMode,
+                                            selectedIndices = selectedLyricIndices,
+                                            onEnterCopyMode = { idx ->
+                                                isLyricCopyMode = true
+                                                selectedLyricIndices = setOf(idx)
+                                            },
+                                            onToggleSelectLine = { idx ->
+                                                selectedLyricIndices = if (idx in selectedLyricIndices) {
+                                                    selectedLyricIndices - idx
+                                                } else {
+                                                    selectedLyricIndices + idx
+                                                }
+                                            },
+                                            onSelectAll = {
+                                                selectedLyricIndices = if (selectedLyricIndices.size == lyricResult.lines.size) {
+                                                    emptySet()
+                                                } else {
+                                                    lyricResult.lines.indices.toSet()
+                                                }
+                                            },
+                                            onCopySelected = {
+                                                val text = formatLyricsForCopy(
+                                                    lines = lyricResult.lines,
+                                                    selectedIndices = selectedLyricIndices,
+                                                    includeTranslation = showTranslation && lyricResult.hasTranslation,
+                                                    includeRomaji = showRomaji && lyricResult.hasRomaji
+                                                )
+                                                if (copyOriginalTextToClipboard(context, "歌词", text, "已复制 ${selectedLyricIndices.size} 句歌词")) {
+                                                    isLyricCopyMode = false
+                                                    selectedLyricIndices = emptySet()
+                                                }
+                                            }
                                         )
                                     }
 
@@ -1307,6 +1404,7 @@ private fun PlayerMainContentView(
                                                 durationMs = durationMs,
                                                 lyricResult = lyricResult,
                                                 showTranslation = showTranslation,
+                                                showRomaji = showRomaji,
                                                 palette = palette,
                                                 fixedLineHeight = fixedLineHeight,
                                                 maxLinesCount = maxLinesCount,
@@ -1398,20 +1496,16 @@ private fun PlayerMainContentView(
                                     .padding(bottom = 4.dp),
                                 contentAlignment = Alignment.CenterEnd
                             ) {
-                                Surface(
-                                    onClick = { showTranslation = !showTranslation },
-                                    shape = CircleShape,
-                                    color = if (showTranslation) palette.secondaryButtonContainer else Color.Transparent,
-                                    modifier = Modifier.size(48.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            Icons.Rounded.Translate,
-                                            contentDescription = "翻译开关",
-                                            tint = if (showTranslation) palette.onSecondaryButton else palette.secondaryTextColor
-                                        )
-                                    }
-                                }
+                                LyricTranslateToggleButton(
+                                    hasTranslation = lyricResult.hasTranslation,
+                                    hasRomaji = lyricResult.hasRomaji,
+                                    showTranslation = showTranslation,
+                                    showRomaji = showRomaji,
+                                    onToggleTranslation = { showTranslation = !showTranslation },
+                                    onToggleRomaji = { showRomaji = !showRomaji },
+                                    palette = palette,
+                                    modifier = Modifier.testTag("btn_player_top_translate")
+                                )
                             }
 
                             PlayerLiveFullLyricsSection(
@@ -1421,20 +1515,65 @@ private fun PlayerMainContentView(
                                 durationMs = durationMs,
                                 lyricResult = lyricResult,
                                 showTranslation = showTranslation,
+                                showRomaji = showRomaji,
                                 palette = palette,
                                 listState = lyricsListState,
                                 onLyricClick = { playerController.seekTo(it) },
-                                onCollapseLyrics = { goToCover() }
+                                onCollapseLyrics = { goToCover() },
+                                isCopyMode = isLyricCopyMode,
+                                selectedIndices = selectedLyricIndices,
+                                onEnterCopyMode = { idx ->
+                                    isLyricCopyMode = true
+                                    selectedLyricIndices = setOf(idx)
+                                },
+                                onToggleSelectLine = { idx ->
+                                    selectedLyricIndices = if (idx in selectedLyricIndices) {
+                                        selectedLyricIndices - idx
+                                    } else {
+                                        selectedLyricIndices + idx
+                                    }
+                                },
+                                onSelectAll = {
+                                    selectedLyricIndices = if (selectedLyricIndices.size == lyricResult.lines.size) {
+                                        emptySet()
+                                    } else {
+                                        lyricResult.lines.indices.toSet()
+                                    }
+                                },
+                                onCopySelected = {
+                                    val text = formatLyricsForCopy(
+                                        lines = lyricResult.lines,
+                                        selectedIndices = selectedLyricIndices,
+                                        includeTranslation = showTranslation && lyricResult.hasTranslation,
+                                        includeRomaji = showRomaji && lyricResult.hasRomaji
+                                    )
+                                    if (copyOriginalTextToClipboard(context, "歌词", text, "已复制 ${selectedLyricIndices.size} 句歌词")) {
+                                        isLyricCopyMode = false
+                                        selectedLyricIndices = emptySet()
+                                    }
+                                }
                             )
                         }
                     }
                 }
 
                 Box(modifier = Modifier.fillMaxSize()) {
-                    IconButton(onClick = onBackClick, modifier = Modifier.padding(16.dp)) {
+                    IconButton(
+                        onClick = {
+                            if (isLyricCopyMode) {
+                                isLyricCopyMode = false
+                                selectedLyricIndices = emptySet()
+                            } else {
+                                onBackClick()
+                            }
+                        },
+                        modifier = Modifier
+                            .padding(16.dp)
+                            .testTag(if (isLyricCopyMode) "btn_exit_lyric_copy_mode" else "btn_player_back")
+                    ) {
                         Icon(
-                            Icons.AutoMirrored.Rounded.ArrowBack,
-                            "返回",
+                            if (isLyricCopyMode) Icons.Rounded.Close else Icons.AutoMirrored.Rounded.ArrowBack,
+                            if (isLyricCopyMode) "退出歌词复制" else "返回",
                             tint = palette.primaryTextColor,
                             modifier = Modifier.size(28.dp)
                         )
@@ -1453,7 +1592,7 @@ private fun PlayerMainContentView(
                             .fillMaxWidth()
                             .height(64.dp)
                             .clickable(
-                                enabled = isLyricsMode,
+                                enabled = isLyricsMode && !isLyricCopyMode,
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
                                 onClick = { goToCover() }
@@ -1463,36 +1602,39 @@ private fun PlayerMainContentView(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Surface(
-                            onClick = onBackClick,
+                            onClick = {
+                                if (isLyricCopyMode) {
+                                    isLyricCopyMode = false
+                                    selectedLyricIndices = emptySet()
+                                } else {
+                                    onBackClick()
+                                }
+                            },
                             shape = CircleShape,
                             color = palette.secondaryButtonContainer.copy(alpha = 0.72f),
-                            modifier = Modifier.size(48.dp)
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag(if (isLyricCopyMode) "btn_exit_lyric_copy_mode" else "btn_player_back")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    Icons.AutoMirrored.Rounded.ArrowBack,
-                                    "返回",
+                                    if (isLyricCopyMode) Icons.Rounded.Close else Icons.AutoMirrored.Rounded.ArrowBack,
+                                    if (isLyricCopyMode) "退出歌词复制" else "返回",
                                     tint = palette.onSecondaryButton
                                 )
                             }
                         }
 
-                        Surface(
-                            onClick = { showTranslation = !showTranslation },
-                            shape = CircleShape,
-                            color = if (showTranslation) palette.secondaryButtonContainer else Color.Transparent,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("btn_player_top_translate")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Rounded.Translate,
-                                    contentDescription = "翻译开关",
-                                    tint = if (showTranslation) palette.onSecondaryButton else palette.secondaryTextColor
-                                )
-                            }
-                        }
+                        LyricTranslateToggleButton(
+                            hasTranslation = lyricResult.hasTranslation,
+                            hasRomaji = lyricResult.hasRomaji,
+                            showTranslation = showTranslation,
+                            showRomaji = showRomaji,
+                            onToggleTranslation = { showTranslation = !showTranslation },
+                            onToggleRomaji = { showRomaji = !showRomaji },
+                            palette = palette,
+                            modifier = Modifier.testTag("btn_player_top_translate")
+                        )
                     }
 
                     // ── 标题行 (展开歌词时点击歌词上方的区域可收起歌词) ────────────────────────────
@@ -1500,7 +1642,7 @@ private fun PlayerMainContentView(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable(
-                                enabled = isLyricsMode,
+                                enabled = isLyricsMode && !isLyricCopyMode,
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
                                 onClick = { goToCover() }
@@ -1589,10 +1731,43 @@ private fun PlayerMainContentView(
                                 durationMs = durationMs,
                                 lyricResult = lyricResult,
                                 showTranslation = showTranslation,
+                                showRomaji = showRomaji,
                                 palette = palette,
                                 listState = lyricsListState,
                                 onLyricClick = { playerController.seekTo(it) },
-                                onCollapseLyrics = { goToCover() }
+                                onCollapseLyrics = { goToCover() },
+                                isCopyMode = isLyricCopyMode,
+                                selectedIndices = selectedLyricIndices,
+                                onEnterCopyMode = { idx ->
+                                    isLyricCopyMode = true
+                                    selectedLyricIndices = setOf(idx)
+                                },
+                                onToggleSelectLine = { idx ->
+                                    selectedLyricIndices = if (idx in selectedLyricIndices) {
+                                        selectedLyricIndices - idx
+                                    } else {
+                                        selectedLyricIndices + idx
+                                    }
+                                },
+                                onSelectAll = {
+                                    selectedLyricIndices = if (selectedLyricIndices.size == lyricResult.lines.size) {
+                                        emptySet()
+                                    } else {
+                                        lyricResult.lines.indices.toSet()
+                                    }
+                                },
+                                onCopySelected = {
+                                    val text = formatLyricsForCopy(
+                                        lines = lyricResult.lines,
+                                        selectedIndices = selectedLyricIndices,
+                                        includeTranslation = showTranslation && lyricResult.hasTranslation,
+                                        includeRomaji = showRomaji && lyricResult.hasRomaji
+                                    )
+                                    if (copyOriginalTextToClipboard(context, "歌词", text, "已复制 ${selectedLyricIndices.size} 句歌词")) {
+                                        isLyricCopyMode = false
+                                        selectedLyricIndices = emptySet()
+                                    }
+                                }
                             )
                         }
                     }
@@ -1791,6 +1966,7 @@ private fun PlayerCurrentLyricSection(
     durationMs: Long,
     lyricResult: LyricResult,
     showTranslation: Boolean,
+    showRomaji: Boolean,
     palette: PlayerExpressivePalette,
     align: Alignment.Horizontal
 ) {
@@ -1841,7 +2017,7 @@ private fun PlayerCurrentLyricSection(
                         activeColor = palette.playedLyricColor,
                         inactiveColor = palette.unplayedLyricColor,
                         horizontalAlignment = align,
-                        hasWordTimestamps = lyricResult.hasWordTimestamps,
+                        hasWordTimestamps = lyricResult.hasWordTimestamps && currentLyricLine.hasWordTimestamps,
                         fallbackLineDurationMs = fallbackDur
                     )
                     AnimatedVisibility(
@@ -1875,6 +2051,37 @@ private fun PlayerCurrentLyricSection(
                             )
                         }
                     }
+                    AnimatedVisibility(
+                        visible = showRomaji && !currentLyricLine.romaji.isNullOrBlank(),
+                        enter = fadeIn(animationSpec = tween(450, easing = FastOutSlowInEasing)) +
+                            expandVertically(
+                                animationSpec = tween(450, easing = FastOutSlowInEasing),
+                                clip = false,
+                                expandFrom = Alignment.Top
+                            ),
+                        exit = fadeOut(animationSpec = tween(450, easing = FastOutSlowInEasing)) +
+                            shrinkVertically(
+                                animationSpec = tween(450, easing = FastOutSlowInEasing),
+                                clip = false,
+                                shrinkTowards = Alignment.Top
+                            )
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = align
+                        ) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = currentLyricLine.romaji?.trim().orEmpty(),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Normal,
+                                color = palette.secondaryTextColor,
+                                textAlign = if (align == Alignment.CenterHorizontally) TextAlign.Center else TextAlign.Start,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1888,6 +2095,7 @@ private fun PlayerShortLandscapeLyricSection(
     durationMs: Long,
     lyricResult: LyricResult,
     showTranslation: Boolean,
+    showRomaji: Boolean,
     palette: PlayerExpressivePalette,
     fixedLineHeight: androidx.compose.ui.unit.Dp,
     maxLinesCount: Int,
@@ -1959,7 +2167,7 @@ private fun PlayerShortLandscapeLyricSection(
                                 activeColor = palette.playedLyricColor,
                                 inactiveColor = palette.unplayedLyricColor,
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                hasWordTimestamps = lyricResult.hasWordTimestamps,
+                                hasWordTimestamps = lyricResult.hasWordTimestamps && line.hasWordTimestamps,
                                 fallbackLineDurationMs = fallbackDur
                             )
                         } else {
@@ -1982,6 +2190,16 @@ private fun PlayerShortLandscapeLyricSection(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        if (showRomaji && !line.romaji.isNullOrBlank()) {
+                            Spacer(Modifier.height(1.dp))
+                            Text(
+                                text = line.romaji.trim(),
+                                fontSize = if (isSelected) 13.sp else 11.sp,
+                                color = palette.secondaryTextColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -1997,10 +2215,17 @@ private fun PlayerLiveFullLyricsSection(
     durationMs: Long,
     lyricResult: LyricResult,
     showTranslation: Boolean,
+    showRomaji: Boolean,
     palette: PlayerExpressivePalette,
     listState: androidx.compose.foundation.lazy.LazyListState,
     onLyricClick: (Long) -> Unit,
-    onCollapseLyrics: () -> Unit = {}
+    onCollapseLyrics: () -> Unit = {},
+    isCopyMode: Boolean = false,
+    selectedIndices: Set<Int> = emptySet(),
+    onEnterCopyMode: (Int) -> Unit = {},
+    onToggleSelectLine: (Int) -> Unit = {},
+    onSelectAll: () -> Unit = {},
+    onCopySelected: () -> Unit = {}
 ) {
     val hasLyrics = lyricResult.lines.isNotEmpty()
     val positionMs by playerState.currentPositionMs.collectAsState()
@@ -2021,10 +2246,17 @@ private fun PlayerLiveFullLyricsSection(
         currentIndex = currentLineIndex,
         positionProvider = { smoothPositionState.value },
         showTranslation = showTranslation,
+        showRomaji = showRomaji,
         palette = palette,
         listState = listState,
         onLyricClick = onLyricClick,
-        onCollapseLyrics = onCollapseLyrics
+        onCollapseLyrics = onCollapseLyrics,
+        isCopyMode = isCopyMode,
+        selectedIndices = selectedIndices,
+        onEnterCopyMode = onEnterCopyMode,
+        onToggleSelectLine = onToggleSelectLine,
+        onSelectAll = onSelectAll,
+        onCopySelected = onCopySelected
     )
 }
 
@@ -2048,11 +2280,16 @@ private fun findActiveLyricLineIndex(lines: List<Akari.NCM.player.core.LyricLine
     return ans
 }
 
+internal const val LYRIC_MANUAL_SCROLL_RESUME_DELAY_MS = 10_000L
+
 // ─────────────────────────────────────────────────────────────────────────────
 // 全屏歌词视图：
 // - 已播放歌词（前序歌词行 index < currentIndex 与当前行已播放部分）使用强调色 palette.playedLyricColor
 // - 未播放歌词（后续歌词行 index > currentIndex 与当前行未播放部分）使用纯黑或纯白 palette.unplayedLyricColor
+// - 手动拖动时不自动滚动，松手且惯性停止 10 秒后自动回到当前播放位置
+// - 长按歌词进入歌词复制模式：禁用自动滚动、左侧显示复选框、底部提供复制操作栏
 // ─────────────────────────────────────────────────────────────────────────────
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SaltFullLyricsView(
     modifier: Modifier = Modifier,
@@ -2060,26 +2297,54 @@ private fun SaltFullLyricsView(
     currentIndex: Int,
     positionProvider: () -> Long,
     showTranslation: Boolean,
+    showRomaji: Boolean,
     palette: PlayerExpressivePalette,
     listState: androidx.compose.foundation.lazy.LazyListState,
     onLyricClick: (Long) -> Unit,
-    onCollapseLyrics: () -> Unit = {}
+    onCollapseLyrics: () -> Unit = {},
+    isCopyMode: Boolean = false,
+    selectedIndices: Set<Int> = emptySet(),
+    onEnterCopyMode: (Int) -> Unit = {},
+    onToggleSelectLine: (Int) -> Unit = {},
+    onSelectAll: () -> Unit = {},
+    onCopySelected: () -> Unit = {}
 ) {
-    var isInitialScroll by remember { mutableStateOf(true) }
-    var lastScrolledIndex by remember { mutableIntStateOf(-1) }
+    val haptic = LocalHapticFeedback.current
+    var isInitialScroll by remember(lyricResult.lines) { mutableStateOf(true) }
+    var lastScrolledIndex by remember(lyricResult.lines) { mutableIntStateOf(-1) }
     val isDragged by listState.interactionSource.collectIsDraggedAsState()
+    var isUserScrollHoldActive by remember(lyricResult.lines) { mutableStateOf(false) }
+    var userReleaseTick by remember(lyricResult.lines) { mutableIntStateOf(0) }
     val hasWordTimestamps = remember(lyricResult) { lyricResult.hasWordTimestamps }
 
-    LaunchedEffect(currentIndex, showTranslation, isDragged, listState.layoutInfo.viewportSize.height) {
+    // 监听手动拖动状态：拖动期间保持锁定不自动滚动；松手并停止惯性滑动 10 秒后恢复自动滚动
+    LaunchedEffect(isDragged, isCopyMode) {
+        if (isCopyMode) return@LaunchedEffect
+        if (isDragged) {
+            isUserScrollHoldActive = true
+        } else if (isUserScrollHoldActive) {
+            snapshotFlow { listState.isScrollInProgress }.first { !it }
+            delay(LYRIC_MANUAL_SCROLL_RESUME_DELAY_MS)
+            isUserScrollHoldActive = false
+            userReleaseTick++
+        }
+    }
+
+    LaunchedEffect(
+        currentIndex,
+        showTranslation,
+        showRomaji,
+        isDragged,
+        isUserScrollHoldActive,
+        isCopyMode,
+        userReleaseTick,
+        listState.layoutInfo.viewportSize.height
+    ) {
         if (currentIndex < 0 || lyricResult.lines.isEmpty()) return@LaunchedEffect
         val containerHeight = listState.layoutInfo.viewportSize.height
         if (containerHeight <= 0) return@LaunchedEffect
 
-        if (isDragged) return@LaunchedEffect
-
-        if (!isInitialScroll && currentIndex == lastScrolledIndex) {
-            delay(2500)
-        }
+        if (isCopyMode || isDragged || isUserScrollHoldActive) return@LaunchedEffect
 
         suspend fun centerItem(index: Int, animate: Boolean) {
             var layoutInfo = listState.layoutInfo
@@ -2130,6 +2395,7 @@ private fun SaltFullLyricsView(
                 .weight(1f)
                 .fillMaxWidth()
                 .clickable(
+                    enabled = !isCopyMode,
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = onCollapseLyrics
@@ -2137,12 +2403,13 @@ private fun SaltFullLyricsView(
                 .testTag("expanded_lyrics_blank_area")
         ) {
             val halfHeight = maxHeight / 2
-            val maxTextWidth = (maxWidth - 64.dp).coerceAtLeast(120.dp)
+            val maxTextWidth = (maxWidth - if (isCopyMode) 76.dp else 64.dp).coerceAtLeast(120.dp)
             if (lyricResult.lines.isEmpty()) {
                 Box(
                     Modifier
                         .fillMaxSize()
                         .clickable(
+                            enabled = !isCopyMode,
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                             onClick = onCollapseLyrics
@@ -2189,6 +2456,7 @@ private fun SaltFullLyricsView(
                     itemsIndexed(lyricResult.lines) { index, line ->
                         val isSelected = index == currentIndex
                         val isPlayedLine = index < currentIndex
+                        val isCopySelected = index in selectedIndices
 
                         // 已播放的前序歌词使用强调色，未播放的后续歌词使用纯黑或纯白
                         val nonSelectedLineColor = if (isPlayedLine) {
@@ -2197,89 +2465,253 @@ private fun SaltFullLyricsView(
                             palette.unplayedLyricColor
                         }
 
-                        // 外层行容器：点击歌词两侧空白区域触发收起歌词
-                        Box(
+                        // 外层行容器：非复制模式点击空白区域收起歌词；复制模式点击整行切换勾选
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (isCopyMode && isCopySelected) {
+                                        palette.secondaryButtonContainer.copy(alpha = 0.32f)
+                                    } else {
+                                        Color.Transparent
+                                    }
+                                )
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
-                                    onClick = onCollapseLyrics
+                                    onClick = {
+                                        if (isCopyMode) {
+                                            onToggleSelectLine(index)
+                                        } else {
+                                            onCollapseLyrics()
+                                        }
+                                    }
                                 )
                                 .padding(vertical = 2.dp),
-                            contentAlignment = Alignment.Center
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // 内层歌词文字容器：点击歌词文字本身跳转该句进度
-                            Column(
-                                modifier = Modifier
-                                    .widthIn(max = maxTextWidth)
-                                    .wrapContentWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { onLyricClick(line.timeMs) }
-                                    .padding(vertical = 4.dp, horizontal = 8.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
+                            AnimatedVisibility(
+                                visible = isCopyMode,
+                                enter = fadeIn(tween(180)) + expandHorizontally(tween(180)),
+                                exit = fadeOut(tween(180)) + shrinkHorizontally(tween(180))
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    if (isSelected) {
-                                        val nextLineMs = lyricResult.lines.getOrNull(index + 1)?.timeMs
-                                        val fallbackDur = if (nextLineMs != null && nextLineMs > line.timeMs) {
-                                            (nextLineMs - line.timeMs).coerceIn(800L, 10000L)
-                                        } else 3600L
+                                Checkbox(
+                                    checked = isCopySelected,
+                                    onCheckedChange = { onToggleSelectLine(index) },
+                                    colors = CheckboxDefaults.colors(
+                                        checkedColor = palette.primaryButtonContainer,
+                                        checkmarkColor = palette.onPrimaryButton,
+                                        uncheckedColor = palette.secondaryTextColor
+                                    ),
+                                    modifier = Modifier
+                                        .padding(end = 4.dp)
+                                        .testTag("lyric_copy_checkbox_$index")
+                                )
+                            }
 
-                                        WordByWordLyricView(
-                                            line = line,
-                                            positionProvider = positionProvider,
-                                            fontSize = 22.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            lineHeight = 30.sp,
-                                            activeColor = palette.playedLyricColor,
-                                            inactiveColor = palette.unplayedLyricColor,
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            hasWordTimestamps = hasWordTimestamps,
-                                            fallbackLineDurationMs = fallbackDur
+                            Box(
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                // 内层歌词文字容器：非复制模式点击跳转进度、长按进入复制模式；复制模式点击切换选中
+                                Column(
+                                    modifier = Modifier
+                                        .widthIn(max = maxTextWidth)
+                                        .wrapContentWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .combinedClickable(
+                                            onClick = {
+                                                if (isCopyMode) {
+                                                    onToggleSelectLine(index)
+                                                } else {
+                                                    isUserScrollHoldActive = false
+                                                    onLyricClick(line.timeMs)
+                                                }
+                                            },
+                                            onLongClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                if (!isCopyMode) {
+                                                    onEnterCopyMode(index)
+                                                } else {
+                                                    onToggleSelectLine(index)
+                                                }
+                                            }
                                         )
-                                    } else {
-                                        Text(
-                                            text = line.text.trim(),
-                                            fontSize = 18.sp,
-                                            fontWeight = if (isPlayedLine) FontWeight.SemiBold else FontWeight.Medium,
-                                            color = nonSelectedLineColor,
-                                            lineHeight = 26.sp,
-                                            textAlign = TextAlign.Center
-                                        )
-                                    }
-                                }
-
-                                AnimatedVisibility(
-                                    visible = showTranslation && !line.translation.isNullOrBlank(),
-                                    enter = fadeIn(animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing)) +
-                                        expandVertically(
-                                            animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing),
-                                            clip = false,
-                                            expandFrom = Alignment.Top
-                                        ),
-                                    exit = fadeOut(animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing)) +
-                                        shrinkVertically(
-                                            animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing),
-                                            clip = false,
-                                            shrinkTowards = Alignment.Top
-                                        )
+                                        .padding(vertical = 4.dp, horizontal = 8.dp)
+                                        .testTag("expanded_lyric_line_$index"),
+                                    horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    Box(contentAlignment = Alignment.Center) {
+                                        if (isSelected) {
+                                            val nextLineMs = lyricResult.lines.getOrNull(index + 1)?.timeMs
+                                            val fallbackDur = if (nextLineMs != null && nextLineMs > line.timeMs) {
+                                                (nextLineMs - line.timeMs).coerceIn(800L, 10000L)
+                                            } else 3600L
+
+                                            WordByWordLyricView(
+                                                line = line,
+                                                positionProvider = positionProvider,
+                                                fontSize = 22.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                lineHeight = 30.sp,
+                                                activeColor = palette.playedLyricColor,
+                                                inactiveColor = palette.unplayedLyricColor,
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                hasWordTimestamps = hasWordTimestamps && line.hasWordTimestamps,
+                                                fallbackLineDurationMs = fallbackDur
+                                            )
+                                        } else {
+                                            Text(
+                                                text = line.text.trim(),
+                                                fontSize = 18.sp,
+                                                fontWeight = if (isPlayedLine) FontWeight.SemiBold else FontWeight.Medium,
+                                                color = nonSelectedLineColor,
+                                                lineHeight = 26.sp,
+                                                textAlign = TextAlign.Center
+                                            )
+                                        }
+                                    }
+
+                                    AnimatedVisibility(
+                                        visible = showTranslation && !line.translation.isNullOrBlank(),
+                                        enter = fadeIn(animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing)) +
+                                            expandVertically(
+                                                animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing),
+                                                clip = false,
+                                                expandFrom = Alignment.Top
+                                            ),
+                                        exit = fadeOut(animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing)) +
+                                            shrinkVertically(
+                                                animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing),
+                                                clip = false,
+                                                shrinkTowards = Alignment.Top
+                                            )
                                     ) {
-                                        Spacer(Modifier.height(4.dp))
-                                        Text(
-                                            text = line.translation?.trim().orEmpty(),
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = if (isSelected || isPlayedLine) palette.playedLyricColor else palette.unplayedLyricColor,
-                                            lineHeight = 20.sp,
-                                            textAlign = TextAlign.Center
-                                        )
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(
+                                                text = line.translation?.trim().orEmpty(),
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = if (isSelected || isPlayedLine) palette.playedLyricColor else palette.unplayedLyricColor,
+                                                lineHeight = 20.sp,
+                                                textAlign = TextAlign.Center
+                                            )
+                                        }
+                                    }
+
+                                    AnimatedVisibility(
+                                        visible = showRomaji && !line.romaji.isNullOrBlank(),
+                                        enter = fadeIn(animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing)) +
+                                            expandVertically(
+                                                animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing),
+                                                clip = false,
+                                                expandFrom = Alignment.Top
+                                            ),
+                                        exit = fadeOut(animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing)) +
+                                            shrinkVertically(
+                                                animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing),
+                                                clip = false,
+                                                shrinkTowards = Alignment.Top
+                                            )
+                                    ) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                text = line.romaji?.trim().orEmpty(),
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Normal,
+                                                color = palette.secondaryTextColor,
+                                                lineHeight = 18.sp,
+                                                textAlign = TextAlign.Center
+                                            )
+                                        }
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = isCopyMode,
+            enter = fadeIn(tween(180)) + expandVertically(tween(180)),
+            exit = fadeOut(tween(180)) + shrinkVertically(tween(180))
+        ) {
+            val allSelected = lyricResult.lines.isNotEmpty() && selectedIndices.size == lyricResult.lines.size
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = palette.cardSurfaceColor.copy(alpha = 0.92f),
+                border = BorderStroke(1.dp, palette.cardOutlineColor.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp)
+                    .testTag("lyric_copy_action_bar")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "已选 ${selectedIndices.size} 句",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.primaryTextColor
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Surface(
+                            onClick = onSelectAll,
+                            shape = RoundedCornerShape(12.dp),
+                            color = palette.secondaryButtonContainer.copy(alpha = 0.72f)
+                        ) {
+                            Text(
+                                text = if (allSelected) "取消全选" else "全选",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.onSecondaryButton,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = { if (selectedIndices.isNotEmpty()) onCopySelected() },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (selectedIndices.isNotEmpty()) {
+                            palette.primaryButtonContainer
+                        } else {
+                            palette.secondaryButtonContainer.copy(alpha = 0.4f)
+                        },
+                        modifier = Modifier.testTag("btn_copy_selected_lyrics")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Rounded.ContentCopy,
+                                contentDescription = "复制所选歌词",
+                                tint = if (selectedIndices.isNotEmpty()) palette.onPrimaryButton else palette.secondaryTextColor,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "复制歌词",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selectedIndices.isNotEmpty()) palette.onPrimaryButton else palette.secondaryTextColor
+                            )
                         }
                     }
                 }
@@ -2343,10 +2775,11 @@ private fun SaltQuickFunctionsView(
             palette = palette
         )
 
+        val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .systemBarsPadding()
+                .statusBarsPadding()
                 .padding(horizontal = 20.dp)
         ) {
             // ── 顶部可下拉收起区域（提示条 + 当前曲目卡片 + Header）───────────
@@ -2458,7 +2891,7 @@ private fun SaltQuickFunctionsView(
                 Spacer(Modifier.height(8.dp))
             }
 
-            // ── 快捷功能卡片列表（支持内联二级菜单展开）─────────────────────────────────
+            // ── 快捷功能卡片列表（支持内联二级菜单展开，自由延伸进底部导航栏区域）────────
             Column(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
@@ -2466,7 +2899,7 @@ private fun SaltQuickFunctionsView(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .nestedScroll(nestedScrollConnection)
-                    .padding(vertical = 4.dp)
+                    .padding(top = 4.dp)
             ) {
                 QuickFunctionsCards(
                     displayedTrack = displayedTrack,
@@ -2489,41 +2922,7 @@ private fun SaltQuickFunctionsView(
                     onToggleLoudness = onToggleLoudness,
                     onToggleBlurCoverBg = onToggleBlurCoverBg
                 )
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            // ── 底部收起胶囊按钮 ────────────────────────────────────────────────
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 16.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Surface(
-                    onClick = onDismiss,
-                    shape = RoundedCornerShape(22.dp),
-                    color = palette.secondaryButtonContainer
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = "收起快捷菜单",
-                            tint = palette.onSecondaryButton,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "收起菜单",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = palette.onSecondaryButton
-                        )
-                    }
-                }
+                Spacer(Modifier.height(navBarBottom + 24.dp))
             }
         }
     }
@@ -3257,11 +3656,40 @@ private fun PlaybackStatusSubMenuContent(
             "${audioFormatInfo.bitrateKbps} kbps"
         } else "标准 / 动态比特率"
 
+        val context = LocalContext.current
+        val haptic = LocalHapticFeedback.current
         val bitDepthText = "${audioFormatInfo.bitDepthBits}-bit"
 
-        InfoRow("歌曲名称", media.title, cardSubText, cardText)
-        InfoRow("艺术家", media.artist, cardSubText, cardText)
-        InfoRow("专辑名称", media.album, cardSubText, cardText)
+        InfoRow(
+            label = "歌曲名称",
+            value = media.title,
+            labelColor = cardSubText,
+            valueColor = cardText,
+            onLongClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                copyOriginalTextToClipboard(context, "曲名", media.title, "已复制曲名")
+            }
+        )
+        InfoRow(
+            label = "艺术家",
+            value = media.artist,
+            labelColor = cardSubText,
+            valueColor = cardText,
+            onLongClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                copyOriginalTextToClipboard(context, "歌手", media.artist, "已复制歌手")
+            }
+        )
+        InfoRow(
+            label = "专辑名称",
+            value = media.album,
+            labelColor = cardSubText,
+            valueColor = cardText,
+            onLongClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                copyOriginalTextToClipboard(context, "专辑", media.album, "已复制专辑")
+            }
+        )
         HorizontalDivider(color = cardSubText.copy(alpha = 0.16f))
         InfoRow("音频来源", sourceText, cardSubText, cardText)
         if (!isLocal) {
@@ -3286,35 +3714,12 @@ private fun PlaybackStatusSubMenuContent(
         if (!audioFormatInfo.mimeType.isNullOrBlank()) {
             InfoRow("音频编码格式", audioFormatInfo.mimeType, cardSubText, cardText)
         }
-        HorizontalDivider(color = cardSubText.copy(alpha = 0.16f))
-        val normStatus = when {
-            loudnessState.isBypassedForUsbExclusive -> "USB 独占已自动旁路（源码直通 Bit-Perfect）"
-            loudnessState.isEnabled -> {
-                val gainStr = if (loudnessState.appliedGainDb >= 0) "+${String.format("%.1f", loudnessState.appliedGainDb)}" else String.format("%.1f", loudnessState.appliedGainDb)
-                val peakStr = if (loudnessState.isPeakLimited) " · 触发 -1.0 dBTP 限幅" else ""
-                val negStr = if (loudnessState.isNegativeGainOnly) " · 仅降不升" else ""
-                val waitStr = if (loudnessState.isInterTrackWaiting) " [曲间校准中]" else ""
-                "${loudnessState.source.tierLabel} · ${loudnessState.source.label} · 增益: $gainStr dB (目标: ${String.format("%.1f", loudnessState.targetLufs)} LUFS)$negStr$peakStr$waitStr"
-            }
-            else -> "未开启"
-        }
-        InfoRow("音量均衡状态 (EBU R128)", normStatus, cardSubText, cardText)
         if (!loudnessState.isBypassedForUsbExclusive && loudnessState.sourceLoudnessLufs != null) {
+            HorizontalDivider(color = cardSubText.copy(alpha = 0.16f))
             val peakText = if (loudnessState.sourcePeakDb != null) String.format(" · 真峰值: %.1f dBTP", loudnessState.sourcePeakDb) else ""
             InfoRow(
                 "曲目综合响度",
-                String.format("%.1f LUFS%s (%s)", loudnessState.sourceLoudnessLufs, peakText, loudnessState.source.label),
-                cardSubText,
-                cardText
-            )
-        }
-        if (loudnessState.isEnabled && !loudnessState.isBypassedForUsbExclusive && loudnessState.prefetchedTotalCount > 0) {
-            val avgText = loudnessState.upcomingAverageLufs?.let {
-                String.format(" · 平均 %.1f LUFS", it)
-            } ?: ""
-            InfoRow(
-                "未来队列预计算 (最多 3 首)",
-                "已缓存 ${loudnessState.prefetchedCount}/${loudnessState.prefetchedTotalCount} 首$avgText",
+                String.format("%.1f LUFS%s", loudnessState.sourceLoudnessLufs, peakText),
                 cardSubText,
                 cardText
             )
@@ -3525,17 +3930,201 @@ private fun AddToPlaylistSubMenuContent(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun InfoRow(
     label: String,
     value: String,
     labelColor: Color,
-    valueColor: Color
+    valueColor: Color,
+    onLongClick: (() -> Unit)? = null
 ) {
-    Column {
+    val rowModifier = if (onLongClick != null) {
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .combinedClickable(
+                onClick = {},
+                onLongClick = onLongClick
+            )
+    } else {
+        Modifier.fillMaxWidth()
+    }
+    Column(modifier = rowModifier) {
         Text(label, fontSize = 12.sp, color = labelColor)
         Spacer(Modifier.height(2.dp))
         Text(value, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = valueColor)
+    }
+}
+
+internal enum class LyricTranslateButtonMode {
+    HIDDEN,
+    DIRECT_TRANSLATION,
+    DIRECT_ROMAJI,
+    MENU_BOTH
+}
+
+internal fun resolveLyricTranslateButtonMode(
+    hasTranslation: Boolean,
+    hasRomaji: Boolean
+): LyricTranslateButtonMode = when {
+    hasTranslation && hasRomaji -> LyricTranslateButtonMode.MENU_BOTH
+    hasTranslation -> LyricTranslateButtonMode.DIRECT_TRANSLATION
+    hasRomaji -> LyricTranslateButtonMode.DIRECT_ROMAJI
+    else -> LyricTranslateButtonMode.HIDDEN
+}
+
+internal fun formatLyricsForCopy(
+    lines: List<LyricLine>,
+    selectedIndices: Set<Int>,
+    includeTranslation: Boolean,
+    includeRomaji: Boolean
+): String {
+    if (lines.isEmpty() || selectedIndices.isEmpty()) return ""
+    val output = ArrayList<String>(selectedIndices.size * 3)
+    for (idx in selectedIndices.sorted()) {
+        val line = lines.getOrNull(idx) ?: continue
+        val original = line.text.trim()
+        if (original.isNotEmpty()) {
+            output.add(original)
+        }
+        if (includeTranslation) {
+            val trans = line.translation?.trim()
+            if (!trans.isNullOrEmpty()) {
+                output.add(trans)
+            }
+        }
+        if (includeRomaji) {
+            val roma = line.romaji?.trim()
+            if (!roma.isNullOrEmpty()) {
+                output.add(roma)
+            }
+        }
+    }
+    return output.joinToString("\n")
+}
+
+internal fun copyOriginalTextToClipboard(
+    context: Context,
+    label: String,
+    text: String,
+    toastMessage: String
+): Boolean {
+    val trimmed = text.trim()
+    if (trimmed.isEmpty()) return false
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
+    clipboard.setPrimaryClip(ClipData.newPlainText(label, trimmed))
+    Toast.makeText(context, toastMessage, Toast.LENGTH_SHORT).show()
+    return true
+}
+
+@Composable
+private fun LyricTranslateToggleButton(
+    hasTranslation: Boolean,
+    hasRomaji: Boolean,
+    showTranslation: Boolean,
+    showRomaji: Boolean,
+    onToggleTranslation: () -> Unit,
+    onToggleRomaji: () -> Unit,
+    palette: PlayerExpressivePalette,
+    modifier: Modifier = Modifier
+) {
+    val mode = resolveLyricTranslateButtonMode(hasTranslation, hasRomaji)
+    if (mode == LyricTranslateButtonMode.HIDDEN) return
+
+    var menuExpanded by remember { mutableStateOf(false) }
+    val isActive = when (mode) {
+        LyricTranslateButtonMode.DIRECT_TRANSLATION -> showTranslation
+        LyricTranslateButtonMode.DIRECT_ROMAJI -> showRomaji
+        LyricTranslateButtonMode.MENU_BOTH -> showTranslation || showRomaji
+        LyricTranslateButtonMode.HIDDEN -> false
+    }
+
+    Box(modifier = modifier) {
+        Surface(
+            onClick = {
+                when (mode) {
+                    LyricTranslateButtonMode.DIRECT_TRANSLATION -> onToggleTranslation()
+                    LyricTranslateButtonMode.DIRECT_ROMAJI -> onToggleRomaji()
+                    LyricTranslateButtonMode.MENU_BOTH -> menuExpanded = true
+                    LyricTranslateButtonMode.HIDDEN -> Unit
+                }
+            },
+            shape = CircleShape,
+            color = if (isActive) palette.secondaryButtonContainer else Color.Transparent,
+            modifier = Modifier.size(48.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    Icons.Rounded.Translate,
+                    contentDescription = when (mode) {
+                        LyricTranslateButtonMode.DIRECT_TRANSLATION -> "翻译开关"
+                        LyricTranslateButtonMode.DIRECT_ROMAJI -> "注音开关"
+                        LyricTranslateButtonMode.MENU_BOTH -> "翻译与注音开关"
+                        LyricTranslateButtonMode.HIDDEN -> ""
+                    },
+                    tint = if (isActive) palette.onSecondaryButton else palette.secondaryTextColor
+                )
+            }
+        }
+
+        if (mode == LyricTranslateButtonMode.MENU_BOTH) {
+            DropdownMenu(
+                expanded = menuExpanded,
+                onDismissRequest = { menuExpanded = false },
+                containerColor = palette.cardSurfaceColor.copy(alpha = 0.96f),
+                modifier = Modifier.testTag("lyric_translate_romaji_menu")
+            ) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = "翻译",
+                            color = palette.primaryTextColor,
+                            fontWeight = if (showTranslation) FontWeight.Bold else FontWeight.Normal
+                        )
+                    },
+                    trailingIcon = {
+                        if (showTranslation) {
+                            Icon(
+                                Icons.Rounded.Check,
+                                contentDescription = "已开启翻译",
+                                tint = palette.playedLyricColor,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    },
+                    onClick = {
+                        onToggleTranslation()
+                        menuExpanded = false
+                    },
+                    modifier = Modifier.testTag("menu_toggle_lyric_translation")
+                )
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = "注音",
+                            color = palette.primaryTextColor,
+                            fontWeight = if (showRomaji) FontWeight.Bold else FontWeight.Normal
+                        )
+                    },
+                    trailingIcon = {
+                        if (showRomaji) {
+                            Icon(
+                                Icons.Rounded.Check,
+                                contentDescription = "已开启注音",
+                                tint = palette.playedLyricColor,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    },
+                    onClick = {
+                        onToggleRomaji()
+                        menuExpanded = false
+                    },
+                    modifier = Modifier.testTag("menu_toggle_lyric_romaji")
+                )
+            }
+        }
     }
 }
 

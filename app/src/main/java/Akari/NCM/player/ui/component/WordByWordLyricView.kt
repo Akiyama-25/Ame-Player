@@ -40,28 +40,14 @@ fun WordByWordLyricView(
     activeColor: Color = Color(0xFFCFBCFF),
     inactiveColor: Color = Color.White,
     horizontalAlignment: Alignment.Horizontal = Alignment.CenterHorizontally,
-    hasWordTimestamps: Boolean = line.words.isNotEmpty(),
+    hasWordTimestamps: Boolean = line.hasWordTimestamps,
     fallbackLineDurationMs: Long = 3600L
 ) {
-    val effectiveWords = remember(line, hasWordTimestamps, fallbackLineDurationMs) {
-        if (hasWordTimestamps && line.words.isNotEmpty()) {
+    val effectiveWords = remember(line, hasWordTimestamps) {
+        if (hasWordTimestamps && line.hasWordTimestamps) {
             line.words
         } else {
-            val trimmed = line.text.trim()
-            if (trimmed.isEmpty()) {
-                emptyList()
-            } else {
-                val chars = trimmed.map { it.toString() }
-                val totalDur = fallbackLineDurationMs.coerceIn(800L, 10000L)
-                val step = (totalDur / chars.size.coerceAtLeast(1)).coerceAtLeast(40L)
-                chars.mapIndexed { idx, ch ->
-                    WordInfo(
-                        text = ch,
-                        startOffsetMs = idx * step,
-                        durationMs = step
-                    )
-                }
-            }
+            emptyList()
         }
     }
 

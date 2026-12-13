@@ -72,6 +72,16 @@ internal object NeteaseEndpoints {
     const val URL_WEAPI_RECOMMEND_RESOURCE = "$HOST_DEFAULT/weapi/v1/discovery/recommend/resource"
     const val URL_WEAPI_TOP_PLAYLIST_HIGHQUALITY = "$HOST_DEFAULT/weapi/playlist/highquality/list"
 
+    // User detail, profile update, and avatar upload endpoints
+    const val URL_WEAPI_USER_DETAIL_PREFIX = "$HOST_DEFAULT/weapi/v1/user/detail/"
+    const val URL_WEAPI_USER_PROFILE_UPDATE = "$HOST_DEFAULT/weapi/user/profile/update"
+    const val PATH_EAPI_USER_PROFILE_UPDATE = "/api/user/profile/update"
+    const val URL_EAPI_USER_PROFILE_UPDATE = "$HOST_SERVICE/eapi/user/profile/update"
+    const val URL_WEAPI_NOS_TOKEN_ALLOC = "$HOST_DEFAULT/weapi/nos/token/alloc"
+    const val URL_WEAPI_USER_AVATAR_UPLOAD = "$HOST_DEFAULT/weapi/user/avatar/upload/v1"
+    const val HOST_NOS_UPLOAD = "https://nosup-hz1.127.net"
+    const val NOS_AVATAR_BUCKET = "yyimgs"
+
     // Audio recognition (Shazam v2 audio fingerprint match)
     const val URL_AUDIO_MATCH = "$HOST_SERVICE/api/music/audio/match"
 

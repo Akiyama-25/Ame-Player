@@ -1,5 +1,6 @@
 package Akari.NCM.player.core
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 enum class LyricSource {
@@ -28,11 +29,25 @@ data class LyricLine(
     val durationMs: Long = 0,
     val text: String,
     val translation: String? = null,
-    val roma: String? = null,
+    @SerialName("roma")
+    val romaji: String? = null,
     val words: List<WordInfo> = emptyList(),
     val alignment: LyricAlignment = LyricAlignment.START,
     val backgroundLine: LyricLine? = null
 ) {
+    /** 兼容旧字段名 `roma` 的只读别名 */
+    val roma: String?
+        get() = romaji
+
+    /** 当前行是否具备真实有效的逐字/逐词时间轴（排除仅零时长占位的伪逐字行） */
     val hasWordTimestamps: Boolean
-        get() = words.isNotEmpty()
+        get() = words.isNotEmpty() && words.any { it.durationMs > 0L }
+
+    /** 当前行是否包含翻译文本 */
+    val hasTranslation: Boolean
+        get() = !translation.isNullOrBlank()
+
+    /** 当前行是否包含罗马音/注音文本 */
+    val hasRomaji: Boolean
+        get() = !romaji.isNullOrBlank()
 }

@@ -256,6 +256,7 @@ fun SettingsScreen(
     val loudnessOffsetMode by ThemePrefs.loudnessOffsetModeFlow.collectAsState()
     val loudnessOffsetPercent by ThemePrefs.loudnessOffsetPercentFlow.collectAsState()
     val loudnessOffsetTenthsDb by ThemePrefs.loudnessOffsetTenthsDbFlow.collectAsState()
+    val loudnessPrefetchCount by ThemePrefs.loudnessPrefetchCountFlow.collectAsState()
     val playbackFadeEnabled by ThemePrefs.playbackFadeEnabledFlow.collectAsState()
     val shuffleQueueUseOriginalOrder by ThemePrefs.shuffleQueueUseOriginalOrderFlow.collectAsState()
 
@@ -848,8 +849,13 @@ fun SettingsScreen(
                                                         else -> "标准 (-14.0 LUFS)"
                                                     }
                                                     val negTag = if (loudnessNegativeGainOnly) " · 仅降不升" else ""
+                                                    val prefetchTag = if (loudnessPrefetchCount == 0) {
+                                                        " · 预加载已禁用"
+                                                    } else {
+                                                        " · 预加载 ${loudnessPrefetchCount} 首"
+                                                    }
                                                     Text(
-                                                        text = if (volumeNormalizationEnabled) "已启用 · $targetDesc$negTag · -1.0 dBTP 限幅"
+                                                        text = if (volumeNormalizationEnabled) "已启用 · $targetDesc$negTag$prefetchTag · -1.0 dBTP 限幅"
                                                         else "云端元数据 + 11×3s 稀疏抽样 + 实时前瞻 AGC 三级响度均衡，自动拉平曲目音量差异",
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1102,6 +1108,159 @@ fun SettingsScreen(
                                                             )
                                                             Text(
                                                                 text = if (loudnessOffsetMode == LoudnessOffsetMode.VOLUME_PERCENT) "125%" else "+2.5 dB",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                        }
+                                                    }
+
+                                                    SettingsInnerDivider()
+
+                                                    Column(
+                                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(horizontal = 18.dp, vertical = 12.dp)
+                                                            .testTag("setting_loudness_prefetch")
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .heightIn(min = 36.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.SpaceBetween
+                                                        ) {
+                                                            Text(
+                                                                text = "音量均衡预加载",
+                                                                style = MaterialTheme.typography.bodyLarge,
+                                                                color = MaterialTheme.colorScheme.onSurface,
+                                                                fontWeight = FontWeight.Medium
+                                                            )
+                                                            Row(
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                            ) {
+                                                                if (loudnessPrefetchCount != ThemePrefs.LOUDNESS_PREFETCH_COUNT_DEFAULT) {
+                                                                    TextButton(
+                                                                        onClick = {
+                                                                            ThemePrefs.loudnessPrefetchCount = ThemePrefs.LOUDNESS_PREFETCH_COUNT_DEFAULT
+                                                                        },
+                                                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                                                        modifier = Modifier
+                                                                            .heightIn(min = 28.dp)
+                                                                            .testTag("btn_loudness_prefetch_reset")
+                                                                    ) {
+                                                                        Text("重置", style = MaterialTheme.typography.labelMedium)
+                                                                    }
+                                                                }
+                                                                val isPrefetchDisabled = loudnessPrefetchCount == 0
+                                                                Surface(
+                                                                    shape = RoundedCornerShape(10.dp),
+                                                                    color = if (isPrefetchDisabled) {
+                                                                        MaterialTheme.colorScheme.surfaceContainerHighest
+                                                                    } else {
+                                                                        MaterialTheme.colorScheme.primaryContainer
+                                                                    }
+                                                                ) {
+                                                                    Text(
+                                                                        text = if (isPrefetchDisabled) {
+                                                                            "已禁用 (0 首)"
+                                                                        } else {
+                                                                            "${loudnessPrefetchCount} 首"
+                                                                        },
+                                                                        style = MaterialTheme.typography.labelMedium,
+                                                                        fontWeight = FontWeight.Bold,
+                                                                        color = if (isPrefetchDisabled) {
+                                                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                                                        } else {
+                                                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                                                        },
+                                                                        modifier = Modifier
+                                                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                                                            .testTag("loudness_prefetch_value_text")
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+
+                                                        Text(
+                                                            text = if (loudnessPrefetchCount == 0) {
+                                                                "已禁用后台响度预加载，仅在播放到对应曲目时按需获取或扫描响度，节省后台流量与电量。"
+                                                            } else {
+                                                                "在后台提前获取并计算队列中未来最多 ${loudnessPrefetchCount} 首曲目的响度与均值基准（范围 0–20 首，0 为禁用），提升切歌瞬间的音量平稳度。"
+                                                            },
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                        ) {
+                                                            IconButton(
+                                                                onClick = {
+                                                                    ThemePrefs.loudnessPrefetchCount = loudnessPrefetchCount - 1
+                                                                },
+                                                                enabled = loudnessPrefetchCount > ThemePrefs.LOUDNESS_PREFETCH_COUNT_MIN,
+                                                                modifier = Modifier
+                                                                    .size(34.dp)
+                                                                    .testTag("btn_loudness_prefetch_dec")
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Rounded.Remove,
+                                                                    contentDescription = "减少预加载曲目数",
+                                                                    modifier = Modifier.size(18.dp)
+                                                                )
+                                                            }
+
+                                                            Slider(
+                                                                value = loudnessPrefetchCount.toFloat(),
+                                                                onValueChange = { raw ->
+                                                                    ThemePrefs.loudnessPrefetchCount = kotlin.math.round(raw).toInt()
+                                                                },
+                                                                valueRange = ThemePrefs.LOUDNESS_PREFETCH_COUNT_MIN.toFloat()..ThemePrefs.LOUDNESS_PREFETCH_COUNT_MAX.toFloat(),
+                                                                steps = (ThemePrefs.LOUDNESS_PREFETCH_COUNT_MAX - ThemePrefs.LOUDNESS_PREFETCH_COUNT_MIN) - 1,
+                                                                modifier = Modifier
+                                                                    .weight(1f)
+                                                                    .testTag("slider_loudness_prefetch")
+                                                            )
+
+                                                            IconButton(
+                                                                onClick = {
+                                                                    ThemePrefs.loudnessPrefetchCount = loudnessPrefetchCount + 1
+                                                                },
+                                                                enabled = loudnessPrefetchCount < ThemePrefs.LOUDNESS_PREFETCH_COUNT_MAX,
+                                                                modifier = Modifier
+                                                                    .size(34.dp)
+                                                                    .testTag("btn_loudness_prefetch_inc")
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Rounded.Add,
+                                                                    contentDescription = "增加预加载曲目数",
+                                                                    modifier = Modifier.size(18.dp)
+                                                                )
+                                                            }
+                                                        }
+
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(horizontal = 38.dp),
+                                                            horizontalArrangement = Arrangement.SpaceBetween
+                                                        ) {
+                                                            Text(
+                                                                text = "0 首 (禁用)",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                            Text(
+                                                                text = "默认 ${ThemePrefs.LOUDNESS_PREFETCH_COUNT_DEFAULT} 首",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                            Text(
+                                                                text = "${ThemePrefs.LOUDNESS_PREFETCH_COUNT_MAX} 首",
                                                                 style = MaterialTheme.typography.labelSmall,
                                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                                             )

@@ -419,9 +419,9 @@ class OnlinePlaylistBrowseTest {
             )
         }
 
-        // Verify badges are displayed for infinite cards
-        composeTestRule.onNodeWithText("∞ 雷达漫游").assertIsDisplayed()
-        composeTestRule.onNodeWithText("♪ 单曲漫游").assertIsDisplayed()
+        // Verify visual roam pill badges are removed while roam click routing remains intact
+        composeTestRule.onAllNodesWithText("雷达漫游", substring = true).assertCountEquals(0)
+        composeTestRule.onAllNodesWithText("单曲漫游", substring = true).assertCountEquals(0)
 
         // 1. Click seed radar card -> triggers SongRadio with fallbackPlaylistId
         composeTestRule.onNodeWithText("今天从《Happy Now?》听起|私人雷达").performClick()

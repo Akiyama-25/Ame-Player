@@ -117,7 +117,10 @@ data class CustomPlaylist(
     val ncmPlaylistId: Long? = null,        // 若非空，表示该歌单源自网易云同步
     val coverImgUrl: String? = null,         // 云端歌单封面图
     val lastSyncedAt: Long = 0L             // 上次同步时间戳
-)
+) {
+    val isCloudPlaylist: Boolean
+        get() = ncmPlaylistId != null && ncmPlaylistId > 0L
+}
 
 @Serializable
 data class CloudFavoriteCacheData(
@@ -710,18 +713,112 @@ init {
         savePlaylists()
     }
 
+    fun deletePlaylists(playlistIds: Set<String>): Int {
+        if (playlistIds.isEmpty()) return 0
+        val before = _playlists.value.size
+        _playlists.value = _playlists.value.filterNot { it.id in playlistIds }
+        val removed = before - _playlists.value.size
+        if (removed > 0) {
+            savePlaylists()
+        }
+        return removed
+    }
+
+    fun reorderPlaylist(fromIndex: Int, toIndex: Int): Boolean {
+        val current = _playlists.value
+        if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) {
+            return false
+        }
+        val mutable = current.toMutableList()
+        val item = mutable.removeAt(fromIndex)
+        mutable.add(toIndex, item)
+        _playlists.value = mutable
+        savePlaylists()
+        return true
+    }
+
+    fun setPlaylistOrder(orderedIds: List<String>): Boolean {
+        val current = _playlists.value
+        if (current.size <= 1 || orderedIds.isEmpty()) return false
+        val byId = current.associateBy { it.id }
+        val reordered = ArrayList<CustomPlaylist>(current.size)
+        val seen = HashSet<String>(current.size)
+        for (id in orderedIds) {
+            val item = byId[id]
+            if (item != null && seen.add(id)) {
+                reordered.add(item)
+            }
+        }
+        for (item in current) {
+            if (seen.add(item.id)) {
+                reordered.add(item)
+            }
+        }
+        if (reordered.map { it.id } == current.map { it.id }) return false
+        _playlists.value = reordered
+        savePlaylists()
+        return true
+    }
+
     fun addSongToPlaylist(playlistId: String, song: PlayableMedia) {
-        val songDto = PlayableMediaDTO.fromPlayableMedia(song)
+        addSongsToPlaylist(playlistId, listOf(song))
+    }
+
+    fun addSongsToPlaylist(playlistId: String, songs: List<PlayableMedia>): Int {
+        if (songs.isEmpty()) return 0
+        var addedCount = 0
         _playlists.value = _playlists.value.map { playlist ->
             if (playlist.id == playlistId) {
-                if (playlist.songs.any { it.id == songDto.id }) {
-                    playlist
-                } else {
-                    playlist.copy(songs = playlist.songs + songDto)
+                val existingIds = playlist.songs.map { it.id }.toMutableSet()
+                val toAppend = ArrayList<PlayableMediaDTO>(songs.size)
+                for (song in songs) {
+                    val dto = PlayableMediaDTO.fromPlayableMedia(song)
+                    if (existingIds.add(dto.id)) {
+                        toAppend.add(dto)
+                    }
                 }
-            } else playlist
+                addedCount = toAppend.size
+                if (toAppend.isEmpty()) playlist else playlist.copy(songs = playlist.songs + toAppend)
+            } else {
+                playlist
+            }
         }
-        savePlaylists()
+        if (addedCount > 0) {
+            savePlaylists()
+        }
+        return addedCount
+    }
+
+    /**
+     * 解析曲目对应的网易云云端歌曲 UID：
+     * - 在线曲目：正数 ID 即有效云端 UID
+     * - 本地 NCM / 已嵌入网易云元数据 / 已下载库中的曲目：正数 ID 且非本地 URI 哈希值
+     * - 普通本地添加文件：返回 null（无法匹配云端 UID）
+     */
+    fun resolveCloudSongId(media: PlayableMedia): Long? {
+        return when (media) {
+            is PlayableMedia.Online -> media.id.toLongOrNull()?.takeIf { it > 0L }
+            is PlayableMedia.LocalNcm -> {
+                val parsedId = media.id.toLongOrNull()?.takeIf { it > 0L } ?: return null
+                val uriHashId = media.uri.hashCode().toString()
+                if (media.hasEmbeddedNcmMetadata) {
+                    parsedId
+                } else if (media.isNcm && media.id != uriHashId) {
+                    parsedId
+                } else {
+                    val inDownloaded = _playlists.value
+                        .find { it.ncmPlaylistId == DOWNLOADED_PLAYLIST_ID }
+                        ?.songs
+                        ?.any { it.id == media.id && it.uri == media.uri } == true
+                    if (inDownloaded && media.id != uriHashId) parsedId else null
+                }
+            }
+        }
+    }
+
+    fun canAddAllToCloudPlaylist(songs: List<PlayableMedia>): Boolean {
+        if (songs.isEmpty()) return false
+        return songs.all { resolveCloudSongId(it) != null }
     }
 
     fun removeSongFromPlaylist(playlistId: String, songId: String) {
