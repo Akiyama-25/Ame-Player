@@ -456,12 +456,11 @@ class HomepageAdaptiveGridTest {
     @Config(qualifiers = "w400dp-h800dp")
     fun testDiscoverBlocksHomepage_roamBadgesRemovedButRoamClickLogicIntact() {
         val seedTrack = PlayableMedia.Online(
-            id = "online_556677",
+            id = "556677",
             title = "Blue Bird",
             artist = "Ikimonogakari",
             album = "My Song Your Song",
-            coverUrl = "https://example.com/bluebird.jpg",
-            ncmId = 556677L
+            coverUrl = "https://example.com/bluebird.jpg"
         )
         HomepageCache.dragonBalls = listOf(HomepageDragonBall(id = 1L, name = "每日推荐"))
         HomepageCache.blocks = listOf(
