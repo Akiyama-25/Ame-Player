@@ -8,7 +8,11 @@ import Akari.NCM.player.core.NcmUserPlaylist
 import Akari.NCM.player.core.PlayableMedia
 import android.content.Context
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
@@ -17,6 +21,7 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.security.SecureRandom
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -142,6 +147,9 @@ class PlaylistManager(private val context: Context) {
     private val favoriteCacheFile = File(context.filesDir, "cloud_favorites_aes256.enc")
     private val favoriteKeyFile = File(context.filesDir, ".cloud_favorites_key256.bin")
     private val favoriteCacheLock = Any()
+    private val playlistFileLock = Any()
+    private val playlistWriteVersion = AtomicLong(0L)
+    private val persistenceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _playlists = MutableStateFlow<List<CustomPlaylist>>(emptyList())
     val playlists: StateFlow<List<CustomPlaylist>> = _playlists.asStateFlow()
@@ -212,8 +220,11 @@ class PlaylistManager(private val context: Context) {
                 idMap.putIfAbsent(media.id, media)
                 val k1 = layer1Key(media.title, media.artist)
                 val k2 = layer2Key(media.title, media.artist)
-                val k3 = layer3Key(media.title, media.artist)
-                val k4 = layer4Key(media.title, media.artist)
+                val normTitle3 = normalizeTitleLayer3(media.title).lowercase()
+                val normArtist3 = normalizeArtistLayer3(media.artist).lowercase()
+                val k3 = "$normTitle3 - $normArtist3"
+                val strippedArtist4 = normArtist3.replace(REGEX_LEADING_TRACK_NUM, "").trim().ifEmpty { normArtist3 }
+                val k4 = "$normTitle3 - $strippedArtist4"
                 allL1.putIfAbsent(k1, media)
                 allL2.putIfAbsent(k2, media)
                 allL3.putIfAbsent(k3, media)
@@ -239,8 +250,11 @@ class PlaylistManager(private val context: Context) {
                 for ((t, a) in candidatePairs) {
                     val k1 = layer1Key(t, a)
                     val k2 = layer2Key(t, a)
-                    val k3 = layer3Key(t, a)
-                    val k4 = layer4Key(t, a)
+                    val normTitle3 = normalizeTitleLayer3(t).lowercase()
+                    val normArtist3 = normalizeArtistLayer3(a).lowercase()
+                    val k3 = "$normTitle3 - $normArtist3"
+                    val strippedArtist4 = normArtist3.replace(REGEX_LEADING_TRACK_NUM, "").trim().ifEmpty { normArtist3 }
+                    val k4 = "$normTitle3 - $strippedArtist4"
                     nonNcmL1.putIfAbsent(k1, media)
                     nonNcmL2.putIfAbsent(k2, media)
                     nonNcmL3.putIfAbsent(k3, media)
@@ -332,49 +346,60 @@ class PlaylistManager(private val context: Context) {
         const val LOCAL_FOLDER_PLAYLIST_ID = -9999L
         const val DOWNLOADED_PLAYLIST_ID = -9998L
 
+        private val REGEX_DOUBLE_QUOTES = Regex("[\u201C\u201D\u201E\u201F\u2033\uFF02]")
+        private val REGEX_SINGLE_QUOTES = Regex("[\u2018\u2019\u201A\u201B\u2032\uFF07\u0060\u00B4]")
+        private val REGEX_SLASHES = Regex("[\uFF0F\u2215\u2044]")
+        private val REGEX_BACKSLASHES = Regex("[\uFF3C\u2216]")
+        private val REGEX_COLONS = Regex("[\uFF1A\u2236\uA789]")
+        private val REGEX_ASTERISKS = Regex("[\uFF0A\u2217\u204E]")
+        private val REGEX_PIPES = Regex("[\uFF5C\u2223\u00A6]")
+        private val REGEX_WHITESPACE = Regex("\\s+")
+        private val REGEX_SPECIAL_CHARS = Regex("[*\"<>?\\\\|:]")
+        private val REGEX_LEADING_TRACK_NUM = Regex("^\\d+\\.?\\s*")
+
         private fun unifyFullWidth(input: String): String {
             return java.text.Normalizer.normalize(input, java.text.Normalizer.Form.NFKC)
                 .replace('\u301C', '~') // 兼容日文波浪号 〜 与全角/半角 ~
-                .replace(Regex("[\u201C\u201D\u201E\u201F\u2033\uFF02]"), "\"") // 兼容中文/弯双引号 “ ” 等转标准双引号
-                .replace(Regex("[\u2018\u2019\u201A\u201B\u2032\uFF07\u0060\u00B4]"), "'") // 兼容弯单引号 ‘ ’ 等转标准单引号
-                .replace(Regex("[\uFF0F\u2215\u2044]"), "/") // 兼容全角/特殊斜杠
-                .replace(Regex("[\uFF3C\u2216]"), "\\") // 兼容全角/特殊反斜杠
-                .replace(Regex("[\uFF1A\u2236\uA789]"), ":") // 兼容特殊冒号
-                .replace(Regex("[\uFF0A\u2217\u204E]"), "*") // 兼容特殊星号
-                .replace(Regex("[\uFF5C\u2223\u00A6]"), "|") // 兼容特殊竖线
+                .replace(REGEX_DOUBLE_QUOTES, "\"") // 兼容中文/弯双引号 “ ” 等转标准双引号
+                .replace(REGEX_SINGLE_QUOTES, "'") // 兼容弯单引号 ‘ ’ 等转标准单引号
+                .replace(REGEX_SLASHES, "/") // 兼容全角/特殊斜杠
+                .replace(REGEX_BACKSLASHES, "\\") // 兼容全角/特殊反斜杠
+                .replace(REGEX_COLONS, ":") // 兼容特殊冒号
+                .replace(REGEX_ASTERISKS, "*") // 兼容特殊星号
+                .replace(REGEX_PIPES, "|") // 兼容特殊竖线
         }
 
         fun normalizeArtistLayer2(artist: String): String {
             return artist.replace('/', ' ')
-                .replace(Regex("\\s+"), " ")
+                .replace(REGEX_WHITESPACE, " ")
                 .trim()
         }
 
         fun normalizeTitleLayer2(title: String): String {
             return title.replace('/', ' ')
-                .replace(Regex("\\s+"), " ")
+                .replace(REGEX_WHITESPACE, " ")
                 .trim()
         }
 
         fun normalizeArtistLayer3(artist: String): String {
             return unifyFullWidth(artist)
                 .replace('/', ' ')
-                .replace(Regex("[*\"<>?\\\\|:]"), " ")
-                .replace(Regex("\\s+"), " ")
+                .replace(REGEX_SPECIAL_CHARS, " ")
+                .replace(REGEX_WHITESPACE, " ")
                 .trim()
         }
 
         fun normalizeArtistLayer4(artist: String): String {
             val base = normalizeArtistLayer3(artist)
-            val stripped = base.replace(Regex("^\\d+\\.?\\s*"), "").trim()
+            val stripped = base.replace(REGEX_LEADING_TRACK_NUM, "").trim()
             return stripped.ifEmpty { base }
         }
 
         fun normalizeTitleLayer3(title: String): String {
             return unifyFullWidth(title)
                 .replace('/', ' ')
-                .replace(Regex("[*\"<>?\\\\|:]"), " ")
-                .replace(Regex("\\s+"), " ")
+                .replace(REGEX_SPECIAL_CHARS, " ")
+                .replace(REGEX_WHITESPACE, " ")
                 .trim()
         }
 
@@ -499,12 +524,37 @@ init {
         }
     }
 
-    private fun savePlaylists() {
-        updateLocalMatchCache(_playlists.value)
-        try {
-            val content = json.encodeToString(_playlists.value)
-            playlistFile.writeText(content)
-        } catch (_: Exception) {}
+    private fun persistPlaylistsToDisk(snapshot: List<CustomPlaylist>, version: Long) {
+        synchronized(playlistFileLock) {
+            if (version < playlistWriteVersion.get()) return
+            try {
+                val content = json.encodeToString(snapshot)
+                val tmpFile = File(playlistFile.parentFile, "${playlistFile.name}.tmp")
+                tmpFile.writeText(content)
+                if (!tmpFile.renameTo(playlistFile)) {
+                    playlistFile.writeText(content)
+                    tmpFile.delete()
+                }
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun savePlaylists(
+        rebuildLocalCache: Boolean = true,
+        asyncDiskWrite: Boolean = false
+    ) {
+        val snapshot = _playlists.value
+        if (rebuildLocalCache) {
+            updateLocalMatchCache(snapshot)
+        }
+        val version = playlistWriteVersion.incrementAndGet()
+        if (asyncDiskWrite) {
+            persistenceScope.launch {
+                persistPlaylistsToDisk(snapshot, version)
+            }
+        } else {
+            persistPlaylistsToDisk(snapshot, version)
+        }
     }
 
     fun createPlaylist(name: String): CustomPlaylist {
@@ -724,7 +774,7 @@ init {
         return removed
     }
 
-    fun reorderPlaylist(fromIndex: Int, toIndex: Int): Boolean {
+    fun reorderPlaylist(fromIndex: Int, toIndex: Int, persistAsync: Boolean = false): Boolean {
         val current = _playlists.value
         if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) {
             return false
@@ -733,11 +783,11 @@ init {
         val item = mutable.removeAt(fromIndex)
         mutable.add(toIndex, item)
         _playlists.value = mutable
-        savePlaylists()
+        savePlaylists(rebuildLocalCache = false, asyncDiskWrite = persistAsync)
         return true
     }
 
-    fun setPlaylistOrder(orderedIds: List<String>): Boolean {
+    fun setPlaylistOrder(orderedIds: List<String>, persistAsync: Boolean = false): Boolean {
         val current = _playlists.value
         if (current.size <= 1 || orderedIds.isEmpty()) return false
         val byId = current.associateBy { it.id }
@@ -756,7 +806,7 @@ init {
         }
         if (reordered.map { it.id } == current.map { it.id }) return false
         _playlists.value = reordered
-        savePlaylists()
+        savePlaylists(rebuildLocalCache = false, asyncDiskWrite = persistAsync)
         return true
     }
 

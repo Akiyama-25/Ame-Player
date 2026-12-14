@@ -462,39 +462,6 @@ fun MainScreen(
                         modifier = Modifier.weight(1f),
                         containerColor = MaterialTheme.colorScheme.background,
                         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                        topBar = {
-                            TopAppBar(
-                                title = {},
-                                actions = {
-                                    if (selectedTab == 0 && selectedOnlinePlaylist == null) {
-                                        IconButton(onClick = { homepageRefreshTrigger++ }) {
-                                            Icon(Icons.Rounded.Refresh, contentDescription = "刷新首页")
-                                        }
-                                    }
-                                    if (selectedTab == 1 && selectedPlaylistForDetail == null) {
-                                        IconButton(
-                                            onClick = { showProfileEditDialog = true },
-                                            modifier = Modifier.testTag("btn_my_edit_profile")
-                                        ) {
-                                            Icon(Icons.Rounded.ManageAccounts, contentDescription = "个人资料")
-                                        }
-                                    }
-                                    IconButton(onClick = {
-                                        showSearchScreen = true
-                                    }) {
-                                        Icon(Icons.Rounded.Search, contentDescription = "搜索")
-                                    }
-                                    IconButton(onClick = {
-                                        showSettingsScreen = true
-                                    }) {
-                                        Icon(Icons.Rounded.Settings, contentDescription = "设置")
-                                    }
-                                },
-                                colors = TopAppBarDefaults.topAppBarColors(
-                                    containerColor = MaterialTheme.colorScheme.background
-                                )
-                            )
-                        },
                         bottomBar = {
                             // 仅保留图标的紧凑底部页面切换栏，背景色无缝延伸至屏幕最底端（消除导航手势区色块断开/留白）
                             if (!useNavRail) {
@@ -574,27 +541,41 @@ fun MainScreen(
                                                             swipeEdge = onlinePlaylistBackState.swipeEdge
                                                         )
                                                 ) {
-                                                    UserHomepageView(
-                                                        ncmApi = ncmApi,
-                                                        sessionManager = sessionManager,
-                                                        refreshTrigger = homepageRefreshTrigger,
-                                                        onPlaylistClick = { target: OnlinePlaylistTarget ->
-                                                            selectedOnlinePlaylist = target
-                                                        },
-                                                        onDailyRecommendClick = {
-                                                            selectedOnlinePlaylist = OnlinePlaylistTarget(
-                                                                id = -1L,
-                                                                title = "每日推荐",
-                                                                coverImgUrl = HomepageCache.firstSongCover ?: "",
-                                                                description = "根据你的音乐口味生成 · 每天 6:00 更新",
-                                                                isDailyRecommend = true
+                                                    Column(modifier = Modifier.fillMaxSize()) {
+                                                        MainTopAppBar(
+                                                            showRefresh = true,
+                                                            onRefresh = { homepageRefreshTrigger++ },
+                                                            onSearch = { showSearchScreen = true },
+                                                            onSettings = { showSettingsScreen = true }
+                                                        )
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .weight(1f)
+                                                                .fillMaxWidth()
+                                                        ) {
+                                                            UserHomepageView(
+                                                                ncmApi = ncmApi,
+                                                                sessionManager = sessionManager,
+                                                                refreshTrigger = homepageRefreshTrigger,
+                                                                onPlaylistClick = { target: OnlinePlaylistTarget ->
+                                                                    selectedOnlinePlaylist = target
+                                                                },
+                                                                onDailyRecommendClick = {
+                                                                    selectedOnlinePlaylist = OnlinePlaylistTarget(
+                                                                        id = -1L,
+                                                                        title = "每日推荐",
+                                                                        coverImgUrl = HomepageCache.firstSongCover ?: "",
+                                                                        description = "根据你的音乐口味生成 · 每天 6:00 更新",
+                                                                        isDailyRecommend = true
+                                                                    )
+                                                                },
+                                                                onInfinitePlayClick = { mode, initialTracks, toastMsg ->
+                                                                    playerEngine.startInfinitePlayback(mode, initialTracks)
+                                                                    Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
+                                                                }
                                                             )
-                                                        },
-                                                        onInfinitePlayClick = { mode, initialTracks, toastMsg ->
-                                                            playerEngine.startInfinitePlayback(mode, initialTracks)
-                                                            Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
                                                         }
-                                                    )
+                                                    }
                                                     val onlineScrimAlpha = 0.35f * (1f - PredictiveBackEasing.transform(onlinePlaylistBackState.progress.coerceIn(0f, 1f)))
                                                     if (onlineScrimAlpha > 0.005f) {
                                                         Box(
@@ -639,6 +620,8 @@ fun MainScreen(
                                                             currentMedia = currentMedia,
                                                             isPlaying = isPlaying,
                                                             showMatchStatusPreference = showMatchStatusPreference,
+                                                            extendUnderStatusBar = true,
+                                                            applyNavBarBottomInset = useNavRail,
                                                             onBack = { selectedOnlinePlaylist = null },
                                                             onSongAction = { media, pContext ->
                                                                 actionMedia = media
@@ -651,27 +634,41 @@ fun MainScreen(
                                                         )
                                                     }
                                                 } else {
-                                                    UserHomepageView(
-                                                        ncmApi = ncmApi,
-                                                        sessionManager = sessionManager,
-                                                        refreshTrigger = homepageRefreshTrigger,
-                                                        onPlaylistClick = { target: OnlinePlaylistTarget ->
-                                                            selectedOnlinePlaylist = target
-                                                        },
-                                                        onDailyRecommendClick = {
-                                                            selectedOnlinePlaylist = OnlinePlaylistTarget(
-                                                                id = -1L,
-                                                                title = "每日推荐",
-                                                                coverImgUrl = HomepageCache.firstSongCover ?: "",
-                                                                description = "根据你的音乐口味生成 · 每天 6:00 更新",
-                                                                isDailyRecommend = true
+                                                    Column(modifier = Modifier.fillMaxSize()) {
+                                                        MainTopAppBar(
+                                                            showRefresh = true,
+                                                            onRefresh = { homepageRefreshTrigger++ },
+                                                            onSearch = { showSearchScreen = true },
+                                                            onSettings = { showSettingsScreen = true }
+                                                        )
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .weight(1f)
+                                                                .fillMaxWidth()
+                                                        ) {
+                                                            UserHomepageView(
+                                                                ncmApi = ncmApi,
+                                                                sessionManager = sessionManager,
+                                                                refreshTrigger = homepageRefreshTrigger,
+                                                                onPlaylistClick = { target: OnlinePlaylistTarget ->
+                                                                    selectedOnlinePlaylist = target
+                                                                },
+                                                                onDailyRecommendClick = {
+                                                                    selectedOnlinePlaylist = OnlinePlaylistTarget(
+                                                                        id = -1L,
+                                                                        title = "每日推荐",
+                                                                        coverImgUrl = HomepageCache.firstSongCover ?: "",
+                                                                        description = "根据你的音乐口味生成 · 每天 6:00 更新",
+                                                                        isDailyRecommend = true
+                                                                    )
+                                                                },
+                                                                onInfinitePlayClick = { mode, initialTracks, toastMsg ->
+                                                                    playerEngine.startInfinitePlayback(mode, initialTracks)
+                                                                    Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
+                                                                }
                                                             )
-                                                        },
-                                                        onInfinitePlayClick = { mode, initialTracks, toastMsg ->
-                                                            playerEngine.startInfinitePlayback(mode, initialTracks)
-                                                            Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
                                                         }
-                                                    )
+                                                    }
                                                 }
                                             }
                                         }
@@ -688,19 +685,31 @@ fun MainScreen(
                                                             swipeEdge = playlistDetailBackState.swipeEdge
                                                         )
                                                 ) {
-                                                    PlaylistsView(
-                                                        playlists = customPlaylists,
-                                                        playlistManager = playlistManager,
-                                                        sessionManager = sessionManager,
-                                                        isLoggedIn = isLoggedIn,
-                                                        hasApi = hasApi,
-                                                        onSelectPlaylist = { selectedPlaylistForDetail = it },
-                                                        onReSyncPlaylist = reSyncPlaylist,
-                                                        onCreatePlaylist = { showCreateDialog = true },
-                                                        onSyncCloudPlaylists = { showSyncCloudDialog = true },
-                                                        onOpenProfileEdit = { showProfileEditDialog = true },
-                                                        onOpenLogin = { showWebLoginScreen = true }
-                                                    )
+                                                    Column(modifier = Modifier.fillMaxSize()) {
+                                                        MainTopAppBar(
+                                                            onSearch = { showSearchScreen = true },
+                                                            onSettings = { showSettingsScreen = true }
+                                                        )
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .weight(1f)
+                                                                .fillMaxWidth()
+                                                        ) {
+                                                            PlaylistsView(
+                                                                playlists = customPlaylists,
+                                                                playlistManager = playlistManager,
+                                                                sessionManager = sessionManager,
+                                                                isLoggedIn = isLoggedIn,
+                                                                hasApi = hasApi,
+                                                                onSelectPlaylist = { selectedPlaylistForDetail = it },
+                                                                onReSyncPlaylist = reSyncPlaylist,
+                                                                onCreatePlaylist = { showCreateDialog = true },
+                                                                onSyncCloudPlaylists = { showSyncCloudDialog = true },
+                                                                onOpenProfileEdit = { showProfileEditDialog = true },
+                                                                onOpenLogin = { showWebLoginScreen = true }
+                                                            )
+                                                        }
+                                                    }
                                                     val detailScrimAlpha = 0.35f * (1f - PredictiveBackEasing.transform(playlistDetailBackState.progress.coerceIn(0f, 1f)))
                                                     if (detailScrimAlpha > 0.005f) {
                                                         Box(
@@ -792,355 +801,371 @@ fun MainScreen(
                                                             m.id == curMedia.id || (curMedia is PlayableMedia.LocalNcm && songDto.uri != null && songDto.uri == curMedia.uri)
                                                         }
                                                     }
+                                                    val localDetailStatusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+                                                    val localDetailNavBarBottom = if (useNavRail) {
+                                                        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                                                    } else {
+                                                        0.dp
+                                                    }
+                                                    val localHeaderItemCount = 3
+
                                                     Box(
                                                         modifier = Modifier
                                                             .fillMaxSize()
+                                                            .testTag("local_playlist_detail_root")
                                                             .predictiveBackForeground(state = playlistDetailBackState, pullDownDp = 12f)
                                                             .background(MaterialTheme.colorScheme.background)
                                                     ) {
-                                                        Column(
+                                                        Box(
                                                             modifier = Modifier
                                                                 .fillMaxSize()
                                                                 .wrapContentWidth(androidx.compose.ui.Alignment.CenterHorizontally)
                                                                 .widthIn(max = 840.dp)
                                                         ) {
-                                                            Row(
-                                                                modifier = Modifier
-                                                                    .fillMaxWidth()
-                                                                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                                                                verticalAlignment = Alignment.CenterVertically
+                                                            LazyColumn(
+                                                                state = localPlaylistListState,
+                                                                modifier = Modifier.fillMaxSize(),
+                                                                contentPadding = PaddingValues(
+                                                                    top = localDetailStatusBarTop,
+                                                                    bottom = localDetailNavBarBottom + 96.dp
+                                                                )
                                                             ) {
-                                                                IconButton(onClick = {
-                                                                    if (isTrackMultiSelectMode) {
-                                                                        isTrackMultiSelectMode = false
-                                                                        selectedTrackKeys = emptySet()
-                                                                    } else {
-                                                                        selectedPlaylistForDetail = null
-                                                                    }
-                                                                }) {
-                                                                    Icon(
-                                                                        if (isTrackMultiSelectMode) Icons.Rounded.Close else Icons.AutoMirrored.Rounded.ArrowBack,
-                                                                        contentDescription = if (isTrackMultiSelectMode) "退出多选" else "返回",
-                                                                        tint = MaterialTheme.colorScheme.onSurface
-                                                                    )
-                                                                }
-                                                                Column(
-                                                                    modifier = Modifier
-                                                                        .weight(1f)
-                                                                        .padding(horizontal = 8.dp)
-                                                                ) {
-                                                                    Text(
-                                                                        currentPlaylist.name,
-                                                                        style = MaterialTheme.typography.titleLarge,
-                                                                        fontWeight = FontWeight.Bold,
-                                                                        color = MaterialTheme.colorScheme.onSurface,
-                                                                        maxLines = 1,
-                                                                        overflow = TextOverflow.Ellipsis
-                                                                    )
-                                                                    Spacer(modifier = Modifier.height(2.dp))
-                                                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                                                        Text(
-                                                                            "${currentPlaylist.songs.size} songs",
-                                                                            style = MaterialTheme.typography.bodyMedium,
-                                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                                        )
-                                                                        if (currentPlaylist.ncmPlaylistId == PlaylistManager.DOWNLOADED_PLAYLIST_ID) {
-                                                                            Spacer(modifier = Modifier.width(8.dp))
-                                                                            Surface(
-                                                                                shape = RoundedCornerShape(4.dp),
-                                                                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                                                                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                                                            ) {
-                                                                                Text(
-                                                                                    text = "离线",
-                                                                                    fontSize = 10.sp,
-                                                                                    fontWeight = FontWeight.Medium,
-                                                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                                                )
-                                                                            }
-                                                                        } else if (currentPlaylist.ncmPlaylistId != null &&
-                                                                            currentPlaylist.ncmPlaylistId != PlaylistManager.LOCAL_FOLDER_PLAYLIST_ID
-                                                                        ) {
-                                                                            Spacer(modifier = Modifier.width(8.dp))
-                                                                            Surface(
-                                                                                shape = RoundedCornerShape(4.dp),
-                                                                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-                                                                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                                                                            ) {
-                                                                                Text(
-                                                                                    text = "云端",
-                                                                                    fontSize = 10.sp,
-                                                                                    fontWeight = FontWeight.Medium,
-                                                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                                                )
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                                    if (currentPlaylist.ncmPlaylistId != null && hasApi && isLoggedIn) {
-                                                                        IconButton(onClick = { reSyncPlaylist(currentPlaylist) }) {
-                                                                            Icon(
-                                                                                Icons.Rounded.Sync,
-                                                                                contentDescription = "重新同步",
-                                                                                tint = MaterialTheme.colorScheme.primary
-                                                                            )
-                                                                        }
-                                                                        Spacer(modifier = Modifier.width(4.dp))
-                                                                    }
-                                                                    if (currentPlaylist.songs.isNotEmpty()) {
+                                                                item(key = "local_top_bar") {
+                                                                    Row(
+                                                                        modifier = Modifier
+                                                                            .fillMaxWidth()
+                                                                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                                                                        verticalAlignment = Alignment.CenterVertically
+                                                                    ) {
                                                                         IconButton(onClick = {
-                                                                            isPlaylistSearchActive = !isPlaylistSearchActive
-                                                                            if (!isPlaylistSearchActive) inPlaylistSearchQuery = ""
+                                                                            if (isTrackMultiSelectMode) {
+                                                                                isTrackMultiSelectMode = false
+                                                                                selectedTrackKeys = emptySet()
+                                                                            } else {
+                                                                                selectedPlaylistForDetail = null
+                                                                            }
                                                                         }) {
                                                                             Icon(
-                                                                                if (isPlaylistSearchActive) Icons.Rounded.SearchOff else Icons.Rounded.Search,
-                                                                                contentDescription = "歌单内搜索",
-                                                                                tint = if (isPlaylistSearchActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                                                                if (isTrackMultiSelectMode) Icons.Rounded.Close else Icons.AutoMirrored.Rounded.ArrowBack,
+                                                                                contentDescription = if (isTrackMultiSelectMode) "退出多选" else "返回",
+                                                                                tint = MaterialTheme.colorScheme.onSurface
                                                                             )
+                                                                        }
+                                                                        Column(
+                                                                            modifier = Modifier
+                                                                                .weight(1f)
+                                                                                .padding(horizontal = 8.dp)
+                                                                        ) {
+                                                                            Text(
+                                                                                currentPlaylist.name,
+                                                                                style = MaterialTheme.typography.titleLarge,
+                                                                                fontWeight = FontWeight.Bold,
+                                                                                color = MaterialTheme.colorScheme.onSurface,
+                                                                                maxLines = 1,
+                                                                                overflow = TextOverflow.Ellipsis
+                                                                            )
+                                                                            Spacer(modifier = Modifier.height(2.dp))
+                                                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                                                Text(
+                                                                                    "${currentPlaylist.songs.size} songs",
+                                                                                    style = MaterialTheme.typography.bodyMedium,
+                                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                                )
+                                                                                if (currentPlaylist.ncmPlaylistId == PlaylistManager.DOWNLOADED_PLAYLIST_ID) {
+                                                                                    Spacer(modifier = Modifier.width(8.dp))
+                                                                                    Surface(
+                                                                                        shape = RoundedCornerShape(4.dp),
+                                                                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                                                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                                                                    ) {
+                                                                                        Text(
+                                                                                            text = "离线",
+                                                                                            fontSize = 10.sp,
+                                                                                            fontWeight = FontWeight.Medium,
+                                                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                                                        )
+                                                                                    }
+                                                                                } else if (currentPlaylist.ncmPlaylistId != null &&
+                                                                                    currentPlaylist.ncmPlaylistId != PlaylistManager.LOCAL_FOLDER_PLAYLIST_ID
+                                                                                ) {
+                                                                                    Spacer(modifier = Modifier.width(8.dp))
+                                                                                    Surface(
+                                                                                        shape = RoundedCornerShape(4.dp),
+                                                                                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                                                                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                                                                    ) {
+                                                                                        Text(
+                                                                                            text = "云端",
+                                                                                            fontSize = 10.sp,
+                                                                                            fontWeight = FontWeight.Medium,
+                                                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                                                        )
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                                                            if (currentPlaylist.ncmPlaylistId != null && hasApi && isLoggedIn) {
+                                                                                IconButton(onClick = { reSyncPlaylist(currentPlaylist) }) {
+                                                                                    Icon(
+                                                                                        Icons.Rounded.Sync,
+                                                                                        contentDescription = "重新同步",
+                                                                                        tint = MaterialTheme.colorScheme.primary
+                                                                                    )
+                                                                                }
+                                                                                Spacer(modifier = Modifier.width(4.dp))
+                                                                            }
+                                                                            if (currentPlaylist.songs.isNotEmpty()) {
+                                                                                IconButton(onClick = {
+                                                                                    isPlaylistSearchActive = !isPlaylistSearchActive
+                                                                                    if (!isPlaylistSearchActive) inPlaylistSearchQuery = ""
+                                                                                }) {
+                                                                                    Icon(
+                                                                                        if (isPlaylistSearchActive) Icons.Rounded.SearchOff else Icons.Rounded.Search,
+                                                                                        contentDescription = "歌单内搜索",
+                                                                                        tint = if (isPlaylistSearchActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                                                                    )
+                                                                                }
+                                                                            }
                                                                         }
                                                                     }
                                                                 }
-                                                            }
 
-                                                            // Search bar inside playlist (Animated)
-                                                            AnimatedVisibility(
-                                                                visible = isPlaylistSearchActive,
-                                                                enter = expandVertically() + fadeIn(),
-                                                                exit = shrinkVertically() + fadeOut()
-                                                            ) {
-                                                                OutlinedTextField(
-                                                                    value = inPlaylistSearchQuery,
-                                                                    onValueChange = { inPlaylistSearchQuery = it },
-                                                                    placeholder = {
-                                                                        Text(
-                                                                            "在《${currentPlaylist.name}》中搜索歌曲/歌手/专辑...",
-                                                                            style = MaterialTheme.typography.bodyMedium,
-                                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                                        )
-                                                                    },
-                                                                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                                                                    trailingIcon = {
-                                                                        if (inPlaylistSearchQuery.isNotEmpty()) {
-                                                                            IconButton(onClick = { inPlaylistSearchQuery = "" }) {
-                                                                                Icon(Icons.Rounded.Close, contentDescription = "清空")
-                                                                            }
-                                                                        }
-                                                                    },
-                                                                    singleLine = true,
-                                                                    modifier = Modifier
-                                                                        .fillMaxWidth()
-                                                                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                                                                    shape = RoundedCornerShape(12.dp)
-                                                                )
-                                                            }
-
-                                                            // Multi-select Action Bar OR Play All Action Row
-                                                            if (isTrackMultiSelectMode) {
-                                                                TrackMultiSelectActionBar(
-                                                                    selectedCount = selectedTrackKeys.size,
-                                                                    totalCount = displayedSongs.size,
-                                                                    onExit = {
-                                                                        isTrackMultiSelectMode = false
-                                                                        selectedTrackKeys = emptySet()
-                                                                    },
-                                                                    onToggleSelectAll = {
-                                                                        val allDisplayedKeys = displayedSongs.map { "${it.first}_${it.second.id}" }.toSet()
-                                                                        selectedTrackKeys = if (allDisplayedKeys.isNotEmpty() && selectedTrackKeys.containsAll(allDisplayedKeys)) {
-                                                                            emptySet()
-                                                                        } else {
-                                                                            allDisplayedKeys
-                                                                        }
-                                                                    },
-                                                                    onAddToPlaylist = {
-                                                                        if (selectedTrackKeys.isNotEmpty()) {
-                                                                            showBatchAddTracksDialog = true
-                                                                        }
-                                                                    }
-                                                                )
-                                                            } else if (currentPlaylist.songs.isNotEmpty()) {
-                                                                Row(
-                                                                    modifier = Modifier
-                                                                        .fillMaxWidth()
-                                                                        .horizontalScroll(rememberScrollState())
-                                                                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                                                                    verticalAlignment = Alignment.CenterVertically
-                                                                ) {
-                                                                    FilledTonalButton(
-                                                                        onClick = {
-                                                                            val filteredSongs = if (inPlaylistSearchQuery.isBlank()) {
-                                                                                currentPlaylist.songs
-                                                                            } else {
-                                                                                val q = inPlaylistSearchQuery.trim().lowercase()
-                                                                                currentPlaylist.songs.filter {
-                                                                                    it.title.lowercase().contains(q) ||
-                                                                                    it.artist.lowercase().contains(q) ||
-                                                                                    it.album.lowercase().contains(q)
-                                                                                }
-                                                                            }
-                                                                            val playableList = filteredSongs.map { dto ->
-                                                                                val m = dto.toPlayableMedia()
-                                                                                if (m is PlayableMedia.Online) {
-                                                                                    playlistManager.findLocalMatch(m) ?: m
-                                                                                } else m
-                                                                            }
-                                                                            val startIndex = if (playerEngine.shuffleEnabled.value && playableList.size > 1) {
-                                                                                kotlin.random.Random.nextInt(playableList.size)
-                                                                            } else 0
-                                                                            playerEngine.loadPlaylist(playableList, startIndex, detailPlaylistSourceType)
-                                                                            playerEngine.play()
-                                                                        },
-                                                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                                                                // Search bar inside playlist (Animated)
+                                                                item(key = "local_in_playlist_search") {
+                                                                    androidx.compose.animation.AnimatedVisibility(
+                                                                        visible = isPlaylistSearchActive,
+                                                                        enter = expandVertically() + fadeIn(),
+                                                                        exit = shrinkVertically() + fadeOut()
                                                                     ) {
-                                                                        Icon(Icons.Rounded.PlayArrow, contentDescription = null)
-                                                                        Spacer(modifier = Modifier.width(4.dp))
-                                                                        Text(if (inPlaylistSearchQuery.isNotBlank()) "播放筛选 (${displayedSongs.size})" else "全部播放 (${currentPlaylist.songs.size})")
-                                                                    }
-
-                                                                    if (isCurrentMediaInThisLocalPlaylist) {
-                                                                        Spacer(modifier = Modifier.width(8.dp))
-                                                                        FilledTonalButton(
-                                                                            onClick = {
-                                                                                scope.launch {
-                                                                                    val cur = currentMedia
-                                                                                    val isTarget = { songDto: Akari.NCM.player.data.PlayableMediaDTO ->
-                                                                                        val m = songDto.toPlayableMedia()
-                                                                                        m.id == cur?.id || (cur is PlayableMedia.LocalNcm && songDto.uri != null && songDto.uri == cur.uri)
-                                                                                    }
-                                                                                    if (inPlaylistSearchQuery.isNotBlank() && displayedSongs.none { (_, songDto, _) -> isTarget(songDto) }) {
-                                                                                        inPlaylistSearchQuery = ""
-                                                                                    }
-                                                                                    if (matchFilterMode != 0 && displayedSongs.none { (_, songDto, _) -> isTarget(songDto) }) {
-                                                                                        matchFilterMode = 0
-                                                                                    }
-                                                                                    val targetIdx = displayedSongs.indexOfFirst { (_, songDto, _) -> isTarget(songDto) }
-                                                                                    if (targetIdx >= 0) {
-                                                                                        localPlaylistListState.animateScrollToItem(targetIdx)
+                                                                        OutlinedTextField(
+                                                                            value = inPlaylistSearchQuery,
+                                                                            onValueChange = { inPlaylistSearchQuery = it },
+                                                                            placeholder = {
+                                                                                Text(
+                                                                                    "在《${currentPlaylist.name}》中搜索歌曲/歌手/专辑...",
+                                                                                    style = MaterialTheme.typography.bodyMedium,
+                                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                                )
+                                                                            },
+                                                                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                                                                            trailingIcon = {
+                                                                                if (inPlaylistSearchQuery.isNotEmpty()) {
+                                                                                    IconButton(onClick = { inPlaylistSearchQuery = "" }) {
+                                                                                        Icon(Icons.Rounded.Close, contentDescription = "清空")
                                                                                     }
                                                                                 }
                                                                             },
-                                                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                                                            modifier = Modifier.testTag("btn_locate_local_track")
-                                                                        ) {
-                                                                            Icon(
-                                                                                imageVector = Icons.Rounded.MyLocation,
-                                                                                contentDescription = "定位当前播放",
-                                                                                modifier = Modifier.size(16.dp)
-                                                                            )
-                                                                            Spacer(modifier = Modifier.width(4.dp))
-                                                                            Text("定位", fontSize = 12.sp)
-                                                                        }
-                                                                    }
-
-                                                                    if (showMatchStatusPreference) {
-                                                                        Spacer(modifier = Modifier.width(12.dp))
-                                                                        Row(
-                                                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                                            verticalAlignment = Alignment.CenterVertically
-                                                                        ) {
-                                                                            FilterChip(
-                                                                                selected = matchFilterMode == 0,
-                                                                                onClick = { matchFilterMode = 0 },
-                                                                                label = { Text("全部 (${songMatchTriples.size})", fontSize = 12.sp) }
-                                                                            )
-                                                                            FilterChip(
-                                                                                selected = matchFilterMode == 1,
-                                                                                onClick = { matchFilterMode = 1 },
-                                                                                label = { Text("已匹配 ($matchedCount)", fontSize = 12.sp) }
-                                                                            )
-                                                                            FilterChip(
-                                                                                selected = matchFilterMode == 2,
-                                                                                onClick = { matchFilterMode = 2 },
-                                                                                label = { Text("未匹配 ($unmatchedCount)", fontSize = 12.sp) }
-                                                                            )
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-
-                                                            if (currentPlaylist.songs.isEmpty()) {
-                                                                Box(
-                                                                    modifier = Modifier.fillMaxSize(),
-                                                                    contentAlignment = Alignment.Center
-                                                                ) {
-                                                                    Text(
-                                                                        "歌单内暂无歌曲",
-                                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                                    )
-                                                                }
-                                                            } else {
-                                                                if (displayedSongs.isEmpty()) {
-                                                                    Box(
-                                                                        modifier = Modifier.fillMaxSize(),
-                                                                        contentAlignment = Alignment.Center
-                                                                    ) {
-                                                                        Text(
-                                                                            if (inPlaylistSearchQuery.isNotBlank()) "未在歌单内找到匹配歌曲"
-                                                                            else if (matchFilterMode == 1) "暂无已匹配的歌曲"
-                                                                            else "暂无未匹配的歌曲",
-                                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                            singleLine = true,
+                                                                            modifier = Modifier
+                                                                                .fillMaxWidth()
+                                                                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                                                                            shape = RoundedCornerShape(12.dp)
                                                                         )
                                                                     }
-                                                                } else {
-                                                                    LazyColumn(
-                                                                        state = localPlaylistListState,
-                                                                        modifier = Modifier.fillMaxSize(),
-                                                                        contentPadding = PaddingValues(bottom = 96.dp)
-                                                                    ) {
-                                                                        items(displayedSongs, key = { "${it.first}_${it.second.id}" }) { (origIndex, songDto, isMatched) ->
-                                                                            val media = songDto.toPlayableMedia()
-                                                                            val trackKey = "${origIndex}_${songDto.id}"
-                                                                            val isTrackSelected = trackKey in selectedTrackKeys
-                                                                            SongItem(
-                                                                                media = media,
-                                                                                isCurrentTrack = currentMedia?.id == media.id,
-                                                                                isPlaying = isPlaying && currentMedia?.id == media.id,
-                                                                                isLocalMatch = isMatched,
-                                                                                isMultiSelectMode = isTrackMultiSelectMode,
-                                                                                isSelected = isTrackSelected,
-                                                                                onLongClick = {
-                                                                                    isTrackMultiSelectMode = true
-                                                                                    selectedTrackKeys = selectedTrackKeys + trackKey
-                                                                                },
+                                                                }
+
+                                                                // Multi-select Action Bar OR Play All Action Row
+                                                                item(key = "local_action_row") {
+                                                                    if (isTrackMultiSelectMode) {
+                                                                        TrackMultiSelectActionBar(
+                                                                            selectedCount = selectedTrackKeys.size,
+                                                                            totalCount = displayedSongs.size,
+                                                                            onExit = {
+                                                                                isTrackMultiSelectMode = false
+                                                                                selectedTrackKeys = emptySet()
+                                                                            },
+                                                                            onToggleSelectAll = {
+                                                                                val allDisplayedKeys = displayedSongs.map { "${it.first}_${it.second.id}" }.toSet()
+                                                                                selectedTrackKeys = if (allDisplayedKeys.isNotEmpty() && selectedTrackKeys.containsAll(allDisplayedKeys)) {
+                                                                                    emptySet()
+                                                                                } else {
+                                                                                    allDisplayedKeys
+                                                                                }
+                                                                            },
+                                                                            onAddToPlaylist = {
+                                                                                if (selectedTrackKeys.isNotEmpty()) {
+                                                                                    showBatchAddTracksDialog = true
+                                                                                }
+                                                                            }
+                                                                        )
+                                                                    } else if (currentPlaylist.songs.isNotEmpty()) {
+                                                                        Row(
+                                                                            modifier = Modifier
+                                                                                .fillMaxWidth()
+                                                                                .horizontalScroll(rememberScrollState())
+                                                                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                                                                            verticalAlignment = Alignment.CenterVertically
+                                                                        ) {
+                                                                            FilledTonalButton(
                                                                                 onClick = {
-                                                                                    if (isTrackMultiSelectMode) {
-                                                                                        selectedTrackKeys = if (isTrackSelected) {
-                                                                                            selectedTrackKeys - trackKey
-                                                                                        } else {
-                                                                                            selectedTrackKeys + trackKey
-                                                                                        }
+                                                                                    val filteredSongs = if (inPlaylistSearchQuery.isBlank()) {
+                                                                                        currentPlaylist.songs
                                                                                     } else {
-                                                                                        val songsSource = if (inPlaylistSearchQuery.isNotBlank() || matchFilterMode == 0) {
-                                                                                            currentPlaylist.songs
-                                                                                        } else {
-                                                                                            displayedSongs.map { it.second }
+                                                                                        val q = inPlaylistSearchQuery.trim().lowercase()
+                                                                                        currentPlaylist.songs.filter {
+                                                                                            it.title.lowercase().contains(q) ||
+                                                                                            it.artist.lowercase().contains(q) ||
+                                                                                            it.album.lowercase().contains(q)
                                                                                         }
-                                                                                        val playableList = songsSource.map { dto ->
-                                                                                            val m = dto.toPlayableMedia()
-                                                                                            if (m is PlayableMedia.Online) {
-                                                                                                playlistManager.findLocalMatch(m) ?: m
-                                                                                            } else m
-                                                                                        }
-                                                                                        val targetIndex = playableList.indexOfFirst { it.id == media.id }.coerceAtLeast(0)
-                                                                                        playerEngine.loadPlaylist(playableList, targetIndex, detailPlaylistSourceType)
-                                                                                        playerEngine.play()
                                                                                     }
+                                                                                    val playableList = filteredSongs.map { dto ->
+                                                                                        val m = dto.toPlayableMedia()
+                                                                                        if (m is PlayableMedia.Online) {
+                                                                                            playlistManager.findLocalMatch(m) ?: m
+                                                                                        } else m
+                                                                                    }
+                                                                                    val startIndex = if (playerEngine.shuffleEnabled.value && playableList.size > 1) {
+                                                                                        kotlin.random.Random.nextInt(playableList.size)
+                                                                                    } else 0
+                                                                                    playerEngine.loadPlaylist(playableList, startIndex, detailPlaylistSourceType)
+                                                                                    playerEngine.play()
                                                                                 },
-                                                                                onActionClick = {
-                                                                                    actionMedia = media
-                                                                                    actionPlaylistContext = currentPlaylist
-                                                                                    actionRemoveCallback = {
-                                                                                        playlistManager.removeSongFromPlaylist(currentPlaylist.id, media.id)
-                                                                                        selectedPlaylistForDetail = playlistManager.playlists.value.find { it.id == currentPlaylist.id }
-                                                                                        if (currentPlaylist.ncmPlaylistId != null) {
-                                                                                            scope.launch(Dispatchers.IO) {
-                                                                                                ncmApi.updatePlaylistTracks("del", currentPlaylist.ncmPlaylistId, media.id)
+                                                                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                                                                            ) {
+                                                                                Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                                                                                Spacer(modifier = Modifier.width(4.dp))
+                                                                                Text(if (inPlaylistSearchQuery.isNotBlank()) "播放筛选 (${displayedSongs.size})" else "全部播放 (${currentPlaylist.songs.size})")
+                                                                            }
+
+                                                                            if (isCurrentMediaInThisLocalPlaylist) {
+                                                                                Spacer(modifier = Modifier.width(8.dp))
+                                                                                FilledTonalButton(
+                                                                                    onClick = {
+                                                                                        scope.launch {
+                                                                                            val cur = currentMedia
+                                                                                            val isTarget = { songDto: Akari.NCM.player.data.PlayableMediaDTO ->
+                                                                                                val m = songDto.toPlayableMedia()
+                                                                                                m.id == cur?.id || (cur is PlayableMedia.LocalNcm && songDto.uri != null && songDto.uri == cur.uri)
                                                                                             }
+                                                                                            if (inPlaylistSearchQuery.isNotBlank() && displayedSongs.none { (_, songDto, _) -> isTarget(songDto) }) {
+                                                                                                inPlaylistSearchQuery = ""
+                                                                                            }
+                                                                                            if (matchFilterMode != 0 && displayedSongs.none { (_, songDto, _) -> isTarget(songDto) }) {
+                                                                                                matchFilterMode = 0
+                                                                                            }
+                                                                                            val targetIdx = displayedSongs.indexOfFirst { (_, songDto, _) -> isTarget(songDto) }
+                                                                                            if (targetIdx >= 0) {
+                                                                                                localPlaylistListState.animateScrollToItem(localHeaderItemCount + targetIdx)
+                                                                                            }
+                                                                                        }
+                                                                                    },
+                                                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                                                    modifier = Modifier.testTag("btn_locate_local_track")
+                                                                                ) {
+                                                                                    Icon(
+                                                                                        imageVector = Icons.Rounded.MyLocation,
+                                                                                        contentDescription = "定位当前播放",
+                                                                                        modifier = Modifier.size(16.dp)
+                                                                                    )
+                                                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                                                    Text("定位", fontSize = 12.sp)
+                                                                                }
+                                                                            }
+
+                                                                            if (showMatchStatusPreference) {
+                                                                                Spacer(modifier = Modifier.width(12.dp))
+                                                                                Row(
+                                                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                                                    verticalAlignment = Alignment.CenterVertically
+                                                                                ) {
+                                                                                    FilterChip(
+                                                                                        selected = matchFilterMode == 0,
+                                                                                        onClick = { matchFilterMode = 0 },
+                                                                                        label = { Text("全部 (${songMatchTriples.size})", fontSize = 12.sp) }
+                                                                                    )
+                                                                                    FilterChip(
+                                                                                        selected = matchFilterMode == 1,
+                                                                                        onClick = { matchFilterMode = 1 },
+                                                                                        label = { Text("已匹配 ($matchedCount)", fontSize = 12.sp) }
+                                                                                    )
+                                                                                    FilterChip(
+                                                                                        selected = matchFilterMode == 2,
+                                                                                        onClick = { matchFilterMode = 2 },
+                                                                                        label = { Text("未匹配 ($unmatchedCount)", fontSize = 12.sp) }
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+
+                                                                if (currentPlaylist.songs.isEmpty() || displayedSongs.isEmpty()) {
+                                                                    item(key = "local_empty_state") {
+                                                                        Box(
+                                                                            modifier = Modifier
+                                                                                .fillParentMaxHeight(0.65f)
+                                                                                .fillMaxWidth(),
+                                                                            contentAlignment = Alignment.Center
+                                                                        ) {
+                                                                            Text(
+                                                                                text = if (currentPlaylist.songs.isEmpty()) {
+                                                                                    "歌单内暂无歌曲"
+                                                                                } else if (inPlaylistSearchQuery.isNotBlank()) {
+                                                                                    "未在歌单内找到匹配歌曲"
+                                                                                } else if (matchFilterMode == 1) {
+                                                                                    "暂无已匹配的歌曲"
+                                                                                } else {
+                                                                                    "暂无未匹配的歌曲"
+                                                                                },
+                                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                } else {
+                                                                    items(displayedSongs, key = { "${it.first}_${it.second.id}" }) { (origIndex, songDto, isMatched) ->
+                                                                        val media = songDto.toPlayableMedia()
+                                                                        val trackKey = "${origIndex}_${songDto.id}"
+                                                                        val isTrackSelected = trackKey in selectedTrackKeys
+                                                                        SongItem(
+                                                                            media = media,
+                                                                            isCurrentTrack = currentMedia?.id == media.id,
+                                                                            isPlaying = isPlaying && currentMedia?.id == media.id,
+                                                                            isLocalMatch = isMatched,
+                                                                            isMultiSelectMode = isTrackMultiSelectMode,
+                                                                            isSelected = isTrackSelected,
+                                                                            onLongClick = {
+                                                                                isTrackMultiSelectMode = true
+                                                                                selectedTrackKeys = selectedTrackKeys + trackKey
+                                                                            },
+                                                                            onClick = {
+                                                                                if (isTrackMultiSelectMode) {
+                                                                                    selectedTrackKeys = if (isTrackSelected) {
+                                                                                        selectedTrackKeys - trackKey
+                                                                                    } else {
+                                                                                        selectedTrackKeys + trackKey
+                                                                                    }
+                                                                                } else {
+                                                                                    val songsSource = if (inPlaylistSearchQuery.isNotBlank() || matchFilterMode == 0) {
+                                                                                        currentPlaylist.songs
+                                                                                    } else {
+                                                                                        displayedSongs.map { it.second }
+                                                                                    }
+                                                                                    val playableList = songsSource.map { dto ->
+                                                                                        val m = dto.toPlayableMedia()
+                                                                                        if (m is PlayableMedia.Online) {
+                                                                                            playlistManager.findLocalMatch(m) ?: m
+                                                                                        } else m
+                                                                                    }
+                                                                                    val targetIndex = playableList.indexOfFirst { it.id == media.id }.coerceAtLeast(0)
+                                                                                    playerEngine.loadPlaylist(playableList, targetIndex, detailPlaylistSourceType)
+                                                                                    playerEngine.play()
+                                                                                }
+                                                                            },
+                                                                            onActionClick = {
+                                                                                actionMedia = media
+                                                                                actionPlaylistContext = currentPlaylist
+                                                                                actionRemoveCallback = {
+                                                                                    playlistManager.removeSongFromPlaylist(currentPlaylist.id, media.id)
+                                                                                    selectedPlaylistForDetail = playlistManager.playlists.value.find { it.id == currentPlaylist.id }
+                                                                                    if (currentPlaylist.ncmPlaylistId != null) {
+                                                                                        scope.launch(Dispatchers.IO) {
+                                                                                            ncmApi.updatePlaylistTracks("del", currentPlaylist.ncmPlaylistId, media.id)
                                                                                         }
                                                                                     }
                                                                                 }
-                                                                            )
-                                                                        }
+                                                                            }
+                                                                        )
                                                                     }
                                                                 }
                                                             }
@@ -1178,19 +1203,31 @@ fun MainScreen(
                                                     }
                                                 } else {
                                                     // 我的页面（个人信息 + 歌单管理与排序）
-                                                    PlaylistsView(
-                                                        playlists = customPlaylists,
-                                                        playlistManager = playlistManager,
-                                                        sessionManager = sessionManager,
-                                                        isLoggedIn = isLoggedIn,
-                                                        hasApi = hasApi,
-                                                        onSelectPlaylist = { selectedPlaylistForDetail = it },
-                                                        onReSyncPlaylist = reSyncPlaylist,
-                                                        onCreatePlaylist = { showCreateDialog = true },
-                                                        onSyncCloudPlaylists = { showSyncCloudDialog = true },
-                                                        onOpenProfileEdit = { showProfileEditDialog = true },
-                                                        onOpenLogin = { showWebLoginScreen = true }
-                                                    )
+                                                    Column(modifier = Modifier.fillMaxSize()) {
+                                                        MainTopAppBar(
+                                                            onSearch = { showSearchScreen = true },
+                                                            onSettings = { showSettingsScreen = true }
+                                                        )
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .weight(1f)
+                                                                .fillMaxWidth()
+                                                        ) {
+                                                            PlaylistsView(
+                                                                playlists = customPlaylists,
+                                                                playlistManager = playlistManager,
+                                                                sessionManager = sessionManager,
+                                                                isLoggedIn = isLoggedIn,
+                                                                hasApi = hasApi,
+                                                                onSelectPlaylist = { selectedPlaylistForDetail = it },
+                                                                onReSyncPlaylist = reSyncPlaylist,
+                                                                onCreatePlaylist = { showCreateDialog = true },
+                                                                onSyncCloudPlaylists = { showSyncCloudDialog = true },
+                                                                onOpenProfileEdit = { showProfileEditDialog = true },
+                                                                onOpenLogin = { showWebLoginScreen = true }
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -1752,6 +1789,35 @@ fun MainScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MainTopAppBar(
+    showRefresh: Boolean = false,
+    onRefresh: () -> Unit = {},
+    onSearch: () -> Unit,
+    onSettings: () -> Unit
+) {
+    TopAppBar(
+        title = {},
+        actions = {
+            if (showRefresh) {
+                IconButton(onClick = onRefresh) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "刷新首页")
+                }
+            }
+            IconButton(onClick = onSearch) {
+                Icon(Icons.Rounded.Search, contentDescription = "搜索")
+            }
+            IconButton(onClick = onSettings) {
+                Icon(Icons.Rounded.Settings, contentDescription = "设置")
+            }
+        },
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = MaterialTheme.colorScheme.background
+        )
+    )
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PlaylistsView(
@@ -2075,7 +2141,7 @@ private fun PlaylistsView(
                                     Icon(
                                         Icons.Rounded.CloudSync,
                                         contentDescription = "同步云端歌单",
-                                        tint = MaterialTheme.colorScheme.onSurface
+                                        tint = MaterialTheme.colorScheme.primary
                                     )
                                 }
                             }
@@ -2086,24 +2152,21 @@ private fun PlaylistsView(
                                 Icon(
                                     Icons.Rounded.Add,
                                     contentDescription = "新建歌单",
-                                    tint = MaterialTheme.colorScheme.onSurface
+                                    tint = MaterialTheme.colorScheme.primary
                                 )
                             }
                             if (workingOrder.isNotEmpty()) {
-                                TextButton(
+                                IconButton(
                                     onClick = {
                                         selectedPlaylistIds = setOf(workingOrder.first().id)
                                     },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                     modifier = Modifier.testTag("btn_my_manage_playlists")
                                 ) {
                                     Icon(
                                         Icons.Rounded.Tune,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
+                                        contentDescription = "管理歌单",
+                                        tint = MaterialTheme.colorScheme.primary
                                     )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("管理", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
@@ -2205,15 +2268,15 @@ private fun PlaylistsView(
                                     },
                                     onDragEnd = {
                                         val finalIds = workingOrder.map { it.id }
-                                        playlistManager.setPlaylistOrder(finalIds)
                                         draggedPlaylistId = null
                                         dragOffsetY = 0f
+                                        playlistManager.setPlaylistOrder(finalIds, persistAsync = true)
                                     },
                                     onDragCancel = {
                                         val finalIds = workingOrder.map { it.id }
-                                        playlistManager.setPlaylistOrder(finalIds)
                                         draggedPlaylistId = null
                                         dragOffsetY = 0f
+                                        playlistManager.setPlaylistOrder(finalIds, persistAsync = true)
                                     }
                                 )
                             }

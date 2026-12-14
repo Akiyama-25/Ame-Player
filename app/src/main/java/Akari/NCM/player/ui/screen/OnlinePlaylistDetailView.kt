@@ -61,6 +61,7 @@ fun OnlinePlaylistDetailView(
     isPlaying: Boolean,
     showMatchStatusPreference: Boolean,
     extendUnderStatusBar: Boolean = false,
+    applyNavBarBottomInset: Boolean = extendUnderStatusBar,
     onBack: () -> Unit,
     onSongAction: (media: PlayableMedia, playlistContext: CustomPlaylist?) -> Unit,
     onOpenPlaylistTarget: ((OnlinePlaylistTarget) -> Unit)? = null
@@ -497,7 +498,7 @@ fun OnlinePlaylistDetailView(
     } else {
         0.dp
     }
-    val navBarBottom = if (extendUnderStatusBar) {
+    val navBarBottom = if (applyNavBarBottomInset) {
         WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     } else {
         0.dp
@@ -506,7 +507,9 @@ fun OnlinePlaylistDetailView(
     Surface(
         color = MaterialTheme.colorScheme.background,
         contentColor = MaterialTheme.colorScheme.onBackground,
-        modifier = Modifier.fillMaxSize()
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("online_playlist_detail_root")
     ) {
         Box(
             modifier = Modifier
