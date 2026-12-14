@@ -146,9 +146,14 @@ class PlaylistStatusBarAndTopBarTest {
         composeTestRule.onNodeWithContentDescription("我的").performClick()
         composeTestRule.waitForIdle()
 
-        // My page root shows global Search & Settings buttons
+        // My page root shows global Search & Settings buttons, without redundant top-bar profile edit button
         composeTestRule.onNodeWithContentDescription("搜索").assertIsDisplayed()
         composeTestRule.onNodeWithContentDescription("设置").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("btn_my_edit_profile").assertDoesNotExist()
+        composeTestRule.onNodeWithContentDescription("个人资料").assertDoesNotExist()
+        // Playlist manage button is icon-only (no "管理" text label)
+        composeTestRule.onNodeWithTag("btn_my_manage_playlists").assertIsDisplayed()
+        composeTestRule.onNodeWithText("管理").assertDoesNotExist()
 
         // Enter local/synced playlist detail
         composeTestRule.onNodeWithText("本地沉浸歌单").performClick()

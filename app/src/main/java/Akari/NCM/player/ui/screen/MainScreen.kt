@@ -687,8 +687,6 @@ fun MainScreen(
                                                 ) {
                                                     Column(modifier = Modifier.fillMaxSize()) {
                                                         MainTopAppBar(
-                                                            showProfileEdit = true,
-                                                            onProfileEdit = { showProfileEditDialog = true },
                                                             onSearch = { showSearchScreen = true },
                                                             onSettings = { showSettingsScreen = true }
                                                         )
@@ -1207,8 +1205,6 @@ fun MainScreen(
                                                     // 我的页面（个人信息 + 歌单管理与排序）
                                                     Column(modifier = Modifier.fillMaxSize()) {
                                                         MainTopAppBar(
-                                                            showProfileEdit = true,
-                                                            onProfileEdit = { showProfileEditDialog = true },
                                                             onSearch = { showSearchScreen = true },
                                                             onSettings = { showSettingsScreen = true }
                                                         )
@@ -1797,9 +1793,7 @@ fun MainScreen(
 @Composable
 private fun MainTopAppBar(
     showRefresh: Boolean = false,
-    showProfileEdit: Boolean = false,
     onRefresh: () -> Unit = {},
-    onProfileEdit: () -> Unit = {},
     onSearch: () -> Unit,
     onSettings: () -> Unit
 ) {
@@ -1809,14 +1803,6 @@ private fun MainTopAppBar(
             if (showRefresh) {
                 IconButton(onClick = onRefresh) {
                     Icon(Icons.Rounded.Refresh, contentDescription = "刷新首页")
-                }
-            }
-            if (showProfileEdit) {
-                IconButton(
-                    onClick = onProfileEdit,
-                    modifier = Modifier.testTag("btn_my_edit_profile")
-                ) {
-                    Icon(Icons.Rounded.ManageAccounts, contentDescription = "个人资料")
                 }
             }
             IconButton(onClick = onSearch) {
@@ -2155,7 +2141,7 @@ private fun PlaylistsView(
                                     Icon(
                                         Icons.Rounded.CloudSync,
                                         contentDescription = "同步云端歌单",
-                                        tint = MaterialTheme.colorScheme.onSurface
+                                        tint = MaterialTheme.colorScheme.primary
                                     )
                                 }
                             }
@@ -2166,24 +2152,21 @@ private fun PlaylistsView(
                                 Icon(
                                     Icons.Rounded.Add,
                                     contentDescription = "新建歌单",
-                                    tint = MaterialTheme.colorScheme.onSurface
+                                    tint = MaterialTheme.colorScheme.primary
                                 )
                             }
                             if (workingOrder.isNotEmpty()) {
-                                TextButton(
+                                IconButton(
                                     onClick = {
                                         selectedPlaylistIds = setOf(workingOrder.first().id)
                                     },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                     modifier = Modifier.testTag("btn_my_manage_playlists")
                                 ) {
                                     Icon(
                                         Icons.Rounded.Tune,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
+                                        contentDescription = "管理歌单",
+                                        tint = MaterialTheme.colorScheme.primary
                                     )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("管理", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
@@ -2285,15 +2268,15 @@ private fun PlaylistsView(
                                     },
                                     onDragEnd = {
                                         val finalIds = workingOrder.map { it.id }
-                                        playlistManager.setPlaylistOrder(finalIds)
                                         draggedPlaylistId = null
                                         dragOffsetY = 0f
+                                        playlistManager.setPlaylistOrder(finalIds, persistAsync = true)
                                     },
                                     onDragCancel = {
                                         val finalIds = workingOrder.map { it.id }
-                                        playlistManager.setPlaylistOrder(finalIds)
                                         draggedPlaylistId = null
                                         dragOffsetY = 0f
+                                        playlistManager.setPlaylistOrder(finalIds, persistAsync = true)
                                     }
                                 )
                             }
