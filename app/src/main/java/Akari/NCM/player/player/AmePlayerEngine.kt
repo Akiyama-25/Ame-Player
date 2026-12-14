@@ -3466,6 +3466,7 @@ class AmePlayerEngine @Inject constructor(
     }
 
     override fun release() {
+        if (isReleased) return
         isReleased = true
         fadeJob?.cancel()
         qualitySwitchJob?.cancel()

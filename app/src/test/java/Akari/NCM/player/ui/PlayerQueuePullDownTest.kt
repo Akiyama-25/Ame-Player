@@ -286,7 +286,13 @@ class PlayerQueuePullDownTest {
                 ThemePrefs.playbackShuffleEnabled
         }
 
-        // Simulate app restart by creating a new AmePlayerEngine instance
+        // Simulate app restart by releasing the previous engine (and its SimpleCache lock)
+        // before creating a new AmePlayerEngine instance
+        composeTestRule.runOnUiThread {
+            playerEngine.release()
+        }
+        composeTestRule.waitForIdle()
+
         var restartedEngine: AmePlayerEngine? = null
         try {
             composeTestRule.runOnUiThread {
