@@ -498,6 +498,9 @@ class AmePlayerEngine @Inject constructor(
             prepareLoudnessSync(restoredMedia)
             exoPlayer.playWhenReady = false
             exoPlayer.setMediaItems(mediaItems, savedIndex, 0L)
+            if (exoPlayer.shuffleModeEnabled && mediaItems.isNotEmpty()) {
+                exoPlayer.setShuffleOrder(buildShuffleOrderStartingAt(mediaItems.size, savedIndex))
+            }
             refreshShuffledOrderIndices()
             onTrackChanged(restoredMedia)
         }

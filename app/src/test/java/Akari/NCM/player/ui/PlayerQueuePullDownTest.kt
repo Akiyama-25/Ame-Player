@@ -261,6 +261,62 @@ class PlayerQueuePullDownTest {
     }
 
     @Test
+    fun testAmePlayerEngine_restoreInShuffleMode_startsShuffleOrderAtRestoredTrack() {
+        val tracks = (0 until 10).map { idx ->
+            PlayableMedia.LocalNcm(
+                id = "restore_shuffle_$idx",
+                title = "Restore Track $idx",
+                artist = "Artist $idx",
+                album = "Album $idx",
+                uri = "file:///storage/emulated/0/Music/restore_$idx.flac",
+                format = AudioFormat.FLAC,
+                isNcm = false
+            )
+        }
+        val expectedRestoredIndex = 6
+        composeTestRule.runOnUiThread {
+            if (!playerEngine.shuffleEnabled.value) {
+                playerEngine.toggleShuffle()
+            }
+            playerEngine.loadPlaylist(tracks, startIndex = expectedRestoredIndex)
+        }
+        composeTestRule.waitUntil(timeoutMillis = 3_000L) {
+            ThemePrefs.lastPlaybackPlaylistJson.isNotBlank() &&
+                ThemePrefs.lastPlaybackIndex == expectedRestoredIndex &&
+                ThemePrefs.playbackShuffleEnabled
+        }
+
+        // Simulate app restart by creating a new AmePlayerEngine instance
+        var restartedEngine: AmePlayerEngine? = null
+        try {
+            composeTestRule.runOnUiThread {
+                restartedEngine = AmePlayerEngine(context, ncmApi, usbAudioManager, sessionManager)
+            }
+            composeTestRule.waitForIdle()
+
+            val restored = restartedEngine!!
+            assertTrue(restored.shuffleEnabled.value)
+            assertEquals(expectedRestoredIndex, restored.currentIndex.value)
+            assertEquals(tracks[expectedRestoredIndex].id, restored.currentMedia.value?.id)
+
+            val restoredOrder = restored.shuffledOrderIndices.value
+            assertEquals(tracks.size, restoredOrder.size)
+            assertEquals((0 until tracks.size).toSet(), restoredOrder.toSet())
+            assertEquals(
+                "Restored shuffle queue must start at the last played track",
+                expectedRestoredIndex,
+                restoredOrder.first()
+            )
+            val timelineOrder = AmePlayerEngine.computeShuffledOrderIndices(restored.player.currentTimeline)
+            assertEquals(timelineOrder, restoredOrder)
+        } finally {
+            composeTestRule.runOnUiThread {
+                restartedEngine?.release()
+            }
+        }
+    }
+
+    @Test
     @Config(qualifiers = "w400dp-h1200dp")
     fun testPortraitPlayQueue_respectsSettingsOrder_iconOnlyModeButton_andReshufflesInOriginalMode() {
         val tracks = listOf(
