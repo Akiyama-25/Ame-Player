@@ -935,7 +935,7 @@ fun MainScreen(
 
                                                                 // Search bar inside playlist (Animated)
                                                                 item(key = "local_in_playlist_search") {
-                                                                    AnimatedVisibility(
+                                                                    androidx.compose.animation.AnimatedVisibility(
                                                                         visible = isPlaylistSearchActive,
                                                                         enter = expandVertically() + fadeIn(),
                                                                         exit = shrinkVertically() + fadeOut()
