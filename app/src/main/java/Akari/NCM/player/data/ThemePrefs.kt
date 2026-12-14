@@ -57,6 +57,11 @@ object ThemePrefs {
     const val LOUDNESS_OFFSET_TENTHS_DB_MIN = -25
     const val LOUDNESS_OFFSET_TENTHS_DB_MAX = 25
     const val LOUDNESS_OFFSET_TENTHS_DB_DEFAULT = 0
+    private const val KEY_LOUDNESS_PREFETCH_COUNT = "loudness_prefetch_count"
+
+    const val LOUDNESS_PREFETCH_COUNT_MIN = 0
+    const val LOUDNESS_PREFETCH_COUNT_MAX = 20
+    const val LOUDNESS_PREFETCH_COUNT_DEFAULT = 3
     private const val KEY_USB_EXCLUSIVE_MODE = "usb_exclusive_mode"
     private const val KEY_PLAYBACK_FADE_ENABLED = "playback_fade_enabled"
     private const val KEY_PLAYBACK_FADE_DURATION_MS = "playback_fade_duration_ms"
@@ -151,6 +156,9 @@ object ThemePrefs {
     private val _loudnessOffsetTenthsDbFlow = MutableStateFlow(LOUDNESS_OFFSET_TENTHS_DB_DEFAULT)
     val loudnessOffsetTenthsDbFlow: StateFlow<Int> = _loudnessOffsetTenthsDbFlow.asStateFlow()
 
+    private val _loudnessPrefetchCountFlow = MutableStateFlow(LOUDNESS_PREFETCH_COUNT_DEFAULT)
+    val loudnessPrefetchCountFlow: StateFlow<Int> = _loudnessPrefetchCountFlow.asStateFlow()
+
     private val _usbExclusiveModeFlow = MutableStateFlow(false)
     val usbExclusiveModeFlow: StateFlow<Boolean> = _usbExclusiveModeFlow.asStateFlow()
 
@@ -196,6 +204,7 @@ object ThemePrefs {
         _loudnessOffsetModeFlow.value = loudnessOffsetMode
         _loudnessOffsetPercentFlow.value = loudnessOffsetPercent
         _loudnessOffsetTenthsDbFlow.value = loudnessOffsetTenthsDb
+        _loudnessPrefetchCountFlow.value = loudnessPrefetchCount
         _usbExclusiveModeFlow.value = usbExclusiveMode
         _playbackFadeEnabledFlow.value = playbackFadeEnabled
         _playbackFadeDurationMsFlow.value = playbackFadeDurationMs
@@ -505,6 +514,21 @@ object ThemePrefs {
 
     val effectiveTargetLoudnessLufs: Float
         get() = targetLoudnessLufs + computeLoudnessOffsetDb()
+
+    /** 音量均衡队列预加载曲目数量（0 表示禁用，最大 20 首，默认 3 首） */
+    var loudnessPrefetchCount: Int
+        get() = (if (::prefs.isInitialized) {
+            prefs.getInt(KEY_LOUDNESS_PREFETCH_COUNT, LOUDNESS_PREFETCH_COUNT_DEFAULT)
+        } else {
+            _loudnessPrefetchCountFlow.value
+        }).coerceIn(LOUDNESS_PREFETCH_COUNT_MIN, LOUDNESS_PREFETCH_COUNT_MAX)
+        set(value) {
+            val clamped = value.coerceIn(LOUDNESS_PREFETCH_COUNT_MIN, LOUDNESS_PREFETCH_COUNT_MAX)
+            if (::prefs.isInitialized) {
+                prefs.edit().putInt(KEY_LOUDNESS_PREFETCH_COUNT, clamped).apply()
+            }
+            _loudnessPrefetchCountFlow.value = clamped
+        }
 
     var usbExclusiveMode: Boolean
         get() = if (::prefs.isInitialized) prefs.getBoolean(KEY_USB_EXCLUSIVE_MODE, false) else _usbExclusiveModeFlow.value

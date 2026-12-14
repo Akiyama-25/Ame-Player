@@ -19,10 +19,22 @@ data class LyricResult(
     val source: LyricSource
 ) {
     /**
-     * 当前歌曲是否包含逐字播放时间轴（非仅单句时间轴）
+     * 当前歌曲是否包含真实逐字播放时间轴（非仅单句时间轴）
      */
     val hasWordTimestamps: Boolean
-        get() = lines.any { it.words.isNotEmpty() }
+        get() = lines.any { it.hasWordTimestamps }
+
+    /**
+     * 当前歌曲是否包含翻译歌词
+     */
+    val hasTranslation: Boolean
+        get() = lines.any { it.hasTranslation }
+
+    /**
+     * 当前歌曲是否包含罗马音/注音歌词
+     */
+    val hasRomaji: Boolean
+        get() = lines.any { it.hasRomaji }
 }
 
 class LyricsManager(
@@ -36,7 +48,7 @@ class LyricsManager(
      * - 本地歌单（PlaylistSourceType.LOCAL）：仅通过音频文件名匹配同目录 .ttml / .lrc 文件，不读内嵌、不联网搜索或拉取云端歌词。
      * - 云端歌单（PlaylistSourceType.ONLINE）：
      *   1. 若匹配到本地文件，优先读取本地文件自身的内嵌歌词元数据；
-     *   2. 其次按精确云端歌曲 ID 读取云端歌词（AMLL TTML -> 网易云 YRC -> LRC + 翻译）；
+     *   2. 其次按精确云端歌曲 ID 读取云端歌词（AMLL TTML -> 网易云 YRC -> LRC + 翻译 + 罗马音）；
      *   3. 严禁通过歌曲名搜索歌词。
      */
     suspend fun loadLyrics(
@@ -113,40 +125,82 @@ class LyricsManager(
                 if (!ttmlXml.isNullOrBlank()) {
                     val parsed = TtmlLyricParser.parse(ttmlXml)
                     if (parsed.isNotEmpty()) {
-                        AppLogger.d("LyricsManager", "Fetched AMLL TTML lyrics by exact ID for ${media.title} (id=$songIdLong)")
-                        return@withContext LyricResult(parsed, LyricSource.TTML)
+                        val result = LyricResult(parsed, LyricSource.TTML)
+                        AppLogger.d(
+                            "LyricsManager",
+                            "Fetched AMLL TTML lyrics by exact ID for ${media.title} (id=$songIdLong, words=${result.hasWordTimestamps}, romaji=${result.hasRomaji})"
+                        )
+                        return@withContext result
                     }
                 }
             }
 
             val lyricData = ncmApi.getLyric(onlineSongId)
-            val yrc = lyricData?.yrc
-            val mainLrc = lyricData?.lrc
-            val transLrc = lyricData?.tlyric
-
-            if (!yrc.isNullOrBlank()) {
-                val yrcParsed = YrcLyricParser.parse(yrc)
-                if (yrcParsed.isNotEmpty()) {
-                    val transParsed = LrcParser.parse(transLrc)
-                    val merged = LrcParser.mergeWithTranslation(yrcParsed, transParsed)
-                    AppLogger.d("LyricsManager", "Fetched online YRC lyrics by exact ID for ${media.title}")
-                    return@withContext LyricResult(merged, LyricSource.YRC)
-                }
-            }
-
-            if (!mainLrc.isNullOrBlank() || !transLrc.isNullOrBlank()) {
-                val mainParsed = LrcParser.parse(mainLrc)
-                val transParsed = LrcParser.parse(transLrc)
-                val merged = LrcParser.mergeWithTranslation(mainParsed, transParsed)
-                if (merged.isNotEmpty()) {
-                    AppLogger.d("LyricsManager", "Fetched online lyrics by exact ID for ${media.title}")
-                    return@withContext LyricResult(merged, LyricSource.ONLINE)
+            if (lyricData != null) {
+                val onlineResult = parseNcmLyricData(lyricData)
+                if (onlineResult.lines.isNotEmpty()) {
+                    val kind = if (onlineResult.source == LyricSource.YRC) "online YRC lyrics" else "online lyrics"
+                    AppLogger.d(
+                        "LyricsManager",
+                        "Fetched $kind by exact ID for ${media.title} (words=${onlineResult.hasWordTimestamps}, trans=${onlineResult.hasTranslation}, romaji=${onlineResult.hasRomaji})"
+                    )
+                    return@withContext onlineResult
                 }
             }
         }
 
         // 不通过歌曲名搜索歌词，精确 ID 未命中直接返回无歌词
         LyricResult(emptyList(), LyricSource.NONE)
+    }
+
+    companion object {
+        /**
+         * 将网易云 `getLyric` 返回的原始歌词数据解析并合并为 [LyricResult]。
+         *
+         * - 仅当 `yrc` 包含至少一行真实有效的逐字时间轴时才启用 [LyricSource.YRC]；
+         *   优先以 `ytlrc` / `yromalrc` 对齐翻译与罗马音，不足部分回退 `tlyric` / `romalrc`。
+         * - 普通 LRC 路径严禁合成伪逐字时间轴（保持 `words = emptyList()`，`hasWordTimestamps == false`），
+         *   优先以 `tlyric` / `romalrc` 对齐翻译与罗马音，缺失时回退 `ytlrc` / `yromalrc`。
+         */
+        fun parseNcmLyricData(lyricData: NcmApi.NcmLyricData): LyricResult {
+            val yrcParsed = if (!lyricData.yrc.isNullOrBlank()) {
+                YrcLyricParser.parse(lyricData.yrc)
+            } else {
+                emptyList()
+            }
+
+            if (yrcParsed.any { it.hasWordTimestamps }) {
+                val ytlrcParsed = LrcParser.parseCompanionTrack(lyricData.ytlrc)
+                val tlyricParsed = LrcParser.parseCompanionTrack(lyricData.tlyric)
+                val yromaParsed = LrcParser.parseCompanionTrack(lyricData.yromalrc)
+                val romaParsed = LrcParser.parseCompanionTrack(lyricData.romalrc)
+
+                var merged = LrcParser.mergeWithTranslation(yrcParsed, ytlrcParsed, overwriteExisting = true)
+                merged = LrcParser.mergeWithTranslation(merged, tlyricParsed, overwriteExisting = false)
+                merged = LrcParser.mergeWithRomaji(merged, yromaParsed, overwriteExisting = true)
+                merged = LrcParser.mergeWithRomaji(merged, romaParsed, overwriteExisting = false)
+                return LyricResult(merged, LyricSource.YRC)
+            }
+
+            val mainParsed = LrcParser.parse(lyricData.lrc).ifEmpty {
+                // 若主 lrc 为空而 yrc 仅含行级文本（无有效逐字时间轴），降级为纯行级歌词
+                yrcParsed.map { it.copy(words = emptyList()) }
+            }
+            if (mainParsed.isNotEmpty()) {
+                val tlyricParsed = LrcParser.parseCompanionTrack(lyricData.tlyric)
+                val ytlrcParsed = LrcParser.parseCompanionTrack(lyricData.ytlrc)
+                val romaParsed = LrcParser.parseCompanionTrack(lyricData.romalrc)
+                val yromaParsed = LrcParser.parseCompanionTrack(lyricData.yromalrc)
+
+                var merged = LrcParser.mergeWithTranslation(mainParsed, tlyricParsed, overwriteExisting = true)
+                merged = LrcParser.mergeWithTranslation(merged, ytlrcParsed, overwriteExisting = false)
+                merged = LrcParser.mergeWithRomaji(merged, romaParsed, overwriteExisting = true)
+                merged = LrcParser.mergeWithRomaji(merged, yromaParsed, overwriteExisting = false)
+                return LyricResult(merged, LyricSource.ONLINE)
+            }
+
+            return LyricResult(emptyList(), LyricSource.NONE)
+        }
     }
 
     private fun loadEmbeddedLyricsWithTranslation(uri: Uri, isNcm: Boolean): List<LyricLine> {

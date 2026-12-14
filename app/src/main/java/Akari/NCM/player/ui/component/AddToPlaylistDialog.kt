@@ -11,14 +11,18 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -28,25 +32,96 @@ fun AddToPlaylistDialog(
     song: PlayableMedia,
     playlistManager: PlaylistManager,
     ncmApi: NcmApi? = null,
+    excludedPlaylistId: String? = null,
+    excludedNcmPlaylistId: Long? = null,
     onDismiss: () -> Unit,
     onAdded: (String) -> Unit
 ) {
+    AddSongsToPlaylistDialog(
+        songs = listOf(song),
+        playlistManager = playlistManager,
+        ncmApi = ncmApi,
+        excludedPlaylistId = excludedPlaylistId,
+        excludedNcmPlaylistId = excludedNcmPlaylistId,
+        onDismiss = onDismiss,
+        onAdded = { playlistName, _ -> onAdded(playlistName) }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AddSongsToPlaylistDialog(
+    songs: List<PlayableMedia>,
+    playlistManager: PlaylistManager,
+    ncmApi: NcmApi? = null,
+    excludedPlaylistId: String? = null,
+    excludedNcmPlaylistId: Long? = null,
+    onDismiss: () -> Unit,
+    onAdded: (playlistName: String, addedCount: Int) -> Unit
+) {
     val scope = rememberCoroutineScope()
-    val playlists by playlistManager.playlists.collectAsState()
+    val allPlaylists by playlistManager.playlists.collectAsState()
+    val targetPlaylists = remember(allPlaylists, excludedPlaylistId, excludedNcmPlaylistId) {
+        allPlaylists.filter { playlist ->
+            val excludedByLocalId = excludedPlaylistId != null && playlist.id == excludedPlaylistId
+            val excludedByNcmId = excludedNcmPlaylistId != null && excludedNcmPlaylistId > 0L && playlist.ncmPlaylistId == excludedNcmPlaylistId
+            val isSystemVirtualPlaylist = playlist.ncmPlaylistId == PlaylistManager.LOCAL_FOLDER_PLAYLIST_ID ||
+                playlist.ncmPlaylistId == PlaylistManager.DOWNLOADED_PLAYLIST_ID
+            !excludedByLocalId && !excludedByNcmId && !isSystemVirtualPlaylist
+        }
+    }
+    val canAddToCloud = remember(songs, allPlaylists) {
+        playlistManager.canAddAllToCloudPlaylist(songs)
+    }
     var showCreateDialog by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("添加到歌单", fontWeight = FontWeight.ExtraBold) },
+        title = {
+            Text(
+                if (songs.size > 1) "批量添加到歌单" else "添加到歌单",
+                fontWeight = FontWeight.ExtraBold
+            )
+        },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = song.title,
+                    text = if (songs.size == 1) songs.first().title else "已选择 ${songs.size} 首歌曲",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary
                 )
+
+                if (!canAddToCloud) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("cloud_playlist_disabled_notice")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Rounded.CloudOff,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "包含无法匹配云端 UID 的本地歌曲，已禁用添加到云端歌单",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Surface(
@@ -76,9 +151,9 @@ fun AddToPlaylistDialog(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                if (playlists.isEmpty()) {
+                if (targetPlaylists.isEmpty()) {
                     Text(
-                        "暂无自建歌单",
+                        "暂无可添加的目标歌单",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 8.dp)
@@ -87,19 +162,26 @@ fun AddToPlaylistDialog(
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 240.dp)
+                            .heightIn(max = 260.dp)
                     ) {
-                        items(playlists) { playlist ->
+                        items(targetPlaylists, key = { it.id }) { playlist ->
+                            val isCloudDisabled = playlist.isCloudPlaylist && !canAddToCloud
                             PlaylistItem(
                                 playlist = playlist,
+                                enabled = !isCloudDisabled,
+                                disabledReason = if (isCloudDisabled) "包含未匹配云端 UID 的歌曲" else null,
                                 onClick = {
-                                    playlistManager.addSongToPlaylist(playlist.id, song)
-                                    if (playlist.ncmPlaylistId != null && ncmApi != null) {
-                                        scope.launch(Dispatchers.IO) {
-                                            ncmApi.updatePlaylistTracks("add", playlist.ncmPlaylistId, song.id)
+                                    val addedCount = playlistManager.addSongsToPlaylist(playlist.id, songs)
+                                    val cloudPlaylistId = playlist.ncmPlaylistId
+                                    if (cloudPlaylistId != null && cloudPlaylistId > 0L && ncmApi != null && canAddToCloud) {
+                                        val cloudIds = songs.mapNotNull { playlistManager.resolveCloudSongId(it)?.toString() }.distinct()
+                                        if (cloudIds.isNotEmpty()) {
+                                            scope.launch(Dispatchers.IO) {
+                                                ncmApi.updatePlaylistTracks("add", cloudPlaylistId, cloudIds.joinToString(","))
+                                            }
                                         }
                                     }
-                                    onAdded(playlist.name)
+                                    onAdded(playlist.name, addedCount)
                                     onDismiss()
                                 }
                             )
@@ -143,8 +225,8 @@ fun AddToPlaylistDialog(
                             onClick = {
                                 if (newPlaylistName.isNotBlank()) {
                                     val created = playlistManager.createPlaylist(newPlaylistName)
-                                    playlistManager.addSongToPlaylist(created.id, song)
-                                    onAdded(created.name)
+                                    val addedCount = playlistManager.addSongsToPlaylist(created.id, songs)
+                                    onAdded(created.name, addedCount)
                                     showCreateDialog = false
                                     onDismiss()
                                 }
@@ -166,14 +248,18 @@ fun AddToPlaylistDialog(
 @Composable
 private fun PlaylistItem(
     playlist: CustomPlaylist,
+    enabled: Boolean = true,
+    disabledReason: String? = null,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 10.dp),
+            .clickable(enabled = enabled, onClick = onClick)
+            .alpha(if (enabled) 1f else 0.45f)
+            .padding(horizontal = 10.dp, vertical = 10.dp)
+            .testTag("add_to_playlist_item_${playlist.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
@@ -184,15 +270,33 @@ private fun PlaylistItem(
         )
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    playlist.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (playlist.isCloudPlaylist) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(4.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    ) {
+                        Text(
+                            text = "云端",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+            }
             Text(
-                playlist.name,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-            Text(
-                "${playlist.songs.size} 首歌曲",
+                text = disabledReason ?: "${playlist.songs.size} 首歌曲",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (disabledReason != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

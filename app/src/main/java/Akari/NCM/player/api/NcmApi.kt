@@ -10,14 +10,18 @@ import io.ktor.client.plugins.contentnegotiation.*
 import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.plugins.plugin
 import io.ktor.client.request.*
+import io.ktor.client.request.forms.MultiPartFormDataContent
+import io.ktor.client.request.forms.formData
 import io.ktor.client.statement.*
 import io.ktor.http.*
+import io.ktor.http.content.ByteArrayContent
 import io.ktor.serialization.kotlinx.json.*
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.*
@@ -1175,13 +1179,151 @@ class NcmApi @Inject constructor(
             }
             return result
         }
+
+        internal fun parseUserProfileFromResponses(
+            accountJson: JsonObject?,
+            detailJson: JsonObject?,
+            statusJson: JsonObject? = null,
+            isSvip: Boolean = false,
+            redVipLevel: Int = 0
+        ): UserProfile? {
+            val accountProfile = accountJson?.get("profile")?.asJsonObjectOrNull
+                ?: accountJson?.get("data")?.asJsonObjectOrNull?.get("profile")?.asJsonObjectOrNull
+            val accountObj = accountJson?.get("account")?.asJsonObjectOrNull
+                ?: accountJson?.get("data")?.asJsonObjectOrNull?.get("account")?.asJsonObjectOrNull
+            val detailProfile = detailJson?.get("profile")?.asJsonObjectOrNull
+            val statusProfile = statusJson?.get("data")?.asJsonObjectOrNull?.get("profile")?.asJsonObjectOrNull
+                ?: statusJson?.get("profile")?.asJsonObjectOrNull
+
+            fun firstNonBlankString(key: String): String {
+                val candidates = listOf(detailProfile, accountProfile, statusProfile, accountObj)
+                for (obj in candidates) {
+                    val value = obj?.get(key)?.jsonPrimitive?.contentOrNull
+                    if (!value.isNullOrBlank()) return value
+                }
+                return ""
+            }
+
+            fun firstStringOrNull(key: String): String? {
+                val candidates = listOf(detailProfile, accountProfile, statusProfile, accountObj)
+                for (obj in candidates) {
+                    val el = obj?.get(key)
+                    if (el != null && el !is JsonNull) {
+                        val value = el.jsonPrimitive.contentOrNull
+                        if (value != null) return value
+                    }
+                }
+                return null
+            }
+
+            fun firstInt(key: String, default: Int = 0): Int {
+                val candidates = listOf(detailProfile, accountProfile, statusProfile, accountObj)
+                for (obj in candidates) {
+                    val value = obj?.get(key)?.jsonPrimitive?.intOrNull
+                    if (value != null) return value
+                }
+                return default
+            }
+
+            fun firstLong(key: String, default: Long = 0L): Long {
+                val candidates = listOf(detailProfile, accountProfile, statusProfile, accountObj)
+                for (obj in candidates) {
+                    val value = obj?.get(key)?.jsonPrimitive?.longOrNull
+                    if (value != null) return value
+                }
+                return default
+            }
+
+            val userId = detailProfile?.get("userId")?.jsonPrimitive?.longOrNull
+                ?: accountProfile?.get("userId")?.jsonPrimitive?.longOrNull
+                ?: accountObj?.get("id")?.jsonPrimitive?.longOrNull
+                ?: statusProfile?.get("userId")?.jsonPrimitive?.longOrNull
+                ?: detailProfile?.get("id")?.jsonPrimitive?.longOrNull
+                ?: accountProfile?.get("id")?.jsonPrimitive?.longOrNull
+                ?: 0L
+
+            val rawNickname = firstNonBlankString("nickname")
+                .ifBlank { firstNonBlankString("userName") }
+
+            if (rawNickname.isBlank() && userId <= 0L) return null
+
+            val avatarUrl = firstNonBlankString("avatarUrl")
+            val backgroundUrl = firstNonBlankString("backgroundUrl")
+            val vipType = firstInt("vipType", 0)
+            val signature = firstStringOrNull("signature") ?: ""
+            val gender = UserProfileValidator.normalizeGender(firstInt("gender", UserProfile.GENDER_SECRET))
+            val birthday = firstLong("birthday", 0L)
+            val province = firstInt("province", 0)
+            val city = firstInt("city", 0)
+            val level = detailJson?.get("level")?.jsonPrimitive?.intOrNull ?: 0
+            val listenSongs = detailJson?.get("listenSongs")?.jsonPrimitive?.intOrNull ?: 0
+            val follows = firstInt("follows", 0)
+            val followeds = firstInt("followeds", 0)
+            val createDays = detailJson?.get("createDays")?.jsonPrimitive?.intOrNull ?: 0
+
+            return UserProfile(
+                userId = userId,
+                nickname = rawNickname.ifBlank { "网易云用户$userId" },
+                avatarUrl = avatarUrl,
+                vipType = vipType,
+                signature = signature,
+                isSvip = isSvip,
+                redVipLevel = redVipLevel,
+                gender = gender,
+                birthday = birthday,
+                province = province,
+                city = city,
+                level = level,
+                listenSongs = listenSongs,
+                follows = follows,
+                followeds = followeds,
+                createDays = createDays,
+                backgroundUrl = backgroundUrl
+            )
+        }
+
+        internal fun parseNosTokenAllocResponse(body: String): Triple<String, String, String>? {
+            return try {
+                val root = Json.parseToJsonElement(body).asJsonObjectOrNull ?: return null
+                val code = root["code"]?.jsonPrimitive?.intOrNull ?: -1
+                if (code != 200) return null
+                val result = root["result"]?.asJsonObjectOrNull ?: return null
+                val token = result["token"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
+                val objectKey = result["objectKey"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
+                val docId = result["docId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
+                Triple(token, objectKey, docId)
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        internal fun extractApiErrorMessage(json: JsonObject?, defaultMessage: String): String {
+            if (json == null) return defaultMessage
+            val directMsg = json["message"]?.jsonPrimitive?.contentOrNull?.trim()
+                ?: json["msg"]?.jsonPrimitive?.contentOrNull?.trim()
+                ?: json["data"]?.asJsonObjectOrNull?.get("message")?.jsonPrimitive?.contentOrNull?.trim()
+                ?: json["data"]?.asJsonObjectOrNull?.get("msg")?.jsonPrimitive?.contentOrNull?.trim()
+            if (!directMsg.isNullOrBlank()) return directMsg
+            val code = json["code"]?.jsonPrimitive?.intOrNull
+            return when (code) {
+                301 -> "登录状态已失效，请重新登录网易云账号"
+                400 -> "提交的个人资料参数不符合网易云要求"
+                405 -> "操作过于频繁，请稍后再试"
+                408 -> "昵称已被占用或请求超时，请更换后重试"
+                null -> defaultMessage
+                else -> "$defaultMessage (code=$code)"
+            }
+        }
     }
 
     data class NcmLyricData(
-    val lrc: String? = null,
-    val tlyric: String? = null,
-    val yrc: String? = null
-)
+        val lrc: String? = null,
+        val tlyric: String? = null,
+        val yrc: String? = null,
+        val romalrc: String? = null,
+        val ytlrc: String? = null,
+        val yromalrc: String? = null
+    )
 
     suspend fun getLyric(songId: String): NcmLyricData? {
         if (isDirectMode) {
@@ -1208,7 +1350,12 @@ class NcmApi @Inject constructor(
                 val lrc = json?.get("lrc")?.asJsonObjectOrNull?.get("lyric")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
                 val tlyric = json?.get("tlyric")?.asJsonObjectOrNull?.get("lyric")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
                 val yrc = json?.get("yrc")?.asJsonObjectOrNull?.get("lyric")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-                if (lrc != null || tlyric != null || yrc != null) return NcmLyricData(lrc, tlyric, yrc)
+                val romalrc = json?.get("romalrc")?.asJsonObjectOrNull?.get("lyric")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                val ytlrc = json?.get("ytlrc")?.asJsonObjectOrNull?.get("lyric")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                val yromalrc = json?.get("yromalrc")?.asJsonObjectOrNull?.get("lyric")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                if (lrc != null || tlyric != null || yrc != null || romalrc != null || ytlrc != null || yromalrc != null) {
+                    return NcmLyricData(lrc, tlyric, yrc, romalrc, ytlrc, yromalrc)
+                }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 AppLogger.w("AME_NCM_API", "Direct getLyric failed: ${e.message}")
@@ -1223,7 +1370,14 @@ class NcmApi @Inject constructor(
             val lrc = json["lrc"]?.asJsonObjectOrNull?.get("lyric")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
             val tlyric = json["tlyric"]?.asJsonObjectOrNull?.get("lyric")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
             val yrc = json["yrc"]?.asJsonObjectOrNull?.get("lyric")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-            if (lrc != null || tlyric != null || yrc != null) NcmLyricData(lrc, tlyric, yrc) else null
+            val romalrc = json["romalrc"]?.asJsonObjectOrNull?.get("lyric")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            val ytlrc = json["ytlrc"]?.asJsonObjectOrNull?.get("lyric")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            val yromalrc = json["yromalrc"]?.asJsonObjectOrNull?.get("lyric")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            if (lrc != null || tlyric != null || yrc != null || romalrc != null || ytlrc != null || yromalrc != null) {
+                NcmLyricData(lrc, tlyric, yrc, romalrc, ytlrc, yromalrc)
+            } else {
+                null
+            }
         } catch (_: Exception) {
             null
         }
@@ -1387,6 +1541,75 @@ class NcmApi @Inject constructor(
     // 用户个人中心与歌单 API 支持
     // ==========================================
 
+    private fun extractCsrfToken(): String {
+        val rawCookie = sessionManager?.getCookie().orEmpty()
+        val cleaned = UserSessionManager.cleanCookieString(rawCookie)
+        return cleaned.split(";")
+            .map { it.trim() }
+            .firstOrNull { it.startsWith("__csrf=") }
+            ?.substringAfter("__csrf=")
+            ?.trim()
+            .orEmpty()
+    }
+
+    private fun withCsrfQuery(url: String, csrf: String): String {
+        if (csrf.isBlank()) return url
+        val separator = if (url.contains("?")) "&" else "?"
+        return "$url${separator}csrf_token=$csrf"
+    }
+
+    private suspend fun fetchDirectUserDetailJson(userId: Long): JsonObject? {
+        if (userId <= 0L) return null
+        val csrf = extractCsrfToken()
+        // 1. Official WeAPI /weapi/v1/user/detail/{uid}
+        try {
+            val payload = buildJsonObject { put("csrf_token", csrf) }.toString()
+            val (detailBody, _) = directClient.postWeapi(
+                client,
+                withCsrfQuery("${NeteaseEndpoints.URL_WEAPI_USER_DETAIL_PREFIX}$userId", csrf),
+                payload
+            )
+            val parsed = Json.parseToJsonElement(detailBody).asJsonObjectOrNull
+            if (parsed != null && parsed["profile"]?.asJsonObjectOrNull != null) {
+                return parsed
+            }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            AppLogger.d("AME_LOGIN_DEBUG", "Direct WeAPI /v1/user/detail/$userId failed: ${e.message}")
+        }
+
+        // 2. Fallback EAPI /eapi/v1/user/detail/{uid}
+        try {
+            val detailBody = directClient.postEapi(
+                client,
+                "${NeteaseEndpoints.URL_EAPI_USER_DETAIL}/$userId",
+                "${NeteaseEndpoints.PATH_EAPI_USER_DETAIL}/$userId",
+                "{}"
+            )
+            val parsed = Json.parseToJsonElement(detailBody).asJsonObjectOrNull
+            if (parsed != null && parsed["profile"]?.asJsonObjectOrNull != null) {
+                return parsed
+            }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            AppLogger.d("AME_LOGIN_DEBUG", "Direct EAPI /v1/user/detail/$userId failed: ${e.message}")
+        }
+
+        // 3. Legacy EAPI fallback with userId in payload
+        return try {
+            val detailBody = directClient.postEapi(
+                client,
+                NeteaseEndpoints.URL_EAPI_USER_DETAIL,
+                NeteaseEndpoints.PATH_EAPI_USER_DETAIL,
+                """{"userId":$userId}"""
+            )
+            Json.parseToJsonElement(detailBody).asJsonObjectOrNull
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            null
+        }
+    }
+
     suspend fun getUserProfile(): UserProfile? {
         if (isDirectMode) {
             try {
@@ -1397,53 +1620,24 @@ class NcmApi @Inject constructor(
                     "{}"
                 )
                 val rootObj = try { Json.parseToJsonElement(body).asJsonObjectOrNull } catch (_: Exception) { null }
+                val preliminary = parseUserProfileFromResponses(accountJson = rootObj, detailJson = null)
+                val userId = preliminary?.userId ?: 0L
+                val detailJson = if (userId > 0L) fetchDirectUserDetailJson(userId) else null
 
-                val profileObj = rootObj?.get("profile")?.asJsonObjectOrNull
-                    ?: rootObj?.get("account")?.asJsonObjectOrNull
-                    ?: rootObj?.get("data")?.asJsonObjectOrNull?.get("profile")?.asJsonObjectOrNull
-                    ?: rootObj?.get("data")?.asJsonObjectOrNull?.get("account")?.asJsonObjectOrNull
-
-                var userId = profileObj?.get("userId")?.jsonPrimitive?.longOrNull
-                    ?: profileObj?.get("id")?.jsonPrimitive?.longOrNull
-                    ?: rootObj?.get("account")?.asJsonObjectOrNull?.get("id")?.jsonPrimitive?.longOrNull ?: 0L
-
-                var nickname = profileObj?.get("nickname")?.jsonPrimitive?.contentOrNull
-                    ?: profileObj?.get("userName")?.jsonPrimitive?.contentOrNull ?: ""
-                var avatarUrl = profileObj?.get("avatarUrl")?.jsonPrimitive?.contentOrNull ?: ""
-                var vipType = profileObj?.get("vipType")?.jsonPrimitive?.intOrNull ?: 0
-                var signature = profileObj?.get("signature")?.jsonPrimitive?.contentOrNull ?: ""
-
-                if (userId > 0L) {
-                    try {
-                        val detailBody = directClient.postEapi(
-                            client,
-                            NeteaseEndpoints.URL_EAPI_USER_DETAIL,
-                            NeteaseEndpoints.PATH_EAPI_USER_DETAIL,
-                            """{"userId":$userId}"""
-                        )
-                        val detailJson = Json.parseToJsonElement(detailBody).asJsonObjectOrNull
-                        val detailProfile = detailJson?.get("profile")?.asJsonObjectOrNull
-                        if (detailProfile != null) {
-                            nickname = detailProfile["nickname"]?.jsonPrimitive?.contentOrNull ?: nickname
-                            avatarUrl = detailProfile["avatarUrl"]?.jsonPrimitive?.contentOrNull ?: avatarUrl
-                            vipType = detailProfile["vipType"]?.jsonPrimitive?.intOrNull ?: vipType
-                            signature = detailProfile["signature"]?.jsonPrimitive?.contentOrNull ?: signature
-                        }
-                    } catch (_: Exception) {}
-                }
-
-                if (nickname.isNotBlank() || userId > 0L) {
-                    val (isSvip, redVipLevel) = fetchVipEntitlement(userId)
-                    val profile = UserProfile(
-                        userId = userId,
-                        nickname = nickname.ifBlank { "网易云用户$userId" },
-                        avatarUrl = avatarUrl,
-                        vipType = vipType,
-                        signature = signature,
+                val combinedBase = parseUserProfileFromResponses(
+                    accountJson = rootObj,
+                    detailJson = detailJson
+                )
+                if (combinedBase != null) {
+                    val (isSvip, redVipLevel) = fetchVipEntitlement(combinedBase.userId)
+                    val profile = combinedBase.copy(
                         isSvip = isSvip,
                         redVipLevel = redVipLevel
                     )
-                    AppLogger.i("AME_LOGIN_DEBUG", "Direct getUserProfile success: userId=$userId, nickname=${profile.nickname}, vipType=$vipType, isSvip=$isSvip, vipTier=${profile.vipTier}, redVipLevel=$redVipLevel")
+                    AppLogger.i(
+                        "AME_LOGIN_DEBUG",
+                        "Direct getUserProfile success: userId=${profile.userId}, nickname=${profile.nickname}, level=${profile.level}, gender=${profile.gender}, listenSongs=${profile.listenSongs}, vipType=${profile.vipType}, isSvip=$isSvip, vipTier=${profile.vipTier}, redVipLevel=$redVipLevel"
+                    )
                     sessionManager?.saveUserProfile(profile)
                     return profile
                 }
@@ -1459,21 +1653,10 @@ class NcmApi @Inject constructor(
             val body = response.bodyAsText()
             AppLogger.i("AME_LOGIN_DEBUG", "/user/account body: $body")
             val rootObj = try { Json.parseToJsonElement(body).asJsonObjectOrNull } catch (_: Exception) { null }
-
-            val profileObj = rootObj?.get("profile")?.asJsonObjectOrNull
-                ?: rootObj?.get("account")?.asJsonObjectOrNull
-                ?: rootObj?.get("data")?.asJsonObjectOrNull?.get("profile")?.asJsonObjectOrNull
-                ?: rootObj?.get("data")?.asJsonObjectOrNull?.get("account")?.asJsonObjectOrNull
-
-            var userId = profileObj?.get("userId")?.jsonPrimitive?.longOrNull
-                ?: profileObj?.get("id")?.jsonPrimitive?.longOrNull
-                ?: rootObj?.get("account")?.asJsonObjectOrNull?.get("id")?.jsonPrimitive?.longOrNull ?: 0L
-
-            var nickname = profileObj?.get("nickname")?.jsonPrimitive?.contentOrNull
-                ?: profileObj?.get("userName")?.jsonPrimitive?.contentOrNull ?: ""
-            var avatarUrl = profileObj?.get("avatarUrl")?.jsonPrimitive?.contentOrNull ?: ""
-            var vipType = profileObj?.get("vipType")?.jsonPrimitive?.intOrNull ?: 0
-            var signature = profileObj?.get("signature")?.jsonPrimitive?.contentOrNull ?: ""
+            val preliminary = parseUserProfileFromResponses(accountJson = rootObj, detailJson = null)
+            var userId = preliminary?.userId ?: 0L
+            var detailJson: JsonObject? = null
+            var statusRoot: JsonObject? = null
 
             if (userId > 0L) {
                 try {
@@ -1481,53 +1664,51 @@ class NcmApi @Inject constructor(
                         parameter("uid", userId)
                         parameter("timestamp", System.currentTimeMillis())
                     }
-                    val detailBody = detailResp.bodyAsText()
-                    val detailJson = Json.parseToJsonElement(detailBody).asJsonObjectOrNull
-                    val detailProfile = detailJson?.get("profile")?.asJsonObjectOrNull
-                    if (detailProfile != null) {
-                        nickname = detailProfile["nickname"]?.jsonPrimitive?.contentOrNull ?: nickname
-                        avatarUrl = detailProfile["avatarUrl"]?.jsonPrimitive?.contentOrNull ?: avatarUrl
-                        vipType = detailProfile["vipType"]?.jsonPrimitive?.intOrNull ?: vipType
-                        signature = detailProfile["signature"]?.jsonPrimitive?.contentOrNull ?: signature
-                    }
+                    detailJson = Json.parseToJsonElement(detailResp.bodyAsText()).asJsonObjectOrNull
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     AppLogger.e("AME_LOGIN_DEBUG", "fetch /user/detail failed", e)
                 }
             }
 
-            if (nickname.isBlank()) {
+            val beforeStatus = parseUserProfileFromResponses(accountJson = rootObj, detailJson = detailJson)
+            if (beforeStatus == null || beforeStatus.nickname.isBlank()) {
                 try {
                     val statusResp = client.get("$baseUrl/login/status") {
                         parameter("timestamp", System.currentTimeMillis())
                     }
-                    val statusBody = statusResp.bodyAsText()
-                    val statusRoot = Json.parseToJsonElement(statusBody).asJsonObjectOrNull
-                    val statusData = statusRoot?.get("data")?.asJsonObjectOrNull
-                    val statusProfile = statusData?.get("profile")?.asJsonObjectOrNull
-                        ?: statusRoot?.get("profile")?.asJsonObjectOrNull
-                    if (statusProfile != null) {
-                        userId = statusProfile["userId"]?.jsonPrimitive?.longOrNull ?: userId
-                        nickname = statusProfile["nickname"]?.jsonPrimitive?.contentOrNull ?: nickname
-                        avatarUrl = statusProfile["avatarUrl"]?.jsonPrimitive?.contentOrNull ?: avatarUrl
-                        vipType = statusProfile["vipType"]?.jsonPrimitive?.intOrNull ?: vipType
-                        signature = statusProfile["signature"]?.jsonPrimitive?.contentOrNull ?: signature
+                    statusRoot = Json.parseToJsonElement(statusResp.bodyAsText()).asJsonObjectOrNull
+                    val statusUid = parseUserProfileFromResponses(null, null, statusRoot)?.userId ?: 0L
+                    if (userId <= 0L && statusUid > 0L) {
+                        userId = statusUid
+                        if (detailJson == null) {
+                            runCatching {
+                                val detailResp = client.get("$baseUrl/user/detail") {
+                                    parameter("uid", userId)
+                                    parameter("timestamp", System.currentTimeMillis())
+                                }
+                                detailJson = Json.parseToJsonElement(detailResp.bodyAsText()).asJsonObjectOrNull
+                            }
+                        }
                     }
                 } catch (_: Exception) {}
             }
 
-            if (nickname.isNotBlank() || userId > 0L) {
-                val (isSvip, redVipLevel) = fetchVipEntitlement(userId)
-                val profile = UserProfile(
-                    userId = userId,
-                    nickname = nickname.ifBlank { "网易云用户$userId" },
-                    avatarUrl = avatarUrl,
-                    vipType = vipType,
-                    signature = signature,
+            val combinedBase = parseUserProfileFromResponses(
+                accountJson = rootObj,
+                detailJson = detailJson,
+                statusJson = statusRoot
+            )
+            if (combinedBase != null) {
+                val (isSvip, redVipLevel) = fetchVipEntitlement(combinedBase.userId)
+                val profile = combinedBase.copy(
                     isSvip = isSvip,
                     redVipLevel = redVipLevel
                 )
-                AppLogger.i("AME_LOGIN_DEBUG", "getUserProfile success: userId=$userId, nickname=${profile.nickname}, avatar=$avatarUrl, vipType=$vipType, isSvip=$isSvip, vipTier=${profile.vipTier}, redVipLevel=$redVipLevel")
+                AppLogger.i(
+                    "AME_LOGIN_DEBUG",
+                    "getUserProfile success: userId=${profile.userId}, nickname=${profile.nickname}, avatar=${profile.avatarUrl}, level=${profile.level}, gender=${profile.gender}, vipType=${profile.vipType}, isSvip=$isSvip, vipTier=${profile.vipTier}, redVipLevel=$redVipLevel"
+                )
                 sessionManager?.saveUserProfile(profile)
                 return profile
             }
@@ -1536,6 +1717,235 @@ class NcmApi @Inject constructor(
             if (e is kotlinx.coroutines.CancellationException) throw e
             AppLogger.e("AME_LOGIN_DEBUG", "getUserProfile Exception", e)
             null
+        }
+    }
+
+    /**
+     * 更新网易云个人资料（昵称、个性签名、性别、生日、省市），并在 code == 200 后重新拉取
+     * [getUserProfile] 确认变更已在云端生效并同步更新本地会话缓存。
+     */
+    suspend fun updateUserProfile(
+        nickname: String,
+        signature: String,
+        gender: Int,
+        birthday: Long = 0L,
+        province: Int = 0,
+        city: Int = 0
+    ): Result<UserProfile> {
+        if (sessionManager != null && !sessionManager.isLoggedIn()) {
+            return Result.failure(IllegalStateException("请先登录网易云账号"))
+        }
+
+        val existingProfile = sessionManager?.getUserProfile()
+        if (nickname.isBlank() || existingProfile?.nickname != nickname) {
+            val validation = UserProfileValidator.validateNickname(nickname)
+            if (!validation.isValid) {
+                return Result.failure(IllegalArgumentException(validation.errorMessage ?: "昵称格式不符合要求"))
+            }
+        }
+
+        val safeGender = UserProfileValidator.normalizeGender(gender)
+        val effectiveBirthday = if (birthday != 0L) birthday else (existingProfile?.birthday ?: 0L)
+        val effectiveProvince = if (province != 0) province else (existingProfile?.province ?: 0)
+        val effectiveCity = if (city != 0) city else (existingProfile?.city ?: 0)
+
+        return try {
+            val responseJson: JsonObject? = if (isDirectMode) {
+                val csrf = extractCsrfToken()
+                val payload = buildJsonObject {
+                    put("avatarImgId", "0")
+                    put("birthday", effectiveBirthday)
+                    put("city", effectiveCity)
+                    put("gender", safeGender)
+                    put("nickname", nickname)
+                    put("province", effectiveProvince)
+                    put("signature", signature)
+                    put("csrf_token", csrf)
+                }.toString()
+                val (body, _) = directClient.postWeapi(
+                    client,
+                    withCsrfQuery(NeteaseEndpoints.URL_WEAPI_USER_PROFILE_UPDATE, csrf),
+                    payload
+                )
+                AppLogger.i("AME_PROFILE_UPDATE", "Direct profile update response: $body")
+                runCatching { Json.parseToJsonElement(body).asJsonObjectOrNull }.getOrNull()
+            } else {
+                val response = client.get("$baseUrl/user/update") {
+                    parameter("gender", safeGender)
+                    parameter("birthday", effectiveBirthday)
+                    parameter("nickname", nickname)
+                    parameter("province", effectiveProvince)
+                    parameter("city", effectiveCity)
+                    parameter("signature", signature)
+                    parameter("timestamp", System.currentTimeMillis())
+                }
+                val body = response.bodyAsText()
+                AppLogger.i("AME_PROFILE_UPDATE", "Proxy profile update response: $body")
+                runCatching { Json.parseToJsonElement(body).asJsonObjectOrNull }.getOrNull()
+            }
+
+            val code = responseJson?.get("code")?.jsonPrimitive?.intOrNull ?: -1
+            if (code != 200) {
+                val errorMsg = extractApiErrorMessage(responseJson, "修改个人资料失败")
+                AppLogger.w("AME_PROFILE_UPDATE", "updateUserProfile rejected: code=$code, msg=$errorMsg")
+                return Result.failure(IllegalStateException(errorMsg))
+            }
+
+            // Re-fetch from NetEase to confirm the update took effect and refresh UserSessionManager
+            val refreshed = getUserProfile() ?: run {
+                delay(300L)
+                getUserProfile()
+            }
+            if (refreshed != null) {
+                Result.success(refreshed)
+            } else {
+                Result.failure(IllegalStateException("资料已提交，但刷新网易云资料确认失败，请稍后重试"))
+            }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            AppLogger.e("AME_PROFILE_UPDATE", "updateUserProfile failed", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * 上传并绑定网易云用户头像：
+     * - 直连模式：1) /weapi/nos/token/alloc 获取上传凭证；2) 上传 JPEG 至 NOS；3) /weapi/user/avatar/upload/v1 绑定；4) 重新拉取 [getUserProfile] 确认。
+     * - 代理模式：Multipart 上传至 `$baseUrl/avatar/upload` 并重新拉取 [getUserProfile] 确认。
+     */
+    suspend fun uploadUserAvatar(
+        imageBytes: ByteArray,
+        fileName: String = "avatar.jpg"
+    ): Result<String> {
+        if (imageBytes.isEmpty()) {
+            return Result.failure(IllegalArgumentException("头像图片数据为空"))
+        }
+        if (sessionManager != null && !sessionManager.isLoggedIn()) {
+            return Result.failure(IllegalStateException("请先登录网易云账号"))
+        }
+
+        val safeFileName = fileName.ifBlank { "avatar.jpg" }
+        return try {
+            var directReturnedUrl: String? = null
+            if (isDirectMode) {
+                val csrf = extractCsrfToken()
+                val ext = safeFileName.substringAfterLast('.', "jpg").lowercase().ifBlank { "jpg" }
+
+                // Step 1: Allocate NOS upload token
+                val allocPayload = buildJsonObject {
+                    put("bucket", NeteaseEndpoints.NOS_AVATAR_BUCKET)
+                    put("ext", ext)
+                    put("filename", safeFileName)
+                    put("local", false)
+                    put("nos_product", 0)
+                    put("type", "other")
+                    put("csrf_token", csrf)
+                }.toString()
+                val (allocBody, _) = directClient.postWeapi(
+                    client,
+                    withCsrfQuery(NeteaseEndpoints.URL_WEAPI_NOS_TOKEN_ALLOC, csrf),
+                    allocPayload
+                )
+                val allocJson = runCatching { Json.parseToJsonElement(allocBody).asJsonObjectOrNull }.getOrNull()
+                val (nosToken, objectKey, docId) = parseNosTokenAllocResponse(allocBody)
+                    ?: return Result.failure(
+                        IllegalStateException(extractApiErrorMessage(allocJson, "获取头像上传凭证失败"))
+                    )
+
+                // Step 2: Upload bytes to NetEase NOS storage
+                val primaryNosUrl =
+                    "${NeteaseEndpoints.HOST_NOS_UPLOAD}/${NeteaseEndpoints.NOS_AVATAR_BUCKET}/$objectKey?offset=0&complete=true&version=1.0"
+                var uploadResp = client.post(primaryNosUrl) {
+                    header("x-nos-token", nosToken)
+                    setBody(ByteArrayContent(imageBytes, ContentType.Image.JPEG))
+                }
+                if (!uploadResp.status.isSuccess() && objectKey.contains("/")) {
+                    val encodedKey = objectKey.replace("/", "%2F")
+                    val fallbackNosUrl =
+                        "${NeteaseEndpoints.HOST_NOS_UPLOAD}/${NeteaseEndpoints.NOS_AVATAR_BUCKET}/$encodedKey?offset=0&complete=true&version=1.0"
+                    uploadResp = client.post(fallbackNosUrl) {
+                        header("x-nos-token", nosToken)
+                        setBody(ByteArrayContent(imageBytes, ContentType.Image.JPEG))
+                    }
+                }
+                if (!uploadResp.status.isSuccess()) {
+                    val errBody = runCatching { uploadResp.bodyAsText() }.getOrDefault("")
+                    AppLogger.w("AME_PROFILE_UPDATE", "NOS upload failed HTTP ${uploadResp.status.value}: $errBody")
+                    return Result.failure(
+                        IllegalStateException("头像上传至网易云存储失败 (HTTP ${uploadResp.status.value})")
+                    )
+                }
+
+                // Step 3: Bind uploaded image as user avatar
+                val bindPayload = buildJsonObject {
+                    put("imgid", docId)
+                    put("csrf_token", csrf)
+                }.toString()
+                val (bindBody, _) = directClient.postWeapi(
+                    client,
+                    withCsrfQuery(NeteaseEndpoints.URL_WEAPI_USER_AVATAR_UPLOAD, csrf),
+                    bindPayload
+                )
+                AppLogger.i("AME_PROFILE_UPDATE", "Direct avatar bind response: $bindBody")
+                val bindJson = runCatching { Json.parseToJsonElement(bindBody).asJsonObjectOrNull }.getOrNull()
+                val bindCode = bindJson?.get("code")?.jsonPrimitive?.intOrNull ?: -1
+                if (bindCode != 200) {
+                    return Result.failure(
+                        IllegalStateException(extractApiErrorMessage(bindJson, "绑定新头像失败"))
+                    )
+                }
+                directReturnedUrl = bindJson?.get("url")?.jsonPrimitive?.contentOrNull
+                    ?: bindJson?.get("data")?.asJsonObjectOrNull?.get("url")?.jsonPrimitive?.contentOrNull
+            } else {
+                // Proxy mode multipart upload fallback
+                val response = client.post("$baseUrl/avatar/upload") {
+                    parameter("timestamp", System.currentTimeMillis())
+                    setBody(
+                        MultiPartFormDataContent(
+                            formData {
+                                append(
+                                    key = "imgFile",
+                                    value = imageBytes,
+                                    headers = Headers.build {
+                                        append(HttpHeaders.ContentType, ContentType.Image.JPEG.toString())
+                                        append(HttpHeaders.ContentDisposition, "filename=\"$safeFileName\"")
+                                    }
+                                )
+                            }
+                        )
+                    )
+                }
+                val body = response.bodyAsText()
+                AppLogger.i("AME_PROFILE_UPDATE", "Proxy avatar upload response: $body")
+                val json = runCatching { Json.parseToJsonElement(body).asJsonObjectOrNull }.getOrNull()
+                val code = json?.get("code")?.jsonPrimitive?.intOrNull
+                    ?: json?.get("data")?.asJsonObjectOrNull?.get("code")?.jsonPrimitive?.intOrNull
+                    ?: -1
+                if (code != 200) {
+                    return Result.failure(
+                        IllegalStateException(extractApiErrorMessage(json, "上传头像失败"))
+                    )
+                }
+                directReturnedUrl = json?.get("data")?.asJsonObjectOrNull?.get("url")?.jsonPrimitive?.contentOrNull
+                    ?: json?.get("url")?.jsonPrimitive?.contentOrNull
+            }
+
+            // Step 4: Re-fetch getUserProfile() to confirm the new avatarUrl on NetEase
+            val refreshed = getUserProfile() ?: run {
+                delay(300L)
+                getUserProfile()
+            }
+            val confirmedAvatarUrl = refreshed?.avatarUrl?.takeIf { it.isNotBlank() }
+                ?: directReturnedUrl?.takeIf { it.isNotBlank() }
+            if (!confirmedAvatarUrl.isNullOrBlank()) {
+                Result.success(confirmedAvatarUrl)
+            } else {
+                Result.failure(IllegalStateException("头像已上传，但刷新网易云资料确认失败"))
+            }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            AppLogger.e("AME_PROFILE_UPDATE", "uploadUserAvatar failed", e)
+            Result.failure(e)
         }
     }
 

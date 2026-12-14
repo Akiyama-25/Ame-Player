@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.*
@@ -30,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -257,7 +259,7 @@ internal fun DiscoverBlocksHomepage(
                             ) { ball ->
                                 val bgUrl = when {
                                     ball.name.contains("推荐") -> firstSongCover
-                                    ball.name.contains("FM") || ball.name.contains("心动") -> recommendBgUrls.getOrNull(0)
+                                    ball.name.contains("FM", ignoreCase = true) || ball.name.contains("心动") -> null
                                     ball.name.contains("歌单") -> recommendBgUrls.getOrNull(1)
                                     ball.name.contains("排行") -> recommendBgUrls.getOrNull(2)
                                     else -> null
@@ -652,6 +654,7 @@ internal fun PlaylistGridItem(
         Text(
             text = playlist.name,
             fontSize = titleFontSize,
+            minLines = 2,
             maxLines = 2,
             lineHeight = titleLineHeight,
             overflow = TextOverflow.Ellipsis,
@@ -673,84 +676,170 @@ internal fun DragonBallCard(
     playIconSize: Dp = 24.dp,
     onClick: () -> Unit
 ) {
+    val loadType = remember(ball) { ball.resolveLoadType() }
+    val isHeartbeatCard = ball.name.contains("FM", ignoreCase = true) ||
+        ball.name.contains("心动") ||
+        loadType == PlaylistLoadType.PERSONAL_FM ||
+        loadType == PlaylistLoadType.HEARTBEAT_INTELLIGENCE
+
     val title = when {
         ball.name.contains("推荐") -> "每日推荐"
-        ball.name.contains("FM") || ball.name.contains("心动") -> "心动模式"
+        isHeartbeatCard -> "心动模式"
         else -> ball.name
     }
     val subtitle = when {
         ball.name.contains("推荐") -> "今日限定好歌推荐"
-        ball.name.contains("FM") || ball.name.contains("心动") -> "红心歌曲和相似推荐"
+        isHeartbeatCard -> "红心歌曲和相似推荐"
         else -> ""
     }
     val gradientColors = remember(ball.id) {
         when {
-            ball.name.contains("推荐") -> listOf(androidx.compose.ui.graphics.Color(0xFF8E9EAB), androidx.compose.ui.graphics.Color(0xFFEEF2F3))
-            ball.name.contains("FM") || ball.name.contains("心动") -> listOf(androidx.compose.ui.graphics.Color(0xFFff9966), androidx.compose.ui.graphics.Color(0xFFff5e62))
-            else -> listOf(androidx.compose.ui.graphics.Color(0xFF9D50BB), androidx.compose.ui.graphics.Color(0xFF6E48AA))
+            ball.name.contains("推荐") -> listOf(
+                androidx.compose.ui.graphics.Color(0xFF8E9EAB),
+                androidx.compose.ui.graphics.Color(0xFFEEF2F3)
+            )
+            else -> listOf(
+                androidx.compose.ui.graphics.Color(0xFF9D50BB),
+                androidx.compose.ui.graphics.Color(0xFF6E48AA)
+            )
         }
     }
-    
+
+    val heartbeatSurfaceColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    val heartbeatInvertedColor = MaterialTheme.colorScheme.onSurface
+    val titleColor = if (isHeartbeatCard) heartbeatInvertedColor else androidx.compose.ui.graphics.Color.White
+    val subtitleColor = if (isHeartbeatCard) {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    } else {
+        androidx.compose.ui.graphics.Color.White.copy(alpha = 0.8f)
+    }
+    val playIconTint = if (isHeartbeatCard) heartbeatInvertedColor else androidx.compose.ui.graphics.Color.White
+    val heartIconSize = (cardWidth * 0.42f).coerceIn(44.dp, 68.dp)
+    val contentPadding = (cornerRadius.value * 0.85f).dp.coerceAtLeast(10.dp)
+
+    val backgroundModifier = if (isHeartbeatCard) {
+        Modifier.background(heartbeatSurfaceColor)
+    } else {
+        Modifier.background(
+            brush = androidx.compose.ui.graphics.Brush.verticalGradient(gradientColors)
+        )
+    }
+
     Box(
         modifier = modifier
-            .width(cardWidth)            .height(cardHeight)
+            .width(cardWidth)
+            .height(cardHeight)
             .clip(RoundedCornerShape(cornerRadius))
-            .background(
-                brush = androidx.compose.ui.graphics.Brush.verticalGradient(gradientColors)
-            )
+            .then(backgroundModifier)
             .clickable(onClick = onClick)
     ) {
-        if (bgUrl != null) {
-            AsyncImage(
-                model = bgUrl,
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop,
-                alpha = 0.5f
-            )
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    brush = androidx.compose.ui.graphics.Brush.verticalGradient(
-                        colors = listOf(
-                            androidx.compose.ui.graphics.Color.Transparent,
-                            androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.6f)
+        if (!isHeartbeatCard) {
+            if (bgUrl != null) {
+                AsyncImage(
+                    model = bgUrl,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("dragon_ball_cover_${ball.id}"),
+                    contentScale = ContentScale.Crop,
+                    alpha = 0.5f
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                            colors = listOf(
+                                androidx.compose.ui.graphics.Color.Transparent,
+                                androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.6f)
+                            )
                         )
                     )
-                )
-        )
-        Icon(
-            imageVector = Icons.Rounded.PlayArrow,
-            contentDescription = null,
-            tint = androidx.compose.ui.graphics.Color.White,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding((cornerRadius.value * 0.75f).dp.coerceAtLeast(8.dp))
-                .size(playIconSize)
-        )
+            )
+        }
+
         Column(
             modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(cornerRadius)
+                .fillMaxSize()
+                .padding(contentPadding)
         ) {
-            Text(
-                text = title,
-                color = androidx.compose.ui.graphics.Color.White,
-                fontSize = titleSize,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1
-            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                if (isHeartbeatCard) {
+                    Icon(
+                        imageVector = Icons.Rounded.Favorite,
+                        contentDescription = null,
+                        tint = heartbeatInvertedColor,
+                        modifier = Modifier
+                            .size(heartIconSize)
+                            .testTag("heartbeat_heart_icon")
+                    )
+                }
+            }
+
             if (subtitle.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = subtitle,
-                    color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.8f),
-                    fontSize = subtitleSize,
+                    text = title,
+                    color = titleColor,
+                    fontSize = titleSize,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                Spacer(modifier = Modifier.height(2.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = subtitle,
+                        color = subtitleColor,
+                        fontSize = subtitleSize,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("dragon_ball_subtitle_${ball.id}")
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = playIconTint,
+                        modifier = Modifier
+                            .size(playIconSize)
+                            .testTag("dragon_ball_play_icon_${ball.id}")
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = title,
+                        color = titleColor,
+                        fontSize = titleSize,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = playIconTint,
+                        modifier = Modifier
+                            .size(playIconSize)
+                            .testTag("dragon_ball_play_icon_${ball.id}")
+                    )
+                }
             }
         }
     }
@@ -766,13 +855,6 @@ internal fun BlockCreativeCard(
     lineHeight: TextUnit = 16.sp,
     onClick: () -> Unit
 ) {
-    val loadType = remember(creative) { creative.resolveLoadType() }
-    val badgeLabel = when (loadType) {
-        PlaylistLoadType.SONG_RADIO -> "♪ 单曲漫游"
-        PlaylistLoadType.SEED_RADAR_RADIO -> "∞ 雷达漫游"
-        else -> null
-    }
-
     Column(
         modifier = modifier
             .width(cardWidth)
@@ -790,29 +872,12 @@ internal fun BlockCreativeCard(
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop
             )
-            if (badgeLabel != null) {
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.62f),
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(6.dp)
-                ) {
-                    Text(
-                        text = badgeLabel,
-                        color = androidx.compose.ui.graphics.Color.White,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                        maxLines = 1
-                    )
-                }
-            }
         }
         Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = creative.title,
             fontSize = titleSize,
+            minLines = 2,
             maxLines = 2,
             lineHeight = lineHeight,
             overflow = TextOverflow.Ellipsis

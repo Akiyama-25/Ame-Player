@@ -4,6 +4,11 @@ import Akari.NCM.player.core.LyricLine
 import Akari.NCM.player.core.WordInfo
 import kotlin.math.max
 
+/**
+ * 启发式软分词工具（仅用于显式离线/实验场景）。
+ * 注意：禁止在 [LyricsManager] 或播放器渲染链中对纯行级 LRC 自动补全伪逐字时间轴，
+ * 避免在无真实逐字时间轴的歌曲上误启用逐字扫色导致与人声脱节。
+ */
 object SoftLyricSegmenter {
 
     data class Token(val text: String, val weight: Float)

@@ -55,11 +55,11 @@ class AdaptiveNavigationTest {
 
         // Check that icon-only navigation items exist and are displayed
         composeTestRule.onNodeWithContentDescription("用户首页").assertIsDisplayed()
-        composeTestRule.onNodeWithContentDescription("我的歌单").assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("我的").assertIsDisplayed()
 
         // In Compact mode (NavigationBar at bottom), navigation items should be positioned near bottom of screen
         val homeBounds = composeTestRule.onNodeWithContentDescription("用户首页").getUnclippedBoundsInRoot()
-        val playlistBounds = composeTestRule.onNodeWithContentDescription("我的歌单").getUnclippedBoundsInRoot()
+        val playlistBounds = composeTestRule.onNodeWithContentDescription("我的").getUnclippedBoundsInRoot()
 
         // Y position of items should be near the bottom (screen height = 800dp)
         assertTrue("In compact mode, Home tab top (${homeBounds.top}) should be near bottom (>650dp)", homeBounds.top > 650.dp)
@@ -77,10 +77,10 @@ class AdaptiveNavigationTest {
         }
 
         composeTestRule.onNodeWithContentDescription("用户首页").assertIsDisplayed()
-        composeTestRule.onNodeWithContentDescription("我的歌单").assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("我的").assertIsDisplayed()
 
         val homeBounds = composeTestRule.onNodeWithContentDescription("用户首页").getUnclippedBoundsInRoot()
-        val playlistBounds = composeTestRule.onNodeWithContentDescription("我的歌单").getUnclippedBoundsInRoot()
+        val playlistBounds = composeTestRule.onNodeWithContentDescription("我的").getUnclippedBoundsInRoot()
 
         // In NavigationRail (left side), items X position is at the start (<100dp)
         assertTrue("In NavigationRail, Home X (${homeBounds.left}) should be on the left (<100dp)", homeBounds.left < 100.dp)
@@ -98,10 +98,10 @@ class AdaptiveNavigationTest {
         }
 
         composeTestRule.onNodeWithContentDescription("用户首页").assertIsDisplayed()
-        composeTestRule.onNodeWithContentDescription("我的歌单").assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("我的").assertIsDisplayed()
 
         val homeBounds = composeTestRule.onNodeWithContentDescription("用户首页").getUnclippedBoundsInRoot()
-        val playlistBounds = composeTestRule.onNodeWithContentDescription("我的歌单").getUnclippedBoundsInRoot()
+        val playlistBounds = composeTestRule.onNodeWithContentDescription("我的").getUnclippedBoundsInRoot()
 
         // In Expanded NavigationRail, items X position is on the left
         assertTrue("In Expanded NavigationRail, Home X (${homeBounds.left}) should be on the left (<100dp)", homeBounds.left < 100.dp)
@@ -118,12 +118,14 @@ class AdaptiveNavigationTest {
             MainScreen(playerEngine = playerEngine)
         }
 
-        // Initially Home tab is selected, clicking Playlist tab switches to Playlist view
-        composeTestRule.onNodeWithContentDescription("我的歌单").performClick()
+        // Initially Home tab is selected, clicking My tab switches to My view
+        composeTestRule.onNodeWithContentDescription("我的").performClick()
         composeTestRule.waitForIdle()
 
-        // After clicking Playlist, the view should show Playlist-specific UI (e.g., "尚未创建任何歌单" or "新建本地")
-        composeTestRule.onNodeWithContentDescription("新建本地").assertIsDisplayed()
+        // After clicking My tab, the view should show default guest profile & create playlist button
+        composeTestRule.onNodeWithText("Ame User").assertIsDisplayed()
+        composeTestRule.onNodeWithText("还没登录网易云哦~ 昇天").assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("新建歌单").assertIsDisplayed()
 
         // Click Home tab to switch back
         composeTestRule.onNodeWithContentDescription("用户首页").performClick()

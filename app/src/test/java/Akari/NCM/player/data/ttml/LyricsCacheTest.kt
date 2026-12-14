@@ -79,4 +79,27 @@ class LyricsCacheTest {
             root.deleteRecursively()
         }
     }
+
+    @Test
+    fun cachedTtmlPreservesRomajiAndTranslationAcrossRoundTrip() {
+        val root = Files.createTempDirectory("amll-romaji-cache-test").toFile()
+        try {
+            val cache = LyricsCache(cacheRoot = root)
+            val xml = """
+                <tt xmlns="http://www.w3.org/ns/ttml" xmlns:m="http://www.w3.org/ns/ttml#metadata">
+                  <body><div>
+                    <p begin="1s" end="3s"><span begin="1s" end="3s">この画</span><span m:role="x-translation">这幅画</span><span m:role="x-roman">kono e</span></p>
+                  </div></body>
+                </tt>
+            """.trimIndent()
+            cache.putRaw(2752280109L, xml)
+            val cached = requireNotNull(cache.getRaw(2752280109L))
+            val parsed = TtmlLyricParser.parse(cached).single()
+            assertEquals("この画", parsed.text)
+            assertEquals("这幅画", parsed.translation)
+            assertEquals("kono e", parsed.romaji)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

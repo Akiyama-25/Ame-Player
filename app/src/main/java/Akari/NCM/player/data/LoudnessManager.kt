@@ -10,13 +10,47 @@ import Akari.NCM.player.core.loudness.LoudnessData
 import Akari.NCM.player.core.loudness.LoudnessSource
 import android.content.Context
 import android.net.Uri
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.abs
+
+/**
+ * 未来队列音量均衡预加载状态快照
+ */
+data class LoudnessPrefetchStatus(
+    val prefetchedCount: Int = 0,
+    val totalCount: Int = 0,
+    val maxCount: Int = ThemePrefs.LOUDNESS_PREFETCH_COUNT_DEFAULT,
+    val upcomingAverageLufs: Float? = null,
+    val isEnabled: Boolean = maxCount > 0,
+    val isPrefetching: Boolean = false
+) {
+    companion object {
+        fun disabled(): LoudnessPrefetchStatus = LoudnessPrefetchStatus(
+            prefetchedCount = 0,
+            totalCount = 0,
+            maxCount = 0,
+            upcomingAverageLufs = null,
+            isEnabled = false,
+            isPrefetching = false
+        )
+    }
+}
 
 /**
  * 管理与缓存所有在线与本地曲目的 EBU R128 / ITU-R BS.1770 综合响度特征
@@ -34,6 +68,7 @@ class LoudnessManager @Inject constructor(
         private const val TAG = "AME_LOUDNESS"
         private const val LEGACY_PREF_NAME = "ame_loudness_cache"
         private const val MIN_VALID_ONLINE_GAIN_DB = 0.001f
+        const val PREFETCH_INTER_TRACK_DELAY_MS = 120L
         const val PLATFORM_NETEASE = "netease"
         const val PLATFORM_LOCAL = "local"
     }
@@ -51,6 +86,16 @@ class LoudnessManager @Inject constructor(
 
     // NCM 本地文件 id -> 网易云 musicId 映射缓存
     private val ncmMusicIdCache = ConcurrentHashMap<String, String>()
+
+    private val _prefetchStatus = MutableStateFlow(
+        LoudnessPrefetchStatus(maxCount = ThemePrefs.loudnessPrefetchCount)
+    )
+    val prefetchStatus: StateFlow<LoudnessPrefetchStatus> = _prefetchStatus.asStateFlow()
+
+    @Volatile
+    private var activePrefetchJob: Job? = null
+
+    private val prefetchGeneration = AtomicLong(0L)
 
     init {
         loadPersistedCache()
@@ -289,6 +334,176 @@ class LoudnessManager @Inject constructor(
         }
         val avg = if (readyLufs.isNotEmpty()) readyLufs.average().toFloat() else null
         return avg to readyLufs.size
+    }
+
+    /**
+     * 解析并钳制音量均衡预加载曲目数量（0 表示禁用，最大 20 首）
+     */
+    fun resolvePrefetchLimit(requestedCount: Int = ThemePrefs.loudnessPrefetchCount): Int {
+        return requestedCount.coerceIn(
+            ThemePrefs.LOUDNESS_PREFETCH_COUNT_MIN,
+            ThemePrefs.LOUDNESS_PREFETCH_COUNT_MAX
+        )
+    }
+
+    /**
+     * 按配置上限截取待预加载的未来队列曲目；上限为 0 时返回空列表（禁用预加载）。
+     */
+    fun selectTracksForPrefetch(
+        upcomingTracks: List<PlayableMedia>,
+        maxCount: Int = ThemePrefs.loudnessPrefetchCount
+    ): List<PlayableMedia> {
+        val limit = resolvePrefetchLimit(maxCount)
+        if (limit <= 0 || upcomingTracks.isEmpty()) return emptyList()
+        return upcomingTracks.take(limit)
+    }
+
+    /**
+     * 取消当前正在进行的队列响度预加载，并重置预加载状态。
+     */
+    fun cancelPrefetch(maxCount: Int = resolvePrefetchLimit()) {
+        val safeMax = resolvePrefetchLimit(maxCount)
+        prefetchGeneration.incrementAndGet()
+        activePrefetchJob?.cancel()
+        activePrefetchJob = null
+        _prefetchStatus.value = if (safeMax <= 0) {
+            LoudnessPrefetchStatus.disabled()
+        } else {
+            LoudnessPrefetchStatus(
+                prefetchedCount = 0,
+                totalCount = 0,
+                maxCount = safeMax,
+                upcomingAverageLufs = null,
+                isEnabled = true,
+                isPrefetching = false
+            )
+        }
+    }
+
+    /**
+     * 按用户配置的预加载曲目数量（0..20）启动或禁用未来队列曲目的后台响度预加载：
+     * - 当 [prefetchCount] == 0 或 [normalizationEnabled] == false 时：彻底禁用预加载，取消进行中的任务，清空状态且不启动后台协程；
+     * - 当 [prefetchCount] 在 1..20 时：串行节流预加载最多 [prefetchCount] 首曲目，队列变化或设置修改时随时可取消。
+     *
+     * @return 启动的后台预加载 [Job]；若被禁用或无待预加载曲目则返回 null。
+     */
+    fun prefetchUpcomingTracks(
+        scope: CoroutineScope,
+        upcomingTracks: List<PlayableMedia>,
+        sourceType: PlaylistSourceType = PlaylistSourceType.NONE,
+        normalizationEnabled: Boolean = ThemePrefs.volumeNormalizationEnabled,
+        prefetchCount: Int = ThemePrefs.loudnessPrefetchCount,
+        dispatcher: CoroutineDispatcher = Dispatchers.IO,
+        interTrackDelayMs: Long = PREFETCH_INTER_TRACK_DELAY_MS,
+        onStatusUpdated: ((LoudnessPrefetchStatus) -> Unit)? = null,
+        prefetchSingleTrack: suspend (PlayableMedia) -> LoudnessData?
+    ): Job? {
+        val generation = prefetchGeneration.incrementAndGet()
+        activePrefetchJob?.cancel()
+        activePrefetchJob = null
+
+        val effectiveLimit = resolvePrefetchLimit(prefetchCount)
+        if (!normalizationEnabled || effectiveLimit <= 0) {
+            val disabledStatus = LoudnessPrefetchStatus(
+                prefetchedCount = 0,
+                totalCount = 0,
+                maxCount = if (normalizationEnabled) 0 else effectiveLimit,
+                upcomingAverageLufs = null,
+                isEnabled = false,
+                isPrefetching = false
+            )
+            _prefetchStatus.value = disabledStatus
+            onStatusUpdated?.invoke(disabledStatus)
+            return null
+        }
+
+        val targets = selectTracksForPrefetch(upcomingTracks, effectiveLimit)
+        val (initialAvg, initialReady) = computeUpcomingAverageLoudness(targets, sourceType)
+        if (targets.isEmpty()) {
+            val emptyStatus = LoudnessPrefetchStatus(
+                prefetchedCount = 0,
+                totalCount = 0,
+                maxCount = effectiveLimit,
+                upcomingAverageLufs = null,
+                isEnabled = true,
+                isPrefetching = false
+            )
+            _prefetchStatus.value = emptyStatus
+            onStatusUpdated?.invoke(emptyStatus)
+            return null
+        }
+
+        val initialStatus = LoudnessPrefetchStatus(
+            prefetchedCount = initialReady,
+            totalCount = targets.size,
+            maxCount = effectiveLimit,
+            upcomingAverageLufs = initialAvg,
+            isEnabled = true,
+            isPrefetching = true
+        )
+        _prefetchStatus.value = initialStatus
+        onStatusUpdated?.invoke(initialStatus)
+
+        val job = scope.launch(dispatcher) {
+            for ((index, track) in targets.withIndex()) {
+                if (!isActive || prefetchGeneration.get() != generation) break
+                val wasCachedBefore = getCachedLoudnessSync(track, sourceType = sourceType) != null
+                try {
+                    val fetched = prefetchSingleTrack(track)
+                    if (fetched != null && getCachedLoudnessSync(track, sourceType = sourceType) == null) {
+                        val platform = if (track is PlayableMedia.Online) PLATFORM_NETEASE else PLATFORM_LOCAL
+                        saveLoudness(
+                            mediaId = track.id,
+                            data = fetched,
+                            sourcePlatform = platform
+                        )
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    AppLogger.w(TAG, "Prefetch loudness failed for songId=${track.id}: ${e.message}")
+                }
+                if (!isActive || prefetchGeneration.get() != generation) break
+
+                val (avg, readyCount) = computeUpcomingAverageLoudness(targets, sourceType)
+                val stepStatus = LoudnessPrefetchStatus(
+                    prefetchedCount = readyCount,
+                    totalCount = targets.size,
+                    maxCount = effectiveLimit,
+                    upcomingAverageLufs = avg,
+                    isEnabled = true,
+                    isPrefetching = index < targets.lastIndex
+                )
+                if (prefetchGeneration.get() == generation) {
+                    _prefetchStatus.value = stepStatus
+                    onStatusUpdated?.invoke(stepStatus)
+                }
+
+                // 对实际发起网络或解码扫描的曲目温和节流，避免最多 20 首预加载时产生高频并发抖动
+                if (!wasCachedBefore && interTrackDelayMs > 0L && index < targets.lastIndex) {
+                    delay(interTrackDelayMs)
+                }
+            }
+            if (isActive && prefetchGeneration.get() == generation) {
+                val (finalAvg, finalReady) = computeUpcomingAverageLoudness(targets, sourceType)
+                val finalStatus = LoudnessPrefetchStatus(
+                    prefetchedCount = finalReady,
+                    totalCount = targets.size,
+                    maxCount = effectiveLimit,
+                    upcomingAverageLufs = finalAvg,
+                    isEnabled = true,
+                    isPrefetching = false
+                )
+                _prefetchStatus.value = finalStatus
+                onStatusUpdated?.invoke(finalStatus)
+                AppLogger.d(
+                    TAG,
+                    "Prefetched ${finalStatus.prefetchedCount}/${finalStatus.totalCount} (limit=$effectiveLimit) upcoming tracks, avgLufs=${finalStatus.upcomingAverageLufs}"
+                )
+            }
+        }
+        activePrefetchJob = job
+        return job
     }
 
     /**

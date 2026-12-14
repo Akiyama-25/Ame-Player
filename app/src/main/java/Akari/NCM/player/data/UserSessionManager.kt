@@ -3,6 +3,7 @@ package Akari.NCM.player.data
 import Akari.NCM.player.core.HomepageMode
 import Akari.NCM.player.core.QualityLevel
 import Akari.NCM.player.core.UserProfile
+import Akari.NCM.player.core.UserProfileValidator
 import Akari.NCM.player.core.VipTier
 import android.content.Context
 import android.content.SharedPreferences
@@ -14,6 +15,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -58,6 +60,9 @@ class UserSessionManager @Inject constructor(
 
     private val _userProfileState = MutableStateFlow(getUserProfile())
     val userProfileState: StateFlow<UserProfile?> = _userProfileState.asStateFlow()
+
+    private val _guestProfileState = MutableStateFlow(getGuestProfile())
+    val guestProfileState: StateFlow<UserProfile> = _guestProfileState.asStateFlow()
 
     private val _apiBaseUrlState = MutableStateFlow(getApiBaseUrl())
     val apiBaseUrlState: StateFlow<String> = _apiBaseUrlState.asStateFlow()
@@ -295,6 +300,80 @@ class UserSessionManager @Inject constructor(
         } catch (_: Exception) {}
     }
 
+    fun getGuestProfile(): UserProfile {
+        val jsonStr = prefs.getString(KEY_GUEST_PROFILE, null) ?: return defaultGuestProfile()
+        return try {
+            val decoded = json.decodeFromString<UserProfile>(jsonStr)
+            decoded.copy(
+                userId = 0L,
+                nickname = decoded.nickname.ifBlank { DEFAULT_GUEST_NICKNAME },
+                gender = UserProfileValidator.normalizeGender(decoded.gender)
+            )
+        } catch (_: Exception) {
+            defaultGuestProfile()
+        }
+    }
+
+    fun saveGuestProfile(profile: UserProfile) {
+        val sanitized = profile.copy(
+            userId = 0L,
+            nickname = profile.nickname.ifBlank { DEFAULT_GUEST_NICKNAME },
+            gender = UserProfileValidator.normalizeGender(profile.gender)
+        )
+        try {
+            val jsonStr = json.encodeToString(sanitized)
+            prefs.edit().putString(KEY_GUEST_PROFILE, jsonStr).apply()
+            _guestProfileState.value = sanitized
+        } catch (_: Exception) {}
+    }
+
+    fun updateGuestProfile(
+        nickname: String? = null,
+        signature: String? = null,
+        gender: Int? = null,
+        avatarPath: String? = null
+    ): UserProfile {
+        val current = getGuestProfile()
+        val updated = current.copy(
+            userId = 0L,
+            nickname = nickname?.takeIf { it.isNotBlank() } ?: current.nickname,
+            signature = signature ?: current.signature,
+            gender = gender?.let { UserProfileValidator.normalizeGender(it) } ?: current.gender,
+            avatarUrl = avatarPath ?: current.avatarUrl
+        )
+        saveGuestProfile(updated)
+        return updated
+    }
+
+    fun saveGuestAvatarBytes(jpegBytes: ByteArray): String? {
+        if (jpegBytes.isEmpty()) return null
+        return try {
+            val targetFile = File(context.filesDir, GUEST_AVATAR_FILENAME)
+            targetFile.writeBytes(jpegBytes)
+            val savedPath = targetFile.absolutePath
+            updateGuestProfile(avatarPath = savedPath)
+            savedPath
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun resetGuestAvatar(): UserProfile {
+        runCatching {
+            val targetFile = File(context.filesDir, GUEST_AVATAR_FILENAME)
+            if (targetFile.exists()) targetFile.delete()
+        }
+        return updateGuestProfile(avatarPath = "")
+    }
+
+    fun getActiveProfile(): UserProfile {
+        return if (isLoggedIn()) {
+            getUserProfile() ?: getGuestProfile()
+        } else {
+            getGuestProfile()
+        }
+    }
+
     fun getApiBaseUrl(): String {
         val saved = prefs.getString(KEY_API_BASE_URL, null)
         return if (saved.isNullOrBlank()) DEFAULT_API_BASE_URL else saved
@@ -330,10 +409,23 @@ class UserSessionManager @Inject constructor(
         private const val KEY_AUTO_DOWNLOAD_WIFI_ONLY = "auto_download_wifi_only"
         private const val KEY_DOWNLOAD_PATH = "download_directory_path"
         private const val KEY_USER_PROFILE = "user_profile"
+        private const val KEY_GUEST_PROFILE = "guest_user_profile"
         private const val KEY_API_BASE_URL = "api_base_url"
         private const val KEY_HOMEPAGE_MODE = "homepage_mode"
         const val DEFAULT_API_BASE_URL = "https://interface.music.163.com"
         const val DEFAULT_DOWNLOAD_PATH = "/storage/emulated/0/Download/netease/cloudmusic/Music/"
+        const val GUEST_AVATAR_FILENAME = "guest_avatar.jpg"
+        const val DEFAULT_GUEST_NICKNAME = "Ame User"
+        const val DEFAULT_GUEST_SIGNATURE = "还没登录网易云哦~ 昇天"
+
+        fun defaultGuestProfile(): UserProfile = UserProfile(
+            userId = 0L,
+            nickname = DEFAULT_GUEST_NICKNAME,
+            avatarUrl = "",
+            vipType = 0,
+            signature = DEFAULT_GUEST_SIGNATURE,
+            gender = UserProfile.GENDER_SECRET
+        )
 
         fun normalizeDownloadPath(raw: String?): String {
             val trimmed = raw?.trim().orEmpty()

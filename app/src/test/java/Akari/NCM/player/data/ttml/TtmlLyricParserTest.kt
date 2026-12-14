@@ -109,6 +109,38 @@ class TtmlLyricParserTest {
         }
     }
 
+    @Test
+    fun inlineTransliterationRoleIsParsedAsRomajiWithoutPollutingMainText() {
+        val line = parse(
+            """<t:p begin="1s" end="3s"><t:span begin="1s" end="2s">この</t:span><t:span begin="2s" end="3s">画</t:span><t:span m:role="x-transliteration">kono e</t:span><t:span m:role="x-bg" begin="2s" end="3s"><t:span begin="2s" end="3s">(あ)</t:span><t:span m:role="x-transliteration">a</t:span></t:span></t:p>"""
+        ).single()
+        assertEquals("この画", line.text)
+        assertEquals("kono e", line.romaji)
+        assertEquals("kono e", line.roma)
+        assertEquals(2, line.words.size)
+        assertEquals("a", requireNotNull(line.backgroundLine).romaji)
+    }
+
+    @Test
+    fun externalTransliterationsSeparateBackgroundAndPreferLatinScript() {
+        val xml = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:m="http://www.w3.org/ns/ttml#metadata" xmlns:itunes="http://music.apple.com/lyric-ttml-internal">
+              <head><metadata>
+                <itunes:transliterations>
+                  <itunes:transliteration xml:lang="ja-Hira"><itunes:text for="L1">このえ</itunes:text></itunes:transliteration>
+                  <itunes:transliteration xml:lang="ja-Latn"><itunes:text for="L1">kono e <span m:role="x-bg">(yeah)</span></itunes:text></itunes:transliteration>
+                </itunes:transliterations>
+              </metadata></head>
+              <body><div>
+                <p begin="1s" end="3s" itunes:key="L1"><span begin="1s" end="3s">この画</span><span m:role="x-bg" begin="2s" end="3s"><span begin="2s" end="3s">(Yeah)</span></span></p>
+              </div></body>
+            </tt>
+        """.trimIndent()
+        val line = TtmlLyricParser.parse(xml).single()
+        assertEquals("kono e", line.romaji)
+        assertEquals("yeah", requireNotNull(line.backgroundLine).romaji)
+    }
+
     private fun parse(body: String) = TtmlLyricParser.parse("""
         <t:tt xmlns:t="http://www.w3.org/ns/ttml" xmlns:m="http://www.w3.org/ns/ttml#metadata">
         <t:body><t:div>$body</t:div></t:body></t:tt>

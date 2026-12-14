@@ -11,6 +11,7 @@ object TtmlLyricParser {
     private const val MAX_TIME_MS = 604_800_000L
 
     private data class LocalizedTranslation(val text: String, val priority: Int)
+    private data class ExternalRomanization(val mainText: String?, val backgroundText: String?, val priority: Int)
     private data class TimedWord(val text: String, val begin: Long, val end: Long)
 
     private val doctypeOrEntity = Regex("<!\\s*(DOCTYPE|ENTITY)", RegexOption.IGNORE_CASE)
@@ -22,7 +23,7 @@ object TtmlLyricParser {
             if (root.localName != "tt" || root.namespaceUri != TTML) return emptyList()
             val alignments = parseAgentAlignments(root)
             val translations = parseExternalTranslations(root)
-            val romanizations = parseExternalAnnotations(root, "transliteration")
+            val romanizations = parseExternalRomanizations(root)
             val lines = mutableListOf<LyricLine>()
             fun visit(node: XmlElement, depth: Int) {
                 require(depth <= 64) { "TTML nesting is too deep" }
@@ -41,14 +42,15 @@ object TtmlLyricParser {
         p: XmlElement,
         alignments: Map<String, LyricAlignment>,
         translations: Map<String, LocalizedTranslation>,
-        romanizations: Map<String, String>
+        romanizations: Map<String, ExternalRomanization>
     ): LyricLine? {
         val start = time(p.attribute("begin"))
         val end = time(p.attribute("end"))
         val key = p.attribute("key")
         val alignment = alignments[p.attribute("agent")] ?: LyricAlignment.START
+        val externalRoma = romanizations[key]
         val background = p.childElements().firstOrNull { it.role() == "x-bg" }
-            ?.let { parseBackground(it, alignment) }
+            ?.let { parseBackground(it, alignment, externalRoma?.backgroundText) }
         return parseTrack(
             element = p,
             start = start,
@@ -56,19 +58,23 @@ object TtmlLyricParser {
             alignment = alignment,
             translation = listOfNotNull(p.directTranslation(), translations[key])
                 .minByOrNull { it.priority }?.text,
-            romanization = p.directAnnotation("x-roman") ?: romanizations[key],
+            romanization = p.directAnnotation("x-roman", "x-transliteration") ?: externalRoma?.mainText,
             backgroundLine = background
         )
     }
 
-    private fun parseBackground(element: XmlElement, alignment: LyricAlignment): LyricLine? {
+    private fun parseBackground(
+        element: XmlElement,
+        alignment: LyricAlignment,
+        externalRomanization: String? = null
+    ): LyricLine? {
         return parseTrack(
             element = element,
             start = time(element.attribute("begin")),
             end = time(element.attribute("end")),
             alignment = alignment,
             translation = element.directTranslation()?.text,
-            romanization = element.directAnnotation("x-roman")
+            romanization = element.directAnnotation("x-roman", "x-transliteration") ?: externalRomanization
         )?.let(::stripBackgroundBrackets)
     }
 
@@ -125,7 +131,7 @@ object TtmlLyricParser {
                 }
 
                 is XmlElement -> {
-                    if (node.role() in setOf("x-translation", "x-roman", "x-bg")) return
+                    if (node.role() in setOf("x-translation", "x-roman", "x-transliteration", "x-bg")) return
                     if (node.localName == "br") {
                         text.append(' ')
                         validWords = false
@@ -175,7 +181,7 @@ object TtmlLyricParser {
             durationMs = resolvedEnd - resolvedStart,
             text = content,
             translation = translation?.trim()?.takeIf { it.isNotEmpty() },
-            roma = romanization?.trim()?.takeIf { it.isNotEmpty() },
+            romaji = romanization?.trim()?.takeIf { it.isNotEmpty() },
             words = words,
             alignment = alignment,
             backgroundLine = backgroundLine
@@ -218,20 +224,52 @@ object TtmlLyricParser {
         return result
     }
 
-    private fun parseExternalAnnotations(root: XmlElement, containerName: String): Map<String, String> {
-        val result = mutableMapOf<String, String>()
-        for (container in root.findDescendants(containerName)) {
+    private fun parseExternalRomanizations(root: XmlElement): Map<String, ExternalRomanization> {
+        val result = mutableMapOf<String, ExternalRomanization>()
+        for (container in root.findDescendants("transliteration")) {
             container.childElements().filter { it.localName == "text" }.forEach { text ->
-                val key = text.attribute("for")
-                val value = text.textContent.trim()
-                if (key != null && value.isNotEmpty()) result[key] = value
+                val key = text.attribute("for") ?: return@forEach
+                val mainBuilder = StringBuilder()
+                var bgText: String? = null
+                fun collect(node: XmlNode) {
+                    when (node) {
+                        is XmlText -> mainBuilder.append(node.value)
+                        is XmlElement -> {
+                            if (node.role() == "x-bg") {
+                                val stripped = node.textContent
+                                    .filterNot { it == '(' || it == ')' || it == '（' || it == '）' }
+                                    .trim()
+                                if (stripped.isNotEmpty() && bgText == null) bgText = stripped
+                            } else {
+                                node.children.forEach(::collect)
+                            }
+                        }
+                    }
+                }
+                text.children.forEach(::collect)
+                val mainText = mainBuilder.toString().trim().takeIf(String::isNotEmpty)
+                if (mainText == null && bgText == null) return@forEach
+                val language = text.attribute("lang") ?: container.attribute("lang")
+                val candidate = ExternalRomanization(mainText, bgText, romanizationPriority(language))
+                if (candidate.priority < (result[key]?.priority ?: Int.MAX_VALUE)) {
+                    result[key] = candidate
+                }
             }
         }
         return result
     }
 
-    private fun XmlElement.directAnnotation(role: String): String? = childElements()
-        .firstOrNull { it.role() == role }?.textContent?.trim()?.takeIf { it.isNotEmpty() }
+    private fun XmlElement.directAnnotation(vararg roles: String): String? {
+        for (role in roles) {
+            val found = childElements()
+                .firstOrNull { it.role() == role }
+                ?.textContent
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+            if (found != null) return found
+        }
+        return null
+    }
 
     private fun XmlElement.directTranslation(): LocalizedTranslation? = childElements()
         .filter { it.role() == "x-translation" }
@@ -249,6 +287,14 @@ object TtmlLyricParser {
             tag == "zh" -> 1
             tag.startsWith("zh-") -> 2
             else -> 4
+        }
+    }
+
+    private fun romanizationPriority(language: String?): Int {
+        val tag = language?.lowercase()?.replace('_', '-') ?: return 1
+        return when {
+            "latn" in tag || tag.endsWith("-romaji") -> 0
+            else -> 2
         }
     }
 

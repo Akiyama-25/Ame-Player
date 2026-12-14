@@ -4,7 +4,9 @@ import Akari.NCM.player.api.NcmApi
 import Akari.NCM.player.core.HomepageBlock
 import Akari.NCM.player.core.HomepageDragonBall
 import Akari.NCM.player.core.HomepageMode
+import Akari.NCM.player.core.InfinitePlayMode
 import Akari.NCM.player.core.NcmUserPlaylist
+import Akari.NCM.player.core.PlayableMedia
 import Akari.NCM.player.data.UserSessionManager
 import Akari.NCM.player.ui.screen.BlockCreativeCard
 import Akari.NCM.player.ui.screen.DiscoverBlocksHomepage
@@ -13,11 +15,16 @@ import Akari.NCM.player.ui.screen.HomepageCache
 import Akari.NCM.player.ui.screen.PlaylistGrid
 import Akari.NCM.player.ui.screen.UserHomepageView
 import android.content.Context
+import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
@@ -332,5 +339,188 @@ class HomepageAdaptiveGridTest {
         composeTestRule.onNodeWithText("心动模式").assertIsDisplayed()
         composeTestRule.onNodeWithText("推荐歌单").assertIsDisplayed()
         composeTestRule.onNodeWithText("即时渲染歌单").assertIsDisplayed()
+    }
+
+    // =========================================================================
+    // 4. 心动模式图标、防文字重合、固定两行高度与漫游角标移除测试
+    // =========================================================================
+
+    @Test
+    @Config(qualifiers = "w400dp-h800dp")
+    fun testDragonBallCard_heartbeat_rendersHeartIconWithoutCoverAndNoSubtitleOverlap() {
+        val heartbeatBall = HomepageDragonBall(id = 2L, name = "心动模式")
+
+        composeTestRule.setContent {
+            DragonBallCard(
+                ball = heartbeatBall,
+                bgUrl = "https://example.com/should_not_render.jpg",
+                cardWidth = 120.dp,
+                cardHeight = 160.dp,
+                onClick = {}
+            )
+        }
+
+        // 心动模式不渲染封面图片，而是展示心形图标
+        composeTestRule.onAllNodesWithTag("dragon_ball_cover_2", useUnmergedTree = true).assertCountEquals(0)
+        composeTestRule.onNodeWithTag("heartbeat_heart_icon", useUnmergedTree = true).assertIsDisplayed()
+
+        val heartBounds = composeTestRule.onNodeWithTag("heartbeat_heart_icon", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val titleBounds = composeTestRule.onNodeWithText("心动模式", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val subtitleBounds = composeTestRule.onNodeWithTag("dragon_ball_subtitle_2", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val playIconBounds = composeTestRule.onNodeWithTag("dragon_ball_play_icon_2", useUnmergedTree = true).getUnclippedBoundsInRoot()
+
+        // 心形图标在标题上方且不重叠
+        assertTrue(
+            "Heart icon should stay above title: heartBottom=${heartBounds.bottom}, titleTop=${titleBounds.top}",
+            heartBounds.bottom <= titleBounds.top
+        )
+        // 副标题文字与播放图标不能重合
+        assertTrue(
+            "Subtitle must not overlap play icon: subtitleRight=${subtitleBounds.right}, playLeft=${playIconBounds.left}",
+            subtitleBounds.right <= playIconBounds.left
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h800dp")
+    fun testDragonBallCard_dailyRecommend_subtitleDoesNotOverlapPlayIcon() {
+        val dailyBall = HomepageDragonBall(id = 1L, name = "每日推荐")
+
+        composeTestRule.setContent {
+            DragonBallCard(
+                ball = dailyBall,
+                bgUrl = "https://example.com/daily_cover.jpg",
+                cardWidth = 120.dp,
+                cardHeight = 160.dp,
+                onClick = {}
+            )
+        }
+
+        composeTestRule.onAllNodesWithTag("heartbeat_heart_icon", useUnmergedTree = true).assertCountEquals(0)
+        composeTestRule.onNodeWithTag("dragon_ball_cover_1", useUnmergedTree = true).assertIsDisplayed()
+
+        val subtitleBounds = composeTestRule.onNodeWithTag("dragon_ball_subtitle_1", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val playIconBounds = composeTestRule.onNodeWithTag("dragon_ball_play_icon_1", useUnmergedTree = true).getUnclippedBoundsInRoot()
+
+        assertTrue(
+            "Daily recommend subtitle must not overlap play icon: subtitleRight=${subtitleBounds.right}, playLeft=${playIconBounds.left}",
+            subtitleBounds.right <= playIconBounds.left
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h800dp")
+    fun testBlockCreativeCard_fixedTwoLineHeight_preventsVerticalJitter() {
+        val shortTitleCreative = HomepageBlock.Creative(
+            creativeType = "playlist",
+            title = "Capella",
+            resourceId = "101"
+        )
+        val longTitleCreative = HomepageBlock.Creative(
+            creativeType = "playlist",
+            title = "Innocent Prayer [feat. Tsugumi Nanase] Very Long Playlist Title",
+            resourceId = "102"
+        )
+
+        composeTestRule.setContent {
+            Row {
+                BlockCreativeCard(
+                    creative = shortTitleCreative,
+                    modifier = Modifier.testTag("card_short"),
+                    cardWidth = 110.dp,
+                    onClick = {}
+                )
+                BlockCreativeCard(
+                    creative = longTitleCreative,
+                    modifier = Modifier.testTag("card_long"),
+                    cardWidth = 110.dp,
+                    onClick = {}
+                )
+            }
+        }
+
+        val shortCardBounds = composeTestRule.onNodeWithTag("card_short").getUnclippedBoundsInRoot()
+        val longCardBounds = composeTestRule.onNodeWithTag("card_long").getUnclippedBoundsInRoot()
+        val shortHeight = (shortCardBounds.bottom - shortCardBounds.top).value
+        val longHeight = (longCardBounds.bottom - longCardBounds.top).value
+
+        assertEquals(
+            "1-line and 2-line BlockCreativeCard heights must match to prevent horizontal scroll jitter",
+            longHeight,
+            shortHeight,
+            0.5f
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h800dp")
+    fun testDiscoverBlocksHomepage_roamBadgesRemovedButRoamClickLogicIntact() {
+        val seedTrack = PlayableMedia.Online(
+            id = "556677",
+            title = "Blue Bird",
+            artist = "Ikimonogakari",
+            album = "My Song Your Song",
+            coverUrl = "https://example.com/bluebird.jpg"
+        )
+        HomepageCache.dragonBalls = listOf(HomepageDragonBall(id = 1L, name = "每日推荐"))
+        HomepageCache.blocks = listOf(
+            HomepageBlock(
+                blockCode = "HOMEPAGE_BLOCK_PLAYLIST_RCMD",
+                title = "精选推荐",
+                creatives = listOf(
+                    HomepageBlock.Creative(
+                        creativeType = "list",
+                        title = "今天从《Happy Now?》听起|私人雷达",
+                        resourceId = "3136952023",
+                        resourceType = "list",
+                        seedSongId = "1887215864",
+                        specialType = 100
+                    ),
+                    HomepageBlock.Creative(
+                        creativeType = "SONG_LIST_HOMEPAGE",
+                        title = "Blue Bird",
+                        resourceId = "556677",
+                        resourceType = "song",
+                        action = "play_all_song_from_current_index",
+                        seedSongId = "556677",
+                        seedSong = seedTrack
+                    )
+                )
+            )
+        )
+
+        var triggeredMode: InfinitePlayMode? = null
+        var triggeredSeeds: List<PlayableMedia> = emptyList()
+
+        composeTestRule.setContent {
+            DiscoverBlocksHomepage(
+                ncmApi = ncmApi,
+                sessionManager = sessionManager,
+                onPlaylistClick = {},
+                onDailyRecommendClick = {},
+                onInfinitePlayClick = { mode, seeds, _ ->
+                    triggeredMode = mode
+                    triggeredSeeds = seeds
+                }
+            )
+        }
+
+        // 不再渲染“单曲漫游”与“雷达漫游”视觉角标
+        composeTestRule.onAllNodesWithText("单曲漫游", substring = true).assertCountEquals(0)
+        composeTestRule.onAllNodesWithText("雷达漫游", substring = true).assertCountEquals(0)
+
+        // 识别与点击漫游逻辑保持不变
+        composeTestRule.onNodeWithText("今天从《Happy Now?》听起|私人雷达").performClick()
+        assertTrue(triggeredMode is InfinitePlayMode.SongRadio)
+        val radarMode = triggeredMode as InfinitePlayMode.SongRadio
+        assertEquals("1887215864", radarMode.seedSongId)
+        assertEquals(3136952023L, radarMode.fallbackPlaylistId)
+
+        composeTestRule.onNodeWithText("Blue Bird").performClick()
+        assertTrue(triggeredMode is InfinitePlayMode.SongRadio)
+        val songMode = triggeredMode as InfinitePlayMode.SongRadio
+        assertEquals("556677", songMode.seedSongId)
+        assertEquals(1, triggeredSeeds.size)
+        assertEquals("Blue Bird", triggeredSeeds.first().title)
     }
 }
