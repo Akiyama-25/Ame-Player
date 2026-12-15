@@ -70,6 +70,11 @@ object ThemePrefs {
     private const val KEY_LAST_PLAYBACK_PLAYLIST_JSON = "last_playback_playlist_json"
     private const val KEY_LAST_PLAYBACK_INDEX = "last_playback_index"
     private const val KEY_LAST_PLAYBACK_SOURCE_TYPE = "last_playback_source_type"
+    private const val KEY_LYRIC_SHOW_TRANSLATION = "lyric_show_translation"
+    private const val KEY_LYRIC_SHOW_ROMAJI = "lyric_show_romaji"
+
+    const val DEFAULT_LYRIC_SHOW_TRANSLATION = true
+    const val DEFAULT_LYRIC_SHOW_ROMAJI = false
 
     const val THEME_SYSTEM = "system"
     const val THEME_LIGHT = "light"
@@ -177,6 +182,12 @@ object ThemePrefs {
     private val _shuffleQueueUseOriginalOrderFlow = MutableStateFlow(false)
     val shuffleQueueUseOriginalOrderFlow: StateFlow<Boolean> = _shuffleQueueUseOriginalOrderFlow.asStateFlow()
 
+    private val _lyricShowTranslationFlow = MutableStateFlow(DEFAULT_LYRIC_SHOW_TRANSLATION)
+    val lyricShowTranslationFlow: StateFlow<Boolean> = _lyricShowTranslationFlow.asStateFlow()
+
+    private val _lyricShowRomajiFlow = MutableStateFlow(DEFAULT_LYRIC_SHOW_ROMAJI)
+    val lyricShowRomajiFlow: StateFlow<Boolean> = _lyricShowRomajiFlow.asStateFlow()
+
     fun init(context: Context) {
         prefs = context.getSharedPreferences(NAME, Context.MODE_PRIVATE)
         _themeFlow.value = themeMode
@@ -211,6 +222,8 @@ object ThemePrefs {
         _updateChannelFlow.value = updateChannel
         _autoCheckUpdateFlow.value = autoCheckUpdate
         _shuffleQueueUseOriginalOrderFlow.value = shuffleQueueUseOriginalOrder
+        _lyricShowTranslationFlow.value = lyricShowTranslation
+        _lyricShowRomajiFlow.value = lyricShowRomaji
     }
 
     var themeMode: String
@@ -599,6 +612,32 @@ object ThemePrefs {
             if (::prefs.isInitialized) {
                 prefs.edit().putString(KEY_LAST_PLAYBACK_SOURCE_TYPE, value).apply()
             }
+        }
+
+    var lyricShowTranslation: Boolean
+        get() = if (::prefs.isInitialized) {
+            prefs.getBoolean(KEY_LYRIC_SHOW_TRANSLATION, DEFAULT_LYRIC_SHOW_TRANSLATION)
+        } else {
+            _lyricShowTranslationFlow.value
+        }
+        set(value) {
+            if (::prefs.isInitialized) {
+                prefs.edit().putBoolean(KEY_LYRIC_SHOW_TRANSLATION, value).apply()
+            }
+            _lyricShowTranslationFlow.value = value
+        }
+
+    var lyricShowRomaji: Boolean
+        get() = if (::prefs.isInitialized) {
+            prefs.getBoolean(KEY_LYRIC_SHOW_ROMAJI, DEFAULT_LYRIC_SHOW_ROMAJI)
+        } else {
+            _lyricShowRomajiFlow.value
+        }
+        set(value) {
+            if (::prefs.isInitialized) {
+                prefs.edit().putBoolean(KEY_LYRIC_SHOW_ROMAJI, value).apply()
+            }
+            _lyricShowRomajiFlow.value = value
         }
 }
 
