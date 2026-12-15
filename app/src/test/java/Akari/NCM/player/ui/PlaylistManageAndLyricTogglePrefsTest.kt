@@ -65,7 +65,7 @@ class PlaylistManageAndLyricTogglePrefsTest {
     private lateinit var playlistManager: PlaylistManager
     private lateinit var ncmApi: NcmApi
     private lateinit var usbAudioManager: UsbAudioManager
-    private lateinit var playerEngine: AmePlayerEngine
+    private var playerEngine: AmePlayerEngine? = null
 
     @Before
     fun setUp() {
@@ -79,23 +79,25 @@ class PlaylistManageAndLyricTogglePrefsTest {
         ncmApi = NcmApi(sessionManager)
         playlistManager = PlaylistManager(context)
         usbAudioManager = UsbAudioManager(context)
-        playerEngine = AmePlayerEngine(context, ncmApi, usbAudioManager, sessionManager)
         HomepageCache.clear()
     }
 
     @After
     fun tearDown() {
-        playerEngine.release()
+        playerEngine?.release()
+        playerEngine = null
     }
 
     @Test
     @Config(qualifiers = "w400dp-h900dp")
     fun playlistDeleteButtonOnlyVisibleInManageMode_withConfirmDialog_andNoAutoSelectFirst() {
+        val engine = AmePlayerEngine(context, ncmApi, usbAudioManager, sessionManager)
+        playerEngine = engine
         val p1 = playlistManager.createPlaylist("歌单甲")
         val p2 = playlistManager.createPlaylist("歌单乙")
 
         composeTestRule.setContent {
-            MainScreen(playerEngine = playerEngine)
+            MainScreen(playerEngine = engine)
         }
         composeTestRule.waitForIdle()
 
