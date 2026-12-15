@@ -1857,24 +1857,34 @@ private fun PlaylistsView(
         }
     }
 
-    // 歌单封面点击多选状态
+    // 歌单管理与多选状态（独立于已选数量，避免进入管理模式时强制勾选第一个歌单）
+    var isPlaylistManageMode by remember { mutableStateOf(false) }
     var selectedPlaylistIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    val isPlaylistMultiSelect = selectedPlaylistIds.isNotEmpty()
     var showBatchDeleteConfirm by remember { mutableStateOf(false) }
+    var playlistPendingDelete by remember { mutableStateOf<CustomPlaylist?>(null) }
 
-    // 清理已不存在的选中 ID
+    // 清理已不存在的选中 ID；歌单列表为空时退出管理模式
     LaunchedEffect(playlists) {
         val validIds = playlists.map { it.id }.toSet()
         if (selectedPlaylistIds.any { it !in validIds }) {
             selectedPlaylistIds = selectedPlaylistIds.intersect(validIds)
         }
+        if (playlistPendingDelete != null && playlistPendingDelete!!.id !in validIds) {
+            playlistPendingDelete = null
+        }
+        if (validIds.isEmpty()) {
+            isPlaylistManageMode = false
+            selectedPlaylistIds = emptySet()
+        }
     }
 
-    BackHandler(enabled = isPlaylistMultiSelect) {
+    BackHandler(enabled = isPlaylistManageMode) {
+        isPlaylistManageMode = false
         selectedPlaylistIds = emptySet()
     }
 
     fun togglePlaylistSelect(id: String) {
+        isPlaylistManageMode = true
         selectedPlaylistIds = if (id in selectedPlaylistIds) {
             selectedPlaylistIds - id
         } else {
@@ -2027,7 +2037,7 @@ private fun PlaylistsView(
 
             // ── 歌单列上方栏（将新建歌单与同步云端歌单移动至此，紧邻右侧管理区） ──
             item(key = "my_playlists_section_header") {
-                if (isPlaylistMultiSelect) {
+                if (isPlaylistManageMode) {
                     val allSelected = workingOrder.isNotEmpty() && selectedPlaylistIds.size == workingOrder.size
                     Surface(
                         shape = RoundedCornerShape(16.dp),
@@ -2046,7 +2056,10 @@ private fun PlaylistsView(
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(
-                                    onClick = { selectedPlaylistIds = emptySet() },
+                                    onClick = {
+                                        isPlaylistManageMode = false
+                                        selectedPlaylistIds = emptySet()
+                                    },
                                     modifier = Modifier
                                         .size(36.dp)
                                         .testTag("btn_exit_playlist_multi_select")
@@ -2083,6 +2096,7 @@ private fun PlaylistsView(
                                 }
                                 FilledTonalButton(
                                     onClick = { showBatchDeleteConfirm = true },
+                                    enabled = selectedPlaylistIds.isNotEmpty(),
                                     colors = ButtonDefaults.filledTonalButtonColors(
                                         containerColor = MaterialTheme.colorScheme.errorContainer,
                                         contentColor = MaterialTheme.colorScheme.onErrorContainer
@@ -2158,7 +2172,8 @@ private fun PlaylistsView(
                             if (workingOrder.isNotEmpty()) {
                                 IconButton(
                                     onClick = {
-                                        selectedPlaylistIds = setOf(workingOrder.first().id)
+                                        isPlaylistManageMode = true
+                                        selectedPlaylistIds = emptySet()
                                     },
                                     modifier = Modifier.testTag("btn_my_manage_playlists")
                                 ) {
@@ -2281,7 +2296,7 @@ private fun PlaylistsView(
                                 )
                             }
                             .clickable {
-                                if (isPlaylistMultiSelect) {
+                                if (isPlaylistManageMode) {
                                     togglePlaylistSelect(playlist.id)
                                 } else {
                                     onSelectPlaylist(playlist)
@@ -2405,40 +2420,76 @@ private fun PlaylistsView(
                                 }
                             }
 
-                            if (!isPlaylistMultiSelect) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (playlist.ncmPlaylistId != null &&
-                                        playlist.ncmPlaylistId != PlaylistManager.DOWNLOADED_PLAYLIST_ID &&
-                                        hasApi &&
-                                        isLoggedIn
-                                    ) {
-                                        IconButton(onClick = { onReSyncPlaylist(playlist) }) {
-                                            Icon(
-                                                Icons.Rounded.Sync,
-                                                contentDescription = "重新同步",
-                                                tint = MaterialTheme.colorScheme.primary
-                                            )
-                                        }
-                                    }
-                                    IconButton(onClick = { playlistManager.deletePlaylist(playlist.id) }) {
+                            if (!isPlaylistManageMode) {
+                                if (playlist.ncmPlaylistId != null &&
+                                    playlist.ncmPlaylistId != PlaylistManager.DOWNLOADED_PLAYLIST_ID &&
+                                    hasApi &&
+                                    isLoggedIn
+                                ) {
+                                    IconButton(onClick = { onReSyncPlaylist(playlist) }) {
                                         Icon(
-                                            Icons.Rounded.DeleteOutline,
-                                            contentDescription = "删除歌单",
-                                            tint = MaterialTheme.colorScheme.error.copy(alpha = 0.7f)
+                                            Icons.Rounded.Sync,
+                                            contentDescription = "重新同步",
+                                            tint = MaterialTheme.colorScheme.primary
                                         )
                                     }
                                 }
                             } else {
-                                Checkbox(
-                                    checked = isSelectedThis,
-                                    onCheckedChange = { togglePlaylistSelect(playlist.id) }
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = { playlistPendingDelete = playlist },
+                                        modifier = Modifier.testTag("btn_delete_playlist_${playlist.id}")
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.DeleteOutline,
+                                            contentDescription = "删除歌单",
+                                            tint = MaterialTheme.colorScheme.error.copy(alpha = 0.8f)
+                                        )
+                                    }
+                                    Checkbox(
+                                        checked = isSelectedThis,
+                                        onCheckedChange = { togglePlaylistSelect(playlist.id) },
+                                        modifier = Modifier.testTag("checkbox_select_playlist_${playlist.id}")
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    val targetDeletePlaylist = playlistPendingDelete
+    if (targetDeletePlaylist != null) {
+        AlertDialog(
+            onDismissRequest = { playlistPendingDelete = null },
+            title = { Text("删除歌单", fontWeight = FontWeight.ExtraBold) },
+            text = {
+                Text("确定要删除歌单「${targetDeletePlaylist.name}」吗？（仅移除本地列表中的歌单，不会删除云端账号数据）")
+            },
+            confirmButton = {
+                AdaptiveButtonGroup(
+                    buttons = listOf(
+                        AdaptiveButtonSpec(
+                            text = "确认删除",
+                            style = ExpressiveButtonStyle.FILLED,
+                            onClick = {
+                                playlistManager.deletePlaylist(targetDeletePlaylist.id)
+                                selectedPlaylistIds = selectedPlaylistIds - targetDeletePlaylist.id
+                                playlistPendingDelete = null
+                                Toast.makeText(context, "已删除歌单「${targetDeletePlaylist.name}」", Toast.LENGTH_SHORT).show()
+                            }
+                        ),
+                        AdaptiveButtonSpec(
+                            text = "取消",
+                            style = ExpressiveButtonStyle.TONAL,
+                            onClick = { playlistPendingDelete = null }
+                        )
+                    )
+                )
+            }
+        )
     }
 
     if (showBatchDeleteConfirm && selectedPlaylistIds.isNotEmpty()) {
@@ -2457,6 +2508,7 @@ private fun PlaylistsView(
                             onClick = {
                                 val removed = playlistManager.deletePlaylists(selectedPlaylistIds)
                                 selectedPlaylistIds = emptySet()
+                                isPlaylistManageMode = false
                                 showBatchDeleteConfirm = false
                                 Toast.makeText(context, "已删除 $removed 个歌单", Toast.LENGTH_SHORT).show()
                             }

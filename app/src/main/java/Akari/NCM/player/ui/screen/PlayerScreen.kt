@@ -706,8 +706,10 @@ private fun PlayerMainContentView(
         }
         fallbackResult
     }
-    var showTranslation by remember { mutableStateOf(true) }
-    var showRomaji by remember { mutableStateOf(true) }
+    val showTranslation by ThemePrefs.lyricShowTranslationFlow.collectAsState()
+    val showRomaji by ThemePrefs.lyricShowRomajiFlow.collectAsState()
+    val toggleShowTranslation: () -> Unit = { ThemePrefs.lyricShowTranslation = !ThemePrefs.lyricShowTranslation }
+    val toggleShowRomaji: () -> Unit = { ThemePrefs.lyricShowRomaji = !ThemePrefs.lyricShowRomaji }
     var isLyricCopyMode by remember { mutableStateOf(false) }
     var selectedLyricIndices by remember { mutableStateOf<Set<Int>>(emptySet()) }
     val haptic = LocalHapticFeedback.current
@@ -1322,8 +1324,8 @@ private fun PlayerMainContentView(
                                         hasRomaji = lyricResult.hasRomaji,
                                         showTranslation = showTranslation,
                                         showRomaji = showRomaji,
-                                        onToggleTranslation = { showTranslation = !showTranslation },
-                                        onToggleRomaji = { showRomaji = !showRomaji },
+                                        onToggleTranslation = toggleShowTranslation,
+                                        onToggleRomaji = toggleShowRomaji,
                                         palette = palette,
                                         modifier = Modifier.testTag("btn_player_top_translate")
                                     )
@@ -1501,8 +1503,8 @@ private fun PlayerMainContentView(
                                     hasRomaji = lyricResult.hasRomaji,
                                     showTranslation = showTranslation,
                                     showRomaji = showRomaji,
-                                    onToggleTranslation = { showTranslation = !showTranslation },
-                                    onToggleRomaji = { showRomaji = !showRomaji },
+                                    onToggleTranslation = toggleShowTranslation,
+                                    onToggleRomaji = toggleShowRomaji,
                                     palette = palette,
                                     modifier = Modifier.testTag("btn_player_top_translate")
                                 )
@@ -1630,8 +1632,8 @@ private fun PlayerMainContentView(
                             hasRomaji = lyricResult.hasRomaji,
                             showTranslation = showTranslation,
                             showRomaji = showRomaji,
-                            onToggleTranslation = { showTranslation = !showTranslation },
-                            onToggleRomaji = { showRomaji = !showRomaji },
+                            onToggleTranslation = toggleShowTranslation,
+                            onToggleRomaji = toggleShowRomaji,
                             palette = palette,
                             modifier = Modifier.testTag("btn_player_top_translate")
                         )

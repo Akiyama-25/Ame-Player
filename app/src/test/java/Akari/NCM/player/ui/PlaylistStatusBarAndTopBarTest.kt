@@ -23,6 +23,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.util.UnstableApi
 import androidx.test.core.app.ApplicationProvider
+import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -61,6 +62,11 @@ class PlaylistStatusBarAndTopBarTest {
         usbAudioManager = UsbAudioManager(context)
         playerEngine = AmePlayerEngine(context, ncmApi, usbAudioManager, sessionManager)
         HomepageCache.clear()
+    }
+
+    @After
+    fun tearDown() {
+        playerEngine.release()
     }
 
     @Test
