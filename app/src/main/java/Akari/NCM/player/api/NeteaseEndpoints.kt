@@ -29,6 +29,13 @@ internal object NeteaseEndpoints {
     const val PATH_EAPI_USER_PLAYLIST = "/api/user/playlist"
     const val URL_EAPI_USER_PLAYLIST = "$HOST_SERVICE/eapi/user/playlist"
 
+    const val PATH_EAPI_PLAYLIST_CREATE = "/api/playlist/create"
+    const val URL_EAPI_PLAYLIST_CREATE = "$HOST_SERVICE/eapi/playlist/create"
+    const val URL_WEAPI_PLAYLIST_CREATE = "$HOST_DEFAULT/weapi/playlist/create"
+
+    const val PATH_EAPI_ALBUM_SUBLIST = "/api/album/sublist"
+    const val URL_EAPI_ALBUM_SUBLIST = "$HOST_SERVICE/eapi/album/sublist"
+
     const val PATH_EAPI_USER_ACCOUNT = "/api/nuser/account/get"
     const val URL_EAPI_USER_ACCOUNT = "$HOST_SERVICE/eapi/nuser/account/get"
 

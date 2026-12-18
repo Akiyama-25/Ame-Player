@@ -113,7 +113,15 @@ data class NcmUserPlaylist(
     val trackCount: Int = 0,
     val playCount: Long = 0L,
     val creatorName: String = "",
-    val description: String = ""
+    val description: String = "",
+    val creatorUserId: Long = 0L,
+    val subscribed: Boolean = false
+)
+
+data class UserCloudLibrary(
+    val createdPlaylists: List<NcmUserPlaylist> = emptyList(),
+    val subscribedPlaylists: List<NcmUserPlaylist> = emptyList(),
+    val subscribedAlbums: List<NcmAlbum> = emptyList()
 )
 
 @Serializable
