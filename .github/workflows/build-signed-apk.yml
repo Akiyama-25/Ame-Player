@@ -10,12 +10,16 @@ on:
     branches: [main]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
 jobs:
-  build:
-    name: Build and test release variant
+  test:
+    name: Unit tests
     runs-on: ubuntu-latest
     env:
       AME_BUILD_CHANNEL: action
@@ -31,32 +35,7 @@ jobs:
           java-version: '21'
 
       - name: Set up Android Platform SDK 37
-        run: |
-          set -euo pipefail
-          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f -print -quit || true)"
-          if [ -z "$SDKMANAGER" ]; then
-            SDKMANAGER="$ANDROID_HOME/tools/bin/sdkmanager"
-          fi
-          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-          echo "Installing cmake 3.22.1..."
-          "$SDKMANAGER" --install "cmake;3.22.1" > /dev/null 2>&1 || true
-          if "$SDKMANAGER" --install "platforms;android-37" > /tmp/sdk.log 2>&1; then
-            echo "Installed platforms;android-37 directly"
-          else
-            echo "Direct install of android-37 failed, trying platforms;android-37.0"
-            "$SDKMANAGER" --install "platforms;android-37.0" > /tmp/sdk.log 2>&1 || {
-              cat /tmp/sdk.log
-              exit 1
-            }
-            P37="${ANDROID_HOME}/platforms/android-37"
-            P370="${ANDROID_HOME}/platforms/android-37.0"
-            if [ -d "$P370" ] && [ ! -d "$P37" ]; then
-              cp -r "$P370" "$P37"
-              sed -i 's/PlatformVersion=37\.0/PlatformVersion=37/' "$P37/source.properties" || true
-              sed -i 's/AndroidVersion.ApiLevel=37\.0/AndroidVersion.ApiLevel=37/' "$P37/source.properties" || true
-            fi
-          fi
-          ls -la "${ANDROID_HOME}/platforms/"
+        uses: ./.github/actions/setup-android-sdk
 
       - name: Set up Gradle 9.5.0
         uses: gradle/actions/setup-gradle@v4
@@ -75,83 +54,79 @@ jobs:
             robolectric-m2-${{ runner.os }}-
 
       - name: Run unit tests
-        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
+        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace --build-cache
 
-      - name: Assemble universal release APKs (standard and disguised variants)
+  build:
+    name: Build APK (${{ matrix.variant.label }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        variant:
+          - label: Standard
+            custom_app_id: ''
+            unsigned_filename: app-release-unsigned.apk
+            pr_artifact_name: Ame-Player-Standard-unsigned
+          - label: Apple_Music
+            custom_app_id: com.apple.android.music
+            unsigned_filename: app-Apple_Music-release-unsigned.apk
+            pr_artifact_name: Ame-Player-Apple_Music-unsigned
+          - label: Spotify
+            custom_app_id: com.spotify.music
+            unsigned_filename: app-Spotify-release-unsigned.apk
+            pr_artifact_name: Ame-Player-Spotify-unsigned
+          - label: Netease_Music
+            custom_app_id: com.netease.cloudmusic
+            unsigned_filename: app-Netease_Music-release-unsigned.apk
+            pr_artifact_name: Ame-Player-Netease_Music-unsigned
+    env:
+      AME_BUILD_CHANNEL: action
+      AME_GIT_BRANCH: ${{ github.head_ref || github.ref_name }}
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android Platform SDK 37
+        uses: ./.github/actions/setup-android-sdk
+
+      - name: Set up Gradle 9.5.0
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.5.0'
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Assemble universal release APK (${{ matrix.variant.label }})
+        env:
+          CUSTOM_APP_ID: ${{ matrix.variant.custom_app_id }}
+          UNSIGNED_FILENAME: ${{ matrix.variant.unsigned_filename }}
         run: |
           set -euo pipefail
           mkdir -p build-outputs
+          if [ -n "$CUSTOM_APP_ID" ]; then
+            echo ">>> Building disguised universal APK ($CUSTOM_APP_ID)..."
+            ./gradlew assembleRelease "-PcustomApplicationId=${CUSTOM_APP_ID}" --no-daemon --stacktrace --build-cache
+          else
+            echo ">>> Building standard universal APK..."
+            ./gradlew assembleRelease --no-daemon --stacktrace --build-cache
+          fi
+          cp app/build/outputs/apk/release/*.apk "build-outputs/${UNSIGNED_FILENAME}"
+          ls -lh "build-outputs/${UNSIGNED_FILENAME}"
+          test -f "build-outputs/${UNSIGNED_FILENAME}"
 
-          # 1. Standard universal APK (unmasked, package: Akari.NCM.player)
-          echo ">>> Building standard universal APK..."
-          ./gradlew assembleRelease --no-daemon --stacktrace
-          cp app/build/outputs/apk/release/*.apk build-outputs/app-release-unsigned.apk
-          rm -rf app/build/outputs/apk/release/*
-
-          # 2. Apple Music disguise (package: com.apple.android.music)
-          echo ">>> Building Apple Music disguise APK..."
-          ./gradlew assembleRelease -PcustomApplicationId=com.apple.android.music --no-daemon --stacktrace
-          cp app/build/outputs/apk/release/*.apk build-outputs/app-Apple_Music-release-unsigned.apk
-          rm -rf app/build/outputs/apk/release/*
-
-          # 3. Spotify disguise (package: com.spotify.music)
-          echo ">>> Building Spotify disguise APK..."
-          ./gradlew assembleRelease -PcustomApplicationId=com.spotify.music --no-daemon --stacktrace
-          cp app/build/outputs/apk/release/*.apk build-outputs/app-Spotify-release-unsigned.apk
-          rm -rf app/build/outputs/apk/release/*
-
-          # 4. NetEase Music disguise (package: com.netease.cloudmusic)
-          echo ">>> Building NetEase Music disguise APK..."
-          ./gradlew assembleRelease -PcustomApplicationId=com.netease.cloudmusic --no-daemon --stacktrace
-          cp app/build/outputs/apk/release/*.apk build-outputs/app-Netease_Music-release-unsigned.apk
-          rm -rf app/build/outputs/apk/release/*
-
-          # Collect all universal APKs
-          cp build-outputs/*.apk app/build/outputs/apk/release/
-          ls -lh app/build/outputs/apk/release/
-
-      - name: Verify universal release APKs exist
-        run: |
-          set -euo pipefail
-          ls -lh app/build/outputs/apk/release/
-          test -f app/build/outputs/apk/release/app-release-unsigned.apk
-          test -f app/build/outputs/apk/release/app-Apple_Music-release-unsigned.apk
-          test -f app/build/outputs/apk/release/app-Spotify-release-unsigned.apk
-          test -f app/build/outputs/apk/release/app-Netease_Music-release-unsigned.apk
-
-      - name: Upload unsigned APK - Standard (Akari.NCM.player)
+      - name: Upload unsigned APK (PR)
         if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@v4
         with:
-          name: Ame-Player-Standard-unsigned
-          path: app/build/outputs/apk/release/app-release-unsigned.apk
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Upload unsigned APK - Apple Music Disguise (com.apple.android.music)
-        if: github.event_name == 'pull_request'
-        uses: actions/upload-artifact@v4
-        with:
-          name: Ame-Player-Apple_Music-unsigned
-          path: app/build/outputs/apk/release/app-Apple_Music-release-unsigned.apk
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Upload unsigned APK - Spotify Disguise (com.spotify.music)
-        if: github.event_name == 'pull_request'
-        uses: actions/upload-artifact@v4
-        with:
-          name: Ame-Player-Spotify-unsigned
-          path: app/build/outputs/apk/release/app-Spotify-release-unsigned.apk
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Upload unsigned APK - NetEase Music Disguise (com.netease.cloudmusic)
-        if: github.event_name == 'pull_request'
-        uses: actions/upload-artifact@v4
-        with:
-          name: Ame-Player-Netease_Music-unsigned
-          path: app/build/outputs/apk/release/app-Netease_Music-release-unsigned.apk
+          name: ${{ matrix.variant.pr_artifact_name }}
+          path: build-outputs/${{ matrix.variant.unsigned_filename }}
           if-no-files-found: error
           retention-days: 7
 
@@ -159,22 +134,32 @@ jobs:
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
-          name: unsigned-release-apk
-          path: app/build/outputs/apk/release/*.apk
+          name: unsigned-release-apk-${{ matrix.variant.label }}
+          path: build-outputs/${{ matrix.variant.unsigned_filename }}
           if-no-files-found: error
           retention-days: 1
 
   sign:
     name: Sign and verify APK
-    needs: build
+    needs: [test, build]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - name: Download unsigned APK
+      - name: Download unsigned APKs
         uses: actions/download-artifact@v4
         with:
-          name: unsigned-release-apk
+          pattern: unsigned-release-apk-*
+          merge-multiple: true
           path: unsigned
+
+      - name: Verify all universal release APKs exist
+        run: |
+          set -euo pipefail
+          ls -lh unsigned/
+          test -f unsigned/app-release-unsigned.apk
+          test -f unsigned/app-Apple_Music-release-unsigned.apk
+          test -f unsigned/app-Spotify-release-unsigned.apk
+          test -f unsigned/app-Netease_Music-release-unsigned.apk
 
       - name: Prepare private signing key
         id: prepare-key

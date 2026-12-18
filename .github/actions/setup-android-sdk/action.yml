@@ -1,0 +1,48 @@
+name: Set up Android Platform SDK 37 and CMake
+description: Restores cached Android SDK 37 platform and CMake 3.22.1 or installs them via sdkmanager
+
+runs:
+  using: composite
+  steps:
+    - name: Cache Android SDK 37 and CMake 3.22.1
+      id: sdk-cache
+      uses: actions/cache@v4
+      with:
+        path: |
+          ${{ env.ANDROID_HOME }}/platforms/android-37
+          ${{ env.ANDROID_HOME }}/cmake/3.22.1
+        key: android-sdk-37-cmake-3.22.1-${{ runner.os }}-v1
+
+    - name: Install Android Platform SDK 37 and CMake 3.22.1
+      if: steps.sdk-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f -print -quit || true)"
+        if [ -z "$SDKMANAGER" ]; then
+          SDKMANAGER="$ANDROID_HOME/tools/bin/sdkmanager"
+        fi
+        yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+        if [ ! -d "${ANDROID_HOME}/cmake/3.22.1" ]; then
+          echo "Installing cmake 3.22.1..."
+          "$SDKMANAGER" --install "cmake;3.22.1" > /dev/null 2>&1 || true
+        fi
+        if [ ! -d "${ANDROID_HOME}/platforms/android-37" ]; then
+          if "$SDKMANAGER" --install "platforms;android-37" > /tmp/sdk.log 2>&1; then
+            echo "Installed platforms;android-37 directly"
+          else
+            echo "Direct install of android-37 failed, trying platforms;android-37.0"
+            "$SDKMANAGER" --install "platforms;android-37.0" > /tmp/sdk.log 2>&1 || {
+              cat /tmp/sdk.log
+              exit 1
+            }
+            P37="${ANDROID_HOME}/platforms/android-37"
+            P370="${ANDROID_HOME}/platforms/android-37.0"
+            if [ -d "$P370" ] && [ ! -d "$P37" ]; then
+              cp -r "$P370" "$P37"
+              sed -i 's/PlatformVersion=37\.0/PlatformVersion=37/' "$P37/source.properties" || true
+              sed -i 's/AndroidVersion.ApiLevel=37\.0/AndroidVersion.ApiLevel=37/' "$P37/source.properties" || true
+            fi
+          fi
+        fi
+        ls -la "${ANDROID_HOME}/platforms/"
