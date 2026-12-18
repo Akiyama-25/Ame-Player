@@ -259,6 +259,7 @@ fun SettingsScreen(
     val loudnessPrefetchCount by ThemePrefs.loudnessPrefetchCountFlow.collectAsState()
     val playbackFadeEnabled by ThemePrefs.playbackFadeEnabledFlow.collectAsState()
     val shuffleQueueUseOriginalOrder by ThemePrefs.shuffleQueueUseOriginalOrderFlow.collectAsState()
+    val neteaseScrobbleEnabled by ThemePrefs.neteaseScrobbleEnabledFlow.collectAsState()
 
     val isMonet by ThemePrefs.monetFlow.collectAsState()
     val colorVariant by ThemePrefs.colorVariantFlow.collectAsState()
@@ -1335,6 +1336,42 @@ fun SettingsScreen(
                                                     checked = shuffleQueueUseOriginalOrder,
                                                     onCheckedChange = { ThemePrefs.shuffleQueueUseOriginalOrder = it },
                                                     modifier = Modifier.testTag("switch_shuffle_queue_order")
+                                                )
+                                            }
+
+                                            SettingsInnerDivider()
+
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { ThemePrefs.neteaseScrobbleEnabled = !neteaseScrobbleEnabled }
+                                                    .padding(horizontal = 18.dp, vertical = 12.dp)
+                                                    .testTag("setting_netease_scrobble"),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "同步听歌记录到网易云",
+                                                        style = MaterialTheme.typography.bodyLarge,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                    Spacer(modifier = Modifier.height(2.dp))
+                                                    Text(
+                                                        text = if (neteaseScrobbleEnabled) {
+                                                            "已开启 · 通过网易云桌面端 NCBL 加密日志上报有效收听时长，并同步设备名称"
+                                                        } else {
+                                                            "已关闭 · 仅本地播放，不向网易云上报听歌记录与足迹"
+                                                        },
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                Switch(
+                                                    checked = neteaseScrobbleEnabled,
+                                                    onCheckedChange = { ThemePrefs.neteaseScrobbleEnabled = it },
+                                                    modifier = Modifier.testTag("switch_netease_scrobble")
                                                 )
                                             }
                                         }

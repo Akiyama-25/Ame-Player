@@ -72,6 +72,7 @@ object ThemePrefs {
     private const val KEY_LAST_PLAYBACK_SOURCE_TYPE = "last_playback_source_type"
     private const val KEY_LYRIC_SHOW_TRANSLATION = "lyric_show_translation"
     private const val KEY_LYRIC_SHOW_ROMAJI = "lyric_show_romaji"
+    private const val KEY_NETEASE_SCROBBLE_ENABLED = "netease_scrobble_enabled"
 
     const val DEFAULT_LYRIC_SHOW_TRANSLATION = true
     const val DEFAULT_LYRIC_SHOW_ROMAJI = false
@@ -182,6 +183,9 @@ object ThemePrefs {
     private val _shuffleQueueUseOriginalOrderFlow = MutableStateFlow(false)
     val shuffleQueueUseOriginalOrderFlow: StateFlow<Boolean> = _shuffleQueueUseOriginalOrderFlow.asStateFlow()
 
+    private val _neteaseScrobbleEnabledFlow = MutableStateFlow(false)
+    val neteaseScrobbleEnabledFlow: StateFlow<Boolean> = _neteaseScrobbleEnabledFlow.asStateFlow()
+
     private val _lyricShowTranslationFlow = MutableStateFlow(DEFAULT_LYRIC_SHOW_TRANSLATION)
     val lyricShowTranslationFlow: StateFlow<Boolean> = _lyricShowTranslationFlow.asStateFlow()
 
@@ -224,6 +228,7 @@ object ThemePrefs {
         _shuffleQueueUseOriginalOrderFlow.value = shuffleQueueUseOriginalOrder
         _lyricShowTranslationFlow.value = lyricShowTranslation
         _lyricShowRomajiFlow.value = lyricShowRomaji
+        _neteaseScrobbleEnabledFlow.value = neteaseScrobbleEnabled
     }
 
     var themeMode: String
@@ -638,6 +643,19 @@ object ThemePrefs {
                 prefs.edit().putBoolean(KEY_LYRIC_SHOW_ROMAJI, value).apply()
             }
             _lyricShowRomajiFlow.value = value
+        }
+
+    var neteaseScrobbleEnabled: Boolean
+        get() = if (::prefs.isInitialized) {
+            prefs.getBoolean(KEY_NETEASE_SCROBBLE_ENABLED, false)
+        } else {
+            _neteaseScrobbleEnabledFlow.value
+        }
+        set(value) {
+            if (::prefs.isInitialized) {
+                prefs.edit().putBoolean(KEY_NETEASE_SCROBBLE_ENABLED, value).apply()
+            }
+            _neteaseScrobbleEnabledFlow.value = value
         }
 }
 

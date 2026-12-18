@@ -19,6 +19,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
 import Akari.NCM.player.core.AppLogger
+import Akari.NCM.player.core.deviceDisplayName
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import androidx.core.net.toUri
@@ -123,6 +124,13 @@ class AmePlayerEngine @Inject constructor(
 
     val islandManager = IslandLiveNotificationManager(context)
     private val lyricsManager = LyricsManager(context, ncmApi)
+    private val playHistoryReporter = NeteasePlayHistoryReporter(
+        scope = scope,
+        cookieProvider = { sessionManager.getCookie() },
+        deviceNameProvider = { deviceDisplayName(context) }
+    ).apply {
+        setEnabled(ThemePrefs.neteaseScrobbleEnabled)
+    }
     val loudnessManager = LoudnessManager(context, ncmApi)
     val loudnessAudioProcessor = LoudnessAudioProcessor().apply {
         // 完整三级架构下，Tier 3 保持保守正增益上限 + Look-ahead 非对称 AGC + Freeze Gate，
@@ -768,7 +776,9 @@ class AmePlayerEngine @Inject constructor(
         // Player listener
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                _isPlaying.value = if (isFadingOut) false else isPlaying
+                val effectivePlaying = if (isFadingOut) false else isPlaying
+                _isPlaying.value = effectivePlaying
+                playHistoryReporter.onPlayingChanged(effectivePlaying && !isInterTrackWaiting)
                 AppLogger.i("[AME_ONLINE_PLAY]", ">>> ExoPlayer onIsPlayingChanged: $isPlaying (isFadingOut=$isFadingOut)")
                 syncIslandState()
             }
@@ -821,6 +831,7 @@ class AmePlayerEngine @Inject constructor(
                     val realDuration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L
                     if (realDuration > 0L) {
                         _durationMs.value = realDuration
+                        playHistoryReporter.onDurationKnown(currentMedia, realDuration)
                         val currentItem = player.currentMediaItem
                         val existingDuration = currentItem?.mediaMetadata?.durationMs ?: 0L
                         if (currentItem != null && existingDuration <= 0L) {
@@ -834,6 +845,9 @@ class AmePlayerEngine @Inject constructor(
                             )
                         }
                     }
+                }
+                if (playbackState == Player.STATE_ENDED) {
+                    playHistoryReporter.onPlaybackEnded()
                 }
                 if (playbackState == Player.STATE_ENDED || playbackState == Player.STATE_IDLE) {
                     updateWakeModeForMedia(null)
@@ -891,6 +905,14 @@ class AmePlayerEngine @Inject constructor(
                     )
                 }
 
+                val realDur = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: (currentMedia?.durationMs ?: 0L)
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ||
+                    reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
+                ) {
+                    playHistoryReporter.onTrackAutoTransition(currentMedia, player.isPlaying, realDur)
+                } else {
+                    playHistoryReporter.onTrackChanged(currentMedia, player.isPlaying && !isInterTrackWaiting, realDur)
+                }
                 onTrackChanged(currentMedia)
                 applyLoudnessNormalization(currentMedia)
                 prefetchUpcomingTracksLoudness()
@@ -983,6 +1005,21 @@ class AmePlayerEngine @Inject constructor(
     }
 
     private fun startBackgroundObservers() {
+        scope.launch {
+            ThemePrefs.neteaseScrobbleEnabledFlow.collect { enabled ->
+                playHistoryReporter.setEnabled(enabled)
+                if (enabled) {
+                    val media = _currentMedia.value
+                    if (media != null) {
+                        playHistoryReporter.onTrackChanged(
+                            media = media,
+                            isPlaying = _isPlaying.value && !isInterTrackWaiting,
+                            durationMs = _durationMs.value
+                        )
+                    }
+                }
+            }
+        }
         // Position ticker & in-app lyric sync & live island refresh
         // 使用 collectLatest 监听 _isPlaying：暂停时彻底挂起零唤醒；播放时按 100ms 节拍同步，
         // 不再在轮询循环内高频重复解析音频格式，降低主线程与 CPU 唤醒功耗。
@@ -3481,6 +3518,7 @@ class AmePlayerEngine @Inject constructor(
         isInterTrackWaiting = false
         isFadingOut = false
         applyEffectiveVolume(1.0f)
+        playHistoryReporter.close()
         islandManager.cancelIsland()
         scope.cancel()
         networkCallback?.let { cb ->
