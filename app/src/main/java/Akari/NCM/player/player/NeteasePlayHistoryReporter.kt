@@ -415,15 +415,17 @@ internal class NeteasePlayHistoryReporter(
         internal fun resolveNeteaseSongId(
             media: PlayableMedia,
             sourceType: PlaylistSourceType = PlaylistSourceType.LOCAL
-        ): Long? = when (media) {
-            is PlayableMedia.Online -> media.id.toLongOrNull()?.takeIf { it > 0L }
-            is PlayableMedia.LocalNcm -> {
-                val parsedId = media.id.toLongOrNull()?.takeIf { it > 0L } ?: return null
-                if (media.id == media.uri.hashCode().toString()) return null
-                when (sourceType) {
-                    PlaylistSourceType.ONLINE -> parsedId
-                    PlaylistSourceType.LOCAL, PlaylistSourceType.NONE -> {
-                        if (media.isNcm || media.hasEmbeddedNcmMetadata) parsedId else null
+        ): Long? {
+            return when (media) {
+                is PlayableMedia.Online -> media.id.toLongOrNull()?.takeIf { it > 0L }
+                is PlayableMedia.LocalNcm -> {
+                    val parsedId = media.id.toLongOrNull()?.takeIf { it > 0L } ?: return null
+                    if (media.id == media.uri.hashCode().toString()) return null
+                    when (sourceType) {
+                        PlaylistSourceType.ONLINE -> parsedId
+                        PlaylistSourceType.LOCAL, PlaylistSourceType.NONE -> {
+                            if (media.isNcm || media.hasEmbeddedNcmMetadata) parsedId else null
+                        }
                     }
                 }
             }
