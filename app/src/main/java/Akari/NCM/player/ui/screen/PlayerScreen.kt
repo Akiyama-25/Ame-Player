@@ -3861,7 +3861,15 @@ private fun AddToPlaylistSubMenuContent(
             }
         }
 
-        if (playlists.isEmpty()) {
+        var rejectedQuickCloudTarget by remember { mutableStateOf<String?>(null) }
+        val editablePlaylists = remember(playlists) {
+            playlists.filter {
+                !it.isSystemLocalPlaylist &&
+                    !it.isCloudAlbum &&
+                    it.resolvedCategory != Akari.NCM.player.data.PlaylistCategory.SUBSCRIBED_PLAYLIST
+            }
+        }
+        if (editablePlaylists.isEmpty()) {
             Text(
                 "暂无自建歌单，点击上方新建歌单即可添加",
                 fontSize = 12.sp,
@@ -3870,14 +3878,24 @@ private fun AddToPlaylistSubMenuContent(
             )
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                playlists.forEach { playlist ->
+                editablePlaylists.forEach { playlist ->
                     Surface(
                         onClick = {
-                            playlistManager.addSongToPlaylist(playlist.id, song)
-                            if (playlist.ncmPlaylistId != null) {
-                                scope.launch(Dispatchers.IO) {
-                                    ncmApi.updatePlaylistTracks("add", playlist.ncmPlaylistId, song.id)
+                            if (playlist.isCloudPlaylist) {
+                                val cloudSongId = playlistManager.resolveCloudSongId(song)
+                                if (cloudSongId == null) {
+                                    rejectedQuickCloudTarget = playlist.name
+                                    return@Surface
                                 }
+                                playlistManager.addSongToPlaylist(playlist.id, song)
+                                val cloudPid = playlist.ncmPlaylistId
+                                if (cloudPid != null && cloudPid > 0L) {
+                                    scope.launch(Dispatchers.IO) {
+                                        ncmApi.updatePlaylistTracks("add", cloudPid, cloudSongId.toString())
+                                    }
+                                }
+                            } else {
+                                playlistManager.addSongToPlaylist(playlist.id, song)
                             }
                             audioDownloadManager.maybeAutoDownloadOnFavorite(song)
                             lastAddedPlaylistName = playlist.name
@@ -3928,6 +3946,21 @@ private fun AddToPlaylistSubMenuContent(
                     }
                 }
             }
+        }
+
+        if (rejectedQuickCloudTarget != null) {
+            AlertDialog(
+                onDismissRequest = { rejectedQuickCloudTarget = null },
+                title = { Text("无法移入云端歌单", fontWeight = FontWeight.ExtraBold) },
+                text = {
+                    Text("「${song.title}」为本地未匹配云端 ID 的歌曲，不可移入云端歌单「$rejectedQuickCloudTarget」，已拒绝本次移入。")
+                },
+                confirmButton = {
+                    TextButton(onClick = { rejectedQuickCloudTarget = null }) {
+                        Text("知道了")
+                    }
+                }
+            )
         }
     }
 }

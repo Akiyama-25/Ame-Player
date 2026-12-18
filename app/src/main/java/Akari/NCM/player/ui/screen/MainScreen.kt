@@ -14,6 +14,7 @@ import Akari.NCM.player.data.DownloadStatus
 import Akari.NCM.player.data.LyricsManager
 import Akari.NCM.player.data.LocalFolderManager
 import Akari.NCM.player.data.NcmFileScanner
+import Akari.NCM.player.data.PlaylistCategory
 import Akari.NCM.player.data.PlaylistManager
 import Akari.NCM.player.data.SearchHistoryManager
 import Akari.NCM.player.data.ThemePrefs
@@ -152,7 +153,10 @@ fun MainScreen(
     var showWebLoginScreen by remember { mutableStateOf(false) }
     var showSearchScreen by remember { mutableStateOf(false) }
     var isSearchInputInProgress by remember { mutableStateOf(false) }
-    var showSyncCloudDialog by remember { mutableStateOf(false) }
+    var isSyncingCloudLibrary by remember { mutableStateOf(false) }
+    var createAsCloudPlaylist by remember { mutableStateOf(false) }
+    var createAsPrivateCloudPlaylist by remember { mutableStateOf(false) }
+    var isCreatingCloudPlaylist by remember { mutableStateOf(false) }
     var showProfileEditDialog by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableIntStateOf(0) } // 0: User Homepage, 1: 我的 (Profile & Playlists)
     var selectedPlaylistForDetail by remember { mutableStateOf<CustomPlaylist?>(null) }
@@ -293,10 +297,49 @@ fun MainScreen(
         }
     }
 
-    // 重新同步单一云端歌单逻辑 (或重新扫描本地文件夹)
+    val triggerFullCloudSync: () -> Unit = {
+        if (!isSyncingCloudLibrary && hasApi && isLoggedIn) {
+            isSyncingCloudLibrary = true
+            Toast.makeText(context, "正在同步账户内的歌单与专辑...", Toast.LENGTH_SHORT).show()
+            scope.launch(Dispatchers.IO) {
+                try {
+                    playlistManager.syncAllCloudPlaylistsSilently(ncmApi, sessionManager)
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(context, "云端歌单与专辑同步完成", Toast.LENGTH_SHORT).show()
+                    }
+                } finally {
+                    withContext(Dispatchers.Main) {
+                        isSyncingCloudLibrary = false
+                    }
+                }
+            }
+        }
+    }
+
+    // 重新同步单一云端歌单/专辑逻辑 (或重新扫描本地文件夹)
     val reSyncPlaylist: (CustomPlaylist) -> Unit = { target ->
         val ncmId = target.ncmPlaylistId
-        if (ncmId != null) {
+        val albumId = target.ncmAlbumId
+        if (target.isCloudAlbum && albumId != null && albumId > 0L) {
+            scope.launch(Dispatchers.IO) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, "正在重新同步专辑《${target.name}》...", Toast.LENGTH_SHORT).show()
+                }
+                val tracks = ncmApi.getAlbumTracks(albumId)
+                val updated = playlistManager.saveOrUpdateSyncedAlbum(
+                    ncmAlbumId = albumId,
+                    name = target.name,
+                    coverImgUrl = target.coverImgUrl,
+                    songs = tracks
+                )
+                withContext(Dispatchers.Main) {
+                    if (selectedPlaylistForDetail?.id == target.id) {
+                        selectedPlaylistForDetail = updated
+                    }
+                    Toast.makeText(context, "专辑《${target.name}》更新成功 (${tracks.size} 首)", Toast.LENGTH_SHORT).show()
+                }
+            }
+        } else if (ncmId != null) {
             scope.launch(Dispatchers.IO) {
                 if (ncmId == PlaylistManager.LOCAL_FOLDER_PLAYLIST_ID) {
                     withContext(Dispatchers.Main) {
@@ -325,7 +368,8 @@ fun MainScreen(
                         ncmPlaylistId = ncmId,
                         name = target.name,
                         coverImgUrl = target.coverImgUrl,
-                        songs = tracks
+                        songs = tracks,
+                        category = target.resolvedCategory
                     )
                     playlistManager.syncCloudFavorites(ncmApi, sessionManager)
                     withContext(Dispatchers.Main) {
@@ -703,8 +747,8 @@ fun MainScreen(
                                                                 hasApi = hasApi,
                                                                 onSelectPlaylist = { selectedPlaylistForDetail = it },
                                                                 onReSyncPlaylist = reSyncPlaylist,
-                                                                onCreatePlaylist = { showCreateDialog = true },
-                                                                onSyncCloudPlaylists = { showSyncCloudDialog = true },
+                                                                onCreatePlaylist = { createAsCloudPlaylist = hasApi && isLoggedIn; createAsPrivateCloudPlaylist = false; showCreateDialog = true },
+                                                                onSyncCloudPlaylists = triggerFullCloudSync,
                                                                 onOpenProfileEdit = { showProfileEditDialog = true },
                                                                 onOpenLogin = { showWebLoginScreen = true }
                                                             )
@@ -1221,8 +1265,8 @@ fun MainScreen(
                                                                 hasApi = hasApi,
                                                                 onSelectPlaylist = { selectedPlaylistForDetail = it },
                                                                 onReSyncPlaylist = reSyncPlaylist,
-                                                                onCreatePlaylist = { showCreateDialog = true },
-                                                                onSyncCloudPlaylists = { showSyncCloudDialog = true },
+                                                                onCreatePlaylist = { createAsCloudPlaylist = hasApi && isLoggedIn; createAsPrivateCloudPlaylist = false; showCreateDialog = true },
+                                                                onSyncCloudPlaylists = triggerFullCloudSync,
                                                                 onOpenProfileEdit = { showProfileEditDialog = true },
                                                                 onOpenLogin = { showWebLoginScreen = true }
                                                             )
@@ -1715,39 +1759,89 @@ fun MainScreen(
         )
     }
 
-    // Cloud Playlist Sync Dialog
-    if (showSyncCloudDialog) {
-        SyncCloudPlaylistsDialog(
-            ncmApi = ncmApi,
-            sessionManager = sessionManager,
-            playlistManager = playlistManager,
-            appScope = scope,
-            onDismiss = { showSyncCloudDialog = false }
-        )
-    }
-
     if (showCreateDialog) {
         AlertDialog(
-            onDismissRequest = { showCreateDialog = false },
-            title = { Text("新建歌单") },
+            onDismissRequest = { if (!isCreatingCloudPlaylist) showCreateDialog = false },
+            title = { Text("新建歌单", fontWeight = FontWeight.ExtraBold) },
             text = {
-                OutlinedTextField(
-                    value = newPlaylistName,
-                    onValueChange = { newPlaylistName = it },
-                    label = { Text("歌单名称") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = newPlaylistName,
+                        onValueChange = { newPlaylistName = it },
+                        label = { Text("歌单名称") },
+                        singleLine = true,
+                        enabled = !isCreatingCloudPlaylist,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    if (hasApi && isLoggedIn) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = createAsCloudPlaylist,
+                                onClick = { if (!isCreatingCloudPlaylist) createAsCloudPlaylist = true },
+                                label = { Text("云端歌单") },
+                                modifier = Modifier.testTag("main_chip_create_cloud_playlist")
+                            )
+                            FilterChip(
+                                selected = !createAsCloudPlaylist,
+                                onClick = { if (!isCreatingCloudPlaylist) createAsCloudPlaylist = false },
+                                label = { Text("Ame 本地歌单") },
+                                modifier = Modifier.testTag("main_chip_create_local_playlist")
+                            )
+                        }
+                        if (createAsCloudPlaylist) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = !isCreatingCloudPlaylist) {
+                                        createAsPrivateCloudPlaylist = !createAsPrivateCloudPlaylist
+                                    },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = createAsPrivateCloudPlaylist,
+                                    onCheckedChange = { if (!isCreatingCloudPlaylist) createAsPrivateCloudPlaylist = it }
+                                )
+                                Text("设为隐私歌单", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
             },
             confirmButton = {
                 AdaptiveButtonGroup(
                     buttons = listOf(
                         AdaptiveButtonSpec(
-                            text = "创建",
+                            text = if (isCreatingCloudPlaylist) "创建中..." else "创建",
                             style = ExpressiveButtonStyle.FILLED,
+                            enabled = !isCreatingCloudPlaylist && newPlaylistName.isNotBlank(),
                             onClick = {
-                                if (newPlaylistName.isNotBlank()) {
-                                    playlistManager.createPlaylist(newPlaylistName)
+                                val trimmed = newPlaylistName.trim()
+                                if (trimmed.isEmpty()) return@AdaptiveButtonSpec
+                                if (createAsCloudPlaylist && hasApi && isLoggedIn) {
+                                    isCreatingCloudPlaylist = true
+                                    scope.launch {
+                                        val createdCloud = withContext(Dispatchers.IO) {
+                                            ncmApi.createCloudPlaylist(trimmed, privacy = createAsPrivateCloudPlaylist)
+                                        }
+                                        isCreatingCloudPlaylist = false
+                                        if (createdCloud != null) {
+                                            playlistManager.createCloudPlaylistRecord(createdCloud)
+                                            newPlaylistName = ""
+                                            showCreateDialog = false
+                                            Toast.makeText(context, "已创建云端歌单「${createdCloud.name}」", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            Toast.makeText(context, "创建云端歌单失败，请检查登录状态或网络", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                } else {
+                                    playlistManager.createPlaylist(trimmed)
                                     newPlaylistName = ""
                                     showCreateDialog = false
                                 }
@@ -1756,6 +1850,7 @@ fun MainScreen(
                         AdaptiveButtonSpec(
                             text = "取消",
                             style = ExpressiveButtonStyle.TEXT,
+                            enabled = !isCreatingCloudPlaylist,
                             onClick = { showCreateDialog = false }
                         )
                     )
@@ -1846,14 +1941,35 @@ private fun PlaylistsView(
     }
 
     val listState = rememberLazyListState()
-    var workingOrder by remember { mutableStateOf(playlists) }
+    var selectedCategory by remember(isLoggedIn) {
+        mutableStateOf(
+            when {
+                isLoggedIn -> PlaylistCategory.CREATED
+                playlists.any { it.resolvedCategory == PlaylistCategory.CREATED } -> PlaylistCategory.CREATED
+                else -> PlaylistCategory.AME
+            }
+        )
+    }
+    val categoryPlaylists = remember(playlists, selectedCategory) {
+        val filtered = playlists.filter { it.resolvedCategory == selectedCategory }
+        if (selectedCategory == PlaylistCategory.AME) {
+            // 将「本地扫描文件夹」与「已下载音乐」分离置于 Ame 分类顶部固定顺序，其后为自定义本地歌单
+            val localFolder = filtered.filter { it.ncmPlaylistId == PlaylistManager.LOCAL_FOLDER_PLAYLIST_ID }
+            val downloaded = filtered.filter { it.ncmPlaylistId == PlaylistManager.DOWNLOADED_PLAYLIST_ID }
+            val customLocal = filtered.filterNot { it.isSystemLocalPlaylist }
+            localFolder + downloaded + customLocal
+        } else {
+            filtered
+        }
+    }
+    var workingOrder by remember { mutableStateOf(categoryPlaylists) }
     var draggedPlaylistId by remember { mutableStateOf<String?>(null) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
 
-    // 仅在非拖动状态下同步外部歌单列表变更，避免拖动过程中打断实时顺序
-    LaunchedEffect(playlists, draggedPlaylistId) {
+    // 仅在非拖动状态下同步当前分类歌单列表变更，避免拖动过程中打断实时顺序
+    LaunchedEffect(categoryPlaylists, draggedPlaylistId) {
         if (draggedPlaylistId == null) {
-            workingOrder = playlists
+            workingOrder = categoryPlaylists
         }
     }
 
@@ -2189,8 +2305,74 @@ private fun PlaylistsView(
                 }
             }
 
+            // ── 歌单分类切换栏（位于“歌单”交互按钮栏下方、歌单列表上方） ──
+            item(key = "my_playlists_category_tabs") {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, bottom = 8.dp)
+                        .testTag("playlist_category_switch_bar")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PlaylistCategory.entries.forEach { category ->
+                            val isSelected = selectedCategory == category
+                            Surface(
+                                onClick = {
+                                    if (selectedCategory != category) {
+                                        selectedCategory = category
+                                        selectedPlaylistIds = emptySet()
+                                    }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    Color.Transparent
+                                },
+                                contentColor = if (isSelected) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("playlist_category_tab_${category.name}")
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = category.displayLabel,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             if (workingOrder.isEmpty()) {
                 item(key = "my_playlists_empty") {
+                    val emptyText = when (selectedCategory) {
+                        PlaylistCategory.CREATED -> "暂无创建的云端歌单"
+                        PlaylistCategory.SUBSCRIBED_PLAYLIST -> "暂无收藏的云端歌单"
+                        PlaylistCategory.SUBSCRIBED_ALBUM -> "暂无收藏的云端专辑"
+                        PlaylistCategory.AME -> "尚未创建任何本地歌单"
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2198,7 +2380,7 @@ private fun PlaylistsView(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            "尚未创建任何歌单",
+                            emptyText,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                         )
                     }
@@ -2386,31 +2568,31 @@ private fun PlaylistsView(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                    if (playlist.ncmPlaylistId == PlaylistManager.DOWNLOADED_PLAYLIST_ID) {
+                                    val badgeLabel = when {
+                                        playlist.ncmPlaylistId == PlaylistManager.LOCAL_FOLDER_PLAYLIST_ID -> "本地"
+                                        playlist.ncmPlaylistId == PlaylistManager.DOWNLOADED_PLAYLIST_ID -> "离线"
+                                        playlist.isCloudAlbum -> "专辑"
+                                        playlist.isCloudPlaylist -> "云端"
+                                        else -> null
+                                    }
+                                    if (badgeLabel != null) {
+                                        val isLocalBadge = playlist.isSystemLocalPlaylist
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Surface(
                                             shape = RoundedCornerShape(4.dp),
-                                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                            color = if (isLocalBadge) {
+                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                                            } else {
+                                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                                            },
+                                            contentColor = if (isLocalBadge) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSecondaryContainer
+                                            }
                                         ) {
                                             Text(
-                                                text = "离线",
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    } else if (playlist.ncmPlaylistId != null &&
-                                        playlist.ncmPlaylistId != PlaylistManager.LOCAL_FOLDER_PLAYLIST_ID
-                                    ) {
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Surface(
-                                            shape = RoundedCornerShape(4.dp),
-                                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-                                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                                        ) {
-                                            Text(
-                                                text = "云端",
+                                                text = badgeLabel,
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Medium,
                                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -2421,11 +2603,9 @@ private fun PlaylistsView(
                             }
 
                             if (!isPlaylistManageMode) {
-                                if (playlist.ncmPlaylistId != null &&
-                                    playlist.ncmPlaylistId != PlaylistManager.DOWNLOADED_PLAYLIST_ID &&
-                                    hasApi &&
-                                    isLoggedIn
-                                ) {
+                                val canResync = playlist.ncmPlaylistId == PlaylistManager.LOCAL_FOLDER_PLAYLIST_ID ||
+                                    ((playlist.isCloudPlaylist || playlist.isCloudAlbum) && hasApi && isLoggedIn)
+                                if (canResync) {
                                     IconButton(onClick = { onReSyncPlaylist(playlist) }) {
                                         Icon(
                                             Icons.Rounded.Sync,
@@ -2523,236 +2703,6 @@ private fun PlaylistsView(
             }
         )
     }
-}
-
-@Composable
-private fun SyncCloudPlaylistsDialog(
-    ncmApi: NcmApi,
-    sessionManager: UserSessionManager,
-    playlistManager: PlaylistManager,
-    appScope: CoroutineScope,
-    onDismiss: () -> Unit
-) {
-    val context = LocalContext.current
-    val dialogScope = rememberCoroutineScope()
-    val userProfile by sessionManager.userProfileState.collectAsState()
-    val uid = userProfile?.userId ?: 0L
-
-    var isLoading by remember { mutableStateOf(true) }
-    var cloudPlaylists by remember { mutableStateOf<List<NcmUserPlaylist>>(emptyList()) }
-    val selectedPlaylistIds = remember { mutableStateListOf<Long>() }
-    var isImporting by remember { mutableStateOf(false) }
-    var currentPlaylistName by remember { mutableStateOf("") }
-    var currentPlaylistIndex by remember { mutableIntStateOf(0) }
-    var totalPlaylistsToSync by remember { mutableIntStateOf(0) }
-    var currentFetchedSongs by remember { mutableIntStateOf(0) }
-    var currentTotalSongs by remember { mutableIntStateOf(0) }
-
-    LaunchedEffect(uid) {
-        var targetUid = uid
-        if (targetUid <= 0L) {
-            val profile = ncmApi.getUserProfile()
-            if (profile != null && profile.userId > 0L) {
-                targetUid = profile.userId
-            }
-        }
-
-        if (targetUid > 0L) {
-            val list = ncmApi.getUserPlaylists(targetUid)
-            cloudPlaylists = list
-        } else {
-            Toast.makeText(context, "无法获取用户 ID，请确认登录状态", Toast.LENGTH_SHORT).show()
-        }
-        isLoading = false
-    }
-
-    val existingNcmIds = remember(playlistManager.playlists.collectAsState().value) {
-        playlistManager.playlists.value.mapNotNull { it.ncmPlaylistId }.toSet()
-    }
-
-    AlertDialog(
-        onDismissRequest = { if (!isImporting) onDismiss() },
-        title = {
-            Text(
-                if (isImporting) "正在同步歌单 ($currentPlaylistIndex/$totalPlaylistsToSync)"
-                else "同步网易云歌单",
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(300.dp)
-            ) {
-                if (isImporting) {
-                    Column(
-                        modifier = Modifier.fillMaxSize(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(48.dp))
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(
-                            "正在同步: $currentPlaylistName",
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            "已抓取: $currentFetchedSongs / ${if (currentTotalSongs > 0) currentTotalSongs else "未知"} 首",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                } else if (isLoading) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
-                } else if (cloudPlaylists.isEmpty()) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("暂未获取到云端歌单", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                } else {
-                    LazyColumn(modifier = Modifier.fillMaxSize()) {
-                        itemsIndexed(cloudPlaylists) { _, item ->
-                            val isAlreadyImported = existingNcmIds.contains(item.id)
-                            val isChecked = selectedPlaylistIds.contains(item.id)
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        if (isChecked) selectedPlaylistIds.remove(item.id)
-                                        else selectedPlaylistIds.add(item.id)
-                                    }
-                                    .padding(vertical = 8.dp, horizontal = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Checkbox(
-                                    checked = isChecked,
-                                    onCheckedChange = { checked ->
-                                        if (checked) selectedPlaylistIds.add(item.id)
-                                        else selectedPlaylistIds.remove(item.id)
-                                    }
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                if (item.coverImgUrl.isNotBlank()) {
-                                    AsyncImage(
-                                        model = item.coverImgUrl,
-                                        contentDescription = null,
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .clip(RoundedCornerShape(6.dp)),
-                                        contentScale = ContentScale.Crop
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        item.name,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        "${item.trackCount} 首  ·  ${item.creatorName.ifBlank { "网易云" }}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                if (isAlreadyImported) {
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Surface(
-                                        shape = RoundedCornerShape(4.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant,
-                                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                    ) {
-                                        Text(
-                                            text = "已在本地",
-                                            fontSize = 10.sp,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            val buttons = buildList {
-                if (!isLoading && !isImporting) {
-                    add(
-                        AdaptiveButtonSpec(
-                            text = "导入选中的歌单 (${selectedPlaylistIds.size})",
-                            style = ExpressiveButtonStyle.FILLED,
-                            enabled = selectedPlaylistIds.isNotEmpty(),
-                            onClick = {
-                                isImporting = true
-                                val targetList = cloudPlaylists.filter { selectedPlaylistIds.contains(it.id) }
-                                totalPlaylistsToSync = targetList.size
-
-                                appScope.launch(Dispatchers.IO) {
-                                    targetList.forEachIndexed { index, ncmPlaylist ->
-                                        currentPlaylistIndex = index + 1
-                                        currentPlaylistName = ncmPlaylist.name
-                                        currentFetchedSongs = 0
-                                        currentTotalSongs = ncmPlaylist.trackCount
-
-                                        val tracks = ncmApi.getPlaylistTracks(
-                                            playlistId = ncmPlaylist.id,
-                                            totalCount = ncmPlaylist.trackCount,
-                                            onProgress = { fetched, total ->
-                                                dialogScope.launch {
-                                                    val start = currentFetchedSongs
-                                                    if (fetched > start) {
-                                                        val step = ((fetched - start) / 5).coerceAtLeast(1)
-                                                        var curr = start
-                                                        while (curr < fetched) {
-                                                            curr = (curr + step).coerceAtMost(fetched)
-                                                            currentFetchedSongs = curr
-                                                            delay(10.milliseconds)
-                                                        }
-                                                    } else {
-                                                        currentFetchedSongs = fetched
-                                                    }
-                                                    currentTotalSongs = total
-                                                }
-                                            }
-                                        )
-                                        playlistManager.saveOrUpdateSyncedPlaylist(
-                                            ncmPlaylistId = ncmPlaylist.id,
-                                            name = ncmPlaylist.name,
-                                            coverImgUrl = ncmPlaylist.coverImgUrl,
-                                            songs = tracks
-                                        )
-                                    }
-                                    playlistManager.syncCloudFavorites(ncmApi, sessionManager, cloudPlaylists)
-                                    withContext(Dispatchers.Main) {
-                                        isImporting = false
-                                        onDismiss()
-                                        Toast.makeText(context, "已成功同步 ${targetList.size} 个歌单到本地", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            }
-                        )
-                    )
-                }
-                add(
-                    AdaptiveButtonSpec(
-                        text = if (isImporting) "后台运行" else "取消",
-                        style = ExpressiveButtonStyle.TEXT,
-                        onClick = onDismiss
-                    )
-                )
-            }
-            AdaptiveButtonGroup(buttons = buttons)
-        }
-    )
 }
 
 @Composable

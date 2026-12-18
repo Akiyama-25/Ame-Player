@@ -2614,14 +2614,20 @@ class NcmApi @Inject constructor(
                     val page = playlists.mapNotNull {
                         val obj = it.asJsonObjectOrNull ?: return@mapNotNull null
                         val id = obj["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+                        val creatorObj = obj["creator"]?.asJsonObjectOrNull
+                        val creatorUid = creatorObj?.get("userId")?.jsonPrimitive?.longOrNull ?: 0L
+                        val isSubscribed = obj["subscribed"]?.jsonPrimitive?.booleanOrNull
+                            ?: (targetUid > 0L && creatorUid > 0L && creatorUid != targetUid)
                         NcmUserPlaylist(
                             id = id,
                             name = obj["name"]?.jsonPrimitive?.contentOrNull ?: "",
                             coverImgUrl = obj["coverImgUrl"]?.jsonPrimitive?.contentOrNull ?: "",
                             trackCount = obj["trackCount"]?.jsonPrimitive?.intOrNull ?: 0,
                             playCount = obj["playCount"]?.jsonPrimitive?.longOrNull ?: 0L,
-                            creatorName = obj["creator"]?.asJsonObjectOrNull?.get("nickname")?.jsonPrimitive?.contentOrNull ?: "",
-                            description = obj["description"]?.jsonPrimitive?.contentOrNull ?: ""
+                            creatorName = creatorObj?.get("nickname")?.jsonPrimitive?.contentOrNull ?: "",
+                            description = obj["description"]?.jsonPrimitive?.contentOrNull ?: "",
+                            creatorUserId = creatorUid,
+                            subscribed = isSubscribed
                         )
                     }
                     all.addAll(page)
@@ -2656,14 +2662,20 @@ class NcmApi @Inject constructor(
                 val page = playlists.mapNotNull {
                     val obj = it.asJsonObjectOrNull ?: return@mapNotNull null
                     val id = obj["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+                    val creatorObj = obj["creator"]?.asJsonObjectOrNull
+                    val creatorUid = creatorObj?.get("userId")?.jsonPrimitive?.longOrNull ?: 0L
+                    val isSubscribed = obj["subscribed"]?.jsonPrimitive?.booleanOrNull
+                        ?: (uid > 0L && creatorUid > 0L && creatorUid != uid)
                     NcmUserPlaylist(
                         id = id,
                         name = obj["name"]?.jsonPrimitive?.contentOrNull ?: "",
                         coverImgUrl = obj["coverImgUrl"]?.jsonPrimitive?.contentOrNull ?: "",
                         trackCount = obj["trackCount"]?.jsonPrimitive?.intOrNull ?: 0,
                         playCount = obj["playCount"]?.jsonPrimitive?.longOrNull ?: 0L,
-                        creatorName = obj["creator"]?.asJsonObjectOrNull?.get("nickname")?.jsonPrimitive?.contentOrNull ?: "",
-                        description = obj["description"]?.jsonPrimitive?.contentOrNull ?: ""
+                        creatorName = creatorObj?.get("nickname")?.jsonPrimitive?.contentOrNull ?: "",
+                        description = obj["description"]?.jsonPrimitive?.contentOrNull ?: "",
+                        creatorUserId = creatorUid,
+                        subscribed = isSubscribed
                     )
                 }
                 all.addAll(page)
@@ -2679,6 +2691,210 @@ class NcmApi @Inject constructor(
             if (e is kotlinx.coroutines.CancellationException) throw e
             AppLogger.e("AME_PLAYLIST_DEBUG", "getUserPlaylists Exception", e)
             emptyList()
+        }
+    }
+
+    /**
+     * 获取账户内自行创建的云端歌单。
+     */
+    suspend fun getUserCreatedPlaylists(uid: Long): List<NcmUserPlaylist> {
+        val targetUid = if (uid > 0L) uid else (sessionManager?.getUserProfile()?.userId ?: 0L)
+        return getUserPlaylists(targetUid).filter { playlist ->
+            !playlist.subscribed && (targetUid <= 0L || playlist.creatorUserId <= 0L || playlist.creatorUserId == targetUid)
+        }
+    }
+
+    /**
+     * 获取账户内收藏的他人云端歌单。
+     */
+    suspend fun getUserSubscribedPlaylists(uid: Long): List<NcmUserPlaylist> {
+        val targetUid = if (uid > 0L) uid else (sessionManager?.getUserProfile()?.userId ?: 0L)
+        return getUserPlaylists(targetUid).filter { playlist ->
+            playlist.subscribed || (targetUid > 0L && playlist.creatorUserId > 0L && playlist.creatorUserId != targetUid)
+        }
+    }
+
+    /**
+     * 获取账户内收藏的云端专辑列表 (Netease API: /api/album/sublist)。
+     */
+    suspend fun getUserSubscribedAlbums(): List<NcmAlbum> {
+        val pageSize = 100
+        if (isDirectMode) {
+            try {
+                val all = mutableListOf<NcmAlbum>()
+                var offset = 0
+                var hasMore = true
+                while (hasMore && offset < 5000) {
+                    val payload = buildJsonObject {
+                        put("limit", pageSize)
+                        put("offset", offset)
+                        put("total", true)
+                    }.toString()
+                    val body = directClient.postEapi(
+                        client,
+                        NeteaseEndpoints.URL_EAPI_ALBUM_SUBLIST,
+                        NeteaseEndpoints.PATH_EAPI_ALBUM_SUBLIST,
+                        payload
+                    )
+                    val json = Json.parseToJsonElement(body).asJsonObjectOrNull
+                    val data = json?.get("data")?.jsonArray ?: break
+                    val page = data.mapNotNull { parseAlbum(it.asJsonObjectOrNull) }
+                    all.addAll(page)
+                    val moreFlag = json["hasMore"]?.jsonPrimitive?.booleanOrNull
+                    if (page.isEmpty() || moreFlag == false || (moreFlag == null && page.size < pageSize)) {
+                        hasMore = false
+                    } else {
+                        offset += page.size
+                    }
+                }
+                return all.distinctBy { it.id }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                AppLogger.w("AME_PLAYLIST_DEBUG", "Direct getUserSubscribedAlbums failed: ${e.message}")
+            }
+        }
+        return try {
+            val all = mutableListOf<NcmAlbum>()
+            var offset = 0
+            var hasMore = true
+            while (hasMore && offset < 5000) {
+                val response = client.get("$baseUrl/album/sublist") {
+                    parameter("limit", pageSize)
+                    parameter("offset", offset)
+                    parameter("timestamp", System.currentTimeMillis())
+                }
+                val body = response.bodyAsText()
+                val json = Json.parseToJsonElement(body).asJsonObjectOrNull
+                val data = json?.get("data")?.jsonArray ?: break
+                val page = data.mapNotNull { parseAlbum(it.asJsonObjectOrNull) }
+                all.addAll(page)
+                val moreFlag = json["hasMore"]?.jsonPrimitive?.booleanOrNull
+                if (page.isEmpty() || moreFlag == false || (moreFlag == null && page.size < pageSize)) {
+                    hasMore = false
+                } else {
+                    offset += page.size
+                }
+            }
+            all.distinctBy { it.id }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            AppLogger.e("AME_PLAYLIST_DEBUG", "getUserSubscribedAlbums Exception", e)
+            emptyList()
+        }
+    }
+
+    /**
+     * 一次性拉取账户内自行创建的歌单、收藏的歌单与收藏的专辑。
+     */
+    suspend fun getUserCloudLibrary(uid: Long): UserCloudLibrary {
+        val targetUid = if (uid > 0L) uid else (sessionManager?.getUserProfile()?.userId ?: 0L)
+        val allPlaylists = getUserPlaylists(targetUid)
+        val created = allPlaylists.filter { playlist ->
+            !playlist.subscribed && (targetUid <= 0L || playlist.creatorUserId <= 0L || playlist.creatorUserId == targetUid)
+        }
+        val subscribed = allPlaylists.filter { playlist ->
+            playlist.subscribed || (targetUid > 0L && playlist.creatorUserId > 0L && playlist.creatorUserId != targetUid)
+        }
+        val albums = getUserSubscribedAlbums()
+        return UserCloudLibrary(
+            createdPlaylists = created,
+            subscribedPlaylists = subscribed,
+            subscribedAlbums = albums
+        )
+    }
+
+    /**
+     * 在网易云账户上新建云端歌单 (Netease API: /api/playlist/create)。
+     */
+    suspend fun createCloudPlaylist(name: String, privacy: Boolean = false): NcmUserPlaylist? {
+        val trimmedName = name.trim()
+        if (trimmedName.isBlank()) return null
+        val privacyValue = if (privacy) 10 else 0
+        val currentProfile = sessionManager?.getUserProfile()
+
+        fun parseCreatedResponse(body: String): NcmUserPlaylist? {
+            val json = Json.parseToJsonElement(body).asJsonObjectOrNull ?: return null
+            val code = json["code"]?.jsonPrimitive?.intOrNull ?: 0
+            if (code != 200) return null
+            val plObj = json["playlist"]?.asJsonObjectOrNull
+            val id = plObj?.get("id")?.jsonPrimitive?.longOrNull
+                ?: json["id"]?.jsonPrimitive?.longOrNull
+                ?: return null
+            val creatorObj = plObj?.get("creator")?.asJsonObjectOrNull
+            return NcmUserPlaylist(
+                id = id,
+                name = plObj?.get("name")?.jsonPrimitive?.contentOrNull?.ifBlank { trimmedName } ?: trimmedName,
+                coverImgUrl = plObj?.get("coverImgUrl")?.jsonPrimitive?.contentOrNull ?: "",
+                trackCount = plObj?.get("trackCount")?.jsonPrimitive?.intOrNull ?: 0,
+                playCount = plObj?.get("playCount")?.jsonPrimitive?.longOrNull ?: 0L,
+                creatorName = creatorObj?.get("nickname")?.jsonPrimitive?.contentOrNull
+                    ?: currentProfile?.nickname.orEmpty(),
+                description = plObj?.get("description")?.jsonPrimitive?.contentOrNull ?: "",
+                creatorUserId = creatorObj?.get("userId")?.jsonPrimitive?.longOrNull
+                    ?: currentProfile?.userId ?: 0L,
+                subscribed = false
+            )
+        }
+
+        if (isDirectMode) {
+            try {
+                val payload = buildJsonObject {
+                    put("name", trimmedName)
+                    put("privacy", privacyValue)
+                    put("type", "NORMAL")
+                }.toString()
+                val body = directClient.postEapi(
+                    client,
+                    NeteaseEndpoints.URL_EAPI_PLAYLIST_CREATE,
+                    NeteaseEndpoints.PATH_EAPI_PLAYLIST_CREATE,
+                    payload
+                )
+                parseCreatedResponse(body)?.let { created ->
+                    AppLogger.i("AME_CLOUD_SYNC", "Direct EAPI createCloudPlaylist success: id=${created.id}, name=${created.name}")
+                    return created
+                }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                AppLogger.w("AME_CLOUD_SYNC", "Direct EAPI createCloudPlaylist failed: ${e.message}")
+            }
+
+            try {
+                val payload = buildJsonObject {
+                    put("name", trimmedName)
+                    put("privacy", privacyValue)
+                    put("type", "NORMAL")
+                    put("csrf_token", "")
+                }.toString()
+                val (body, _) = directClient.postWeapi(
+                    client,
+                    NeteaseEndpoints.URL_WEAPI_PLAYLIST_CREATE,
+                    payload
+                )
+                parseCreatedResponse(body)?.let { created ->
+                    AppLogger.i("AME_CLOUD_SYNC", "Direct WEAPI createCloudPlaylist success: id=${created.id}, name=${created.name}")
+                    return created
+                }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                AppLogger.w("AME_CLOUD_SYNC", "Direct WEAPI createCloudPlaylist failed: ${e.message}")
+            }
+        }
+
+        return try {
+            val response = client.get("$baseUrl/playlist/create") {
+                parameter("name", trimmedName)
+                if (privacy) parameter("privacy", "10")
+                parameter("type", "NORMAL")
+                parameter("timestamp", System.currentTimeMillis())
+            }
+            val body = response.bodyAsText()
+            parseCreatedResponse(body)?.also { created ->
+                AppLogger.i("AME_CLOUD_SYNC", "createCloudPlaylist success: id=${created.id}, name=${created.name}")
+            }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            AppLogger.e("AME_CLOUD_SYNC", "createCloudPlaylist failed: ${e.message}", e)
+            null
         }
     }
 

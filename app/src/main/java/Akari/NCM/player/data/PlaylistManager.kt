@@ -42,13 +42,15 @@ data class PlayableMediaDTO(
     val transName: String? = null,
     val albumId: Long = 0L,
     val artistsList: List<NcmArtistBrief> = emptyList(),
-    val hasEmbeddedNcmMetadata: Boolean = false
+    val hasEmbeddedNcmMetadata: Boolean = false,
+    val cloudSongId: Long? = null
 ) {
     fun toPlayableMedia(): PlayableMedia {
+        val resolvedId = cloudSongId?.takeIf { it > 0L }?.toString() ?: id
         val isRealLocalUri = uri != null && (uri.startsWith("content://") || uri.startsWith("file://"))
         return if (isLocal && isRealLocalUri) {
             PlayableMedia.LocalNcm(
-                id = id,
+                id = resolvedId,
                 title = title,
                 artist = artist,
                 album = album,
@@ -63,7 +65,7 @@ data class PlayableMediaDTO(
             )
         } else {
             PlayableMedia.Online(
-                id = id,
+                id = resolvedId,
                 title = title,
                 artist = artist,
                 album = album,
@@ -78,10 +80,11 @@ data class PlayableMediaDTO(
     }
 
     companion object {
-        fun fromPlayableMedia(media: PlayableMedia): PlayableMediaDTO {
+        fun fromPlayableMedia(media: PlayableMedia, resolvedCloudSongId: Long? = null): PlayableMediaDTO {
+            val effectiveCloudId = resolvedCloudSongId?.takeIf { it > 0L }
             return when (media) {
                 is PlayableMedia.LocalNcm -> PlayableMediaDTO(
-                    id = media.id,
+                    id = effectiveCloudId?.toString() ?: media.id,
                     title = media.title,
                     artist = media.artist,
                     album = media.album,
@@ -93,10 +96,11 @@ data class PlayableMediaDTO(
                     isLocal = true,
                     albumId = media.albumId,
                     artistsList = media.artistsList,
-                    hasEmbeddedNcmMetadata = media.hasEmbeddedNcmMetadata
+                    hasEmbeddedNcmMetadata = media.hasEmbeddedNcmMetadata,
+                    cloudSongId = effectiveCloudId
                 )
                 is PlayableMedia.Online -> PlayableMediaDTO(
-                    id = media.id,
+                    id = effectiveCloudId?.toString() ?: media.id,
                     title = media.title,
                     artist = media.artist,
                     album = media.album,
@@ -106,11 +110,20 @@ data class PlayableMediaDTO(
                     alias = media.alias,
                     transName = media.transName,
                     albumId = media.albumId,
-                    artistsList = media.artistsList
+                    artistsList = media.artistsList,
+                    cloudSongId = effectiveCloudId ?: media.id.toLongOrNull()?.takeIf { it > 0L }
                 )
             }
         }
     }
+}
+
+@Serializable
+enum class PlaylistCategory(val displayLabel: String) {
+    CREATED("创建"),
+    SUBSCRIBED_PLAYLIST("歌单"),
+    SUBSCRIBED_ALBUM("专辑"),
+    AME("Ame")
 }
 
 @Serializable
@@ -119,12 +132,29 @@ data class CustomPlaylist(
     val name: String,
     val createdAt: Long = System.currentTimeMillis(),
     val songs: List<PlayableMediaDTO> = emptyList(),
-    val ncmPlaylistId: Long? = null,        // 若非空，表示该歌单源自网易云同步
-    val coverImgUrl: String? = null,         // 云端歌单封面图
-    val lastSyncedAt: Long = 0L             // 上次同步时间戳
+    val ncmPlaylistId: Long? = null,        // 正数表示网易云歌单 ID，负数表示系统本地虚拟歌单
+    val coverImgUrl: String? = null,         // 云端歌单/专辑封面图
+    val lastSyncedAt: Long = 0L,             // 上次同步时间戳
+    val category: PlaylistCategory? = null,  // 歌单分类（null 时按历史数据自动推断）
+    val ncmAlbumId: Long? = null             // 若非空且 > 0，表示该条目为网易云收藏专辑
 ) {
+    val isCloudAlbum: Boolean
+        get() = (ncmAlbumId != null && ncmAlbumId > 0L) || category == PlaylistCategory.SUBSCRIBED_ALBUM
+
     val isCloudPlaylist: Boolean
-        get() = ncmPlaylistId != null && ncmPlaylistId > 0L
+        get() = !isCloudAlbum && ncmPlaylistId != null && ncmPlaylistId > 0L
+
+    val isSystemLocalPlaylist: Boolean
+        get() = ncmPlaylistId == PlaylistManager.LOCAL_FOLDER_PLAYLIST_ID ||
+            ncmPlaylistId == PlaylistManager.DOWNLOADED_PLAYLIST_ID
+
+    val resolvedCategory: PlaylistCategory
+        get() = category ?: when {
+            isCloudAlbum -> PlaylistCategory.SUBSCRIBED_ALBUM
+            isSystemLocalPlaylist -> PlaylistCategory.AME
+            ncmPlaylistId != null && ncmPlaylistId > 0L -> PlaylistCategory.CREATED
+            else -> PlaylistCategory.AME
+        }
 }
 
 @Serializable
@@ -560,28 +590,47 @@ init {
     fun createPlaylist(name: String): CustomPlaylist {
         val newPlaylist = CustomPlaylist(
             id = UUID.randomUUID().toString(),
-            name = name.ifBlank { "未命名歌单" }
+            name = name.ifBlank { "未命名歌单" },
+            category = PlaylistCategory.AME
         )
         _playlists.value = _playlists.value + newPlaylist
         savePlaylists()
         return newPlaylist
     }
 
+    fun createCloudPlaylistRecord(cloudPlaylist: NcmUserPlaylist): CustomPlaylist {
+        return saveOrUpdateSyncedPlaylist(
+            ncmPlaylistId = cloudPlaylist.id,
+            name = cloudPlaylist.name.ifBlank { "未命名歌单" },
+            coverImgUrl = cloudPlaylist.coverImgUrl.ifBlank { null },
+            songs = emptyList(),
+            category = PlaylistCategory.CREATED
+        )
+    }
+
     fun saveOrUpdateSyncedPlaylist(
         ncmPlaylistId: Long,
         name: String,
         coverImgUrl: String?,
-        songs: List<PlayableMedia>
+        songs: List<PlayableMedia>,
+        category: PlaylistCategory? = null
     ): CustomPlaylist {
         val dtos = songs.map { PlayableMediaDTO.fromPlayableMedia(it) }
-        val existing = _playlists.value.find { it.ncmPlaylistId == ncmPlaylistId }
+        val existing = _playlists.value.find { !it.isCloudAlbum && it.ncmPlaylistId == ncmPlaylistId }
+        val resolvedCat = when {
+            ncmPlaylistId == LOCAL_FOLDER_PLAYLIST_ID || ncmPlaylistId == DOWNLOADED_PLAYLIST_ID -> PlaylistCategory.AME
+            category != null -> category
+            existing != null -> existing.resolvedCategory
+            else -> PlaylistCategory.CREATED
+        }
 
         val updatedPlaylist = if (existing != null) {
             existing.copy(
                 name = name,
                 coverImgUrl = coverImgUrl ?: existing.coverImgUrl,
                 songs = dtos,
-                lastSyncedAt = System.currentTimeMillis()
+                lastSyncedAt = System.currentTimeMillis(),
+                category = resolvedCat
             )
         } else {
             CustomPlaylist(
@@ -590,7 +639,8 @@ init {
                 ncmPlaylistId = ncmPlaylistId,
                 coverImgUrl = coverImgUrl,
                 songs = dtos,
-                lastSyncedAt = System.currentTimeMillis()
+                lastSyncedAt = System.currentTimeMillis(),
+                category = resolvedCat
             )
         }
 
@@ -617,6 +667,46 @@ init {
         }
 
         return updatedPlaylist
+    }
+
+    fun saveOrUpdateSyncedAlbum(
+        ncmAlbumId: Long,
+        name: String,
+        coverImgUrl: String?,
+        songs: List<PlayableMedia>
+    ): CustomPlaylist {
+        val dtos = songs.map { PlayableMediaDTO.fromPlayableMedia(it) }
+        val existing = _playlists.value.find { it.ncmAlbumId == ncmAlbumId }
+
+        val updatedAlbum = if (existing != null) {
+            existing.copy(
+                name = name,
+                coverImgUrl = coverImgUrl ?: existing.coverImgUrl,
+                songs = dtos,
+                lastSyncedAt = System.currentTimeMillis(),
+                category = PlaylistCategory.SUBSCRIBED_ALBUM,
+                ncmAlbumId = ncmAlbumId
+            )
+        } else {
+            CustomPlaylist(
+                id = UUID.randomUUID().toString(),
+                name = name,
+                ncmPlaylistId = null,
+                coverImgUrl = coverImgUrl,
+                songs = dtos,
+                lastSyncedAt = System.currentTimeMillis(),
+                category = PlaylistCategory.SUBSCRIBED_ALBUM,
+                ncmAlbumId = ncmAlbumId
+            )
+        }
+
+        _playlists.value = if (existing != null) {
+            _playlists.value.map { if (it.id == updatedAlbum.id) updatedAlbum else it }
+        } else {
+            _playlists.value + updatedAlbum
+        }
+        savePlaylists()
+        return updatedAlbum
     }
 
     suspend fun syncCloudFavorites(
@@ -695,51 +785,131 @@ init {
                 ?: 0L
             if (uid <= 0L) return
 
-            val cloudPlaylists = ncmApi.getUserPlaylists(uid)
-            syncCloudFavorites(ncmApi, sessionManager, cloudPlaylists)
+            val library = ncmApi.getUserCloudLibrary(uid)
+            val allCloudPlaylists = library.createdPlaylists + library.subscribedPlaylists
+            syncCloudFavorites(ncmApi, sessionManager, allCloudPlaylists)
 
-            if (cloudPlaylists.isEmpty()) return
+            val createdIds = library.createdPlaylists.map { it.id }.toSet()
+            val subscribedIds = library.subscribedPlaylists.map { it.id }.toSet()
+            val allCloudPlaylistIds = createdIds + subscribedIds
+            val albumIds = library.subscribedAlbums.map { it.id }.toSet()
 
-            val linkedNcmIds = _playlists.value.mapNotNull { it.ncmPlaylistId }.toMutableSet()
-            var boundAny = false
-            val updatedBindings = _playlists.value.map { local ->
-                if (local.ncmPlaylistId == null) {
-                    val matchedCloud = cloudPlaylists.firstOrNull { it.name == local.name }
-                    if (matchedCloud != null && linkedNcmIds.add(matchedCloud.id)) {
-                        boundAny = true
-                        local.copy(
-                            ncmPlaylistId = matchedCloud.id,
-                            coverImgUrl = matchedCloud.coverImgUrl.ifBlank { local.coverImgUrl }
-                        )
-                    } else {
-                        local
+            // 1. 立即同步元数据（创建歌单、收藏歌单、收藏专辑），取消手动勾选导入，自动全量纳入
+            val currentList = _playlists.value.toMutableList()
+            var listChanged = false
+
+            // 清理已在云端删除或取消收藏的旧条目（仅当本次拉取返回有效数据时）
+            if (allCloudPlaylistIds.isNotEmpty()) {
+                val removed = currentList.removeAll { it.isCloudPlaylist && it.ncmPlaylistId !in allCloudPlaylistIds }
+                if (removed) listChanged = true
+            }
+            if (albumIds.isNotEmpty()) {
+                val removed = currentList.removeAll { it.isCloudAlbum && it.ncmAlbumId != null && it.ncmAlbumId !in albumIds }
+                if (removed) listChanged = true
+            }
+
+            fun upsertCloudPlaylistMeta(item: NcmUserPlaylist, cat: PlaylistCategory) {
+                val idx = currentList.indexOfFirst { !it.isCloudAlbum && it.ncmPlaylistId == item.id }
+                if (idx >= 0) {
+                    val existing = currentList[idx]
+                    val updated = existing.copy(
+                        name = item.name.ifBlank { existing.name },
+                        coverImgUrl = item.coverImgUrl.ifBlank { existing.coverImgUrl },
+                        category = cat
+                    )
+                    if (updated != existing) {
+                        currentList[idx] = updated
+                        listChanged = true
                     }
                 } else {
-                    local
+                    currentList.add(
+                        CustomPlaylist(
+                            id = UUID.randomUUID().toString(),
+                            name = item.name.ifBlank { "未命名歌单" },
+                            ncmPlaylistId = item.id,
+                            coverImgUrl = item.coverImgUrl.ifBlank { null },
+                            category = cat
+                        )
+                    )
+                    listChanged = true
                 }
             }
-            if (boundAny) {
-                _playlists.value = updatedBindings
+
+            library.createdPlaylists.forEach { upsertCloudPlaylistMeta(it, PlaylistCategory.CREATED) }
+            library.subscribedPlaylists.forEach { upsertCloudPlaylistMeta(it, PlaylistCategory.SUBSCRIBED_PLAYLIST) }
+
+            for (album in library.subscribedAlbums) {
+                val idx = currentList.indexOfFirst { it.ncmAlbumId == album.id }
+                if (idx >= 0) {
+                    val existing = currentList[idx]
+                    val updated = existing.copy(
+                        name = album.name.ifBlank { existing.name },
+                        coverImgUrl = album.picUrl?.ifBlank { null } ?: existing.coverImgUrl,
+                        category = PlaylistCategory.SUBSCRIBED_ALBUM,
+                        ncmAlbumId = album.id
+                    )
+                    if (updated != existing) {
+                        currentList[idx] = updated
+                        listChanged = true
+                    }
+                } else {
+                    currentList.add(
+                        CustomPlaylist(
+                            id = UUID.randomUUID().toString(),
+                            name = album.name.ifBlank { "未命名专辑" },
+                            ncmPlaylistId = null,
+                            coverImgUrl = album.picUrl?.ifBlank { null },
+                            category = PlaylistCategory.SUBSCRIBED_ALBUM,
+                            ncmAlbumId = album.id
+                        )
+                    )
+                    listChanged = true
+                }
+            }
+
+            if (listChanged) {
+                _playlists.value = currentList
                 savePlaylists()
             }
 
-            val toSync = _playlists.value.filter { it.ncmPlaylistId != null && it.ncmPlaylistId > 0L }
-            for (local in toSync) {
-                val ncmId = local.ncmPlaylistId ?: continue
+            // 2. 逐个同步云端歌单曲目
+            val playlistTargets = library.createdPlaylists.map { it to PlaylistCategory.CREATED } +
+                library.subscribedPlaylists.map { it to PlaylistCategory.SUBSCRIBED_PLAYLIST }
+            for ((cloudMeta, cat) in playlistTargets) {
                 try {
-                    val detail = ncmApi.getPlaylistDetailAndTracks(ncmId)
-                    if (detail.playlist != null || detail.tracks.isNotEmpty()) {
+                    val detail = ncmApi.getPlaylistDetailAndTracks(cloudMeta.id, cloudMeta.trackCount)
+                    if (detail.playlist != null || detail.tracks.isNotEmpty() || cloudMeta.trackCount == 0) {
                         saveOrUpdateSyncedPlaylist(
-                            ncmPlaylistId = ncmId,
-                            name = detail.playlist?.name?.ifBlank { local.name } ?: local.name,
-                            coverImgUrl = detail.playlist?.coverImgUrl?.ifBlank { local.coverImgUrl } ?: local.coverImgUrl,
-                            songs = detail.tracks
+                            ncmPlaylistId = cloudMeta.id,
+                            name = detail.playlist?.name?.ifBlank { cloudMeta.name } ?: cloudMeta.name,
+                            coverImgUrl = detail.playlist?.coverImgUrl?.ifBlank { cloudMeta.coverImgUrl } ?: cloudMeta.coverImgUrl,
+                            songs = detail.tracks,
+                            category = cat
                         )
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    AppLogger.w("AME_CLOUD_SYNC", "Silent sync failed for playlist $ncmId: ${e.message}")
+                    AppLogger.w("AME_CLOUD_SYNC", "Silent sync failed for playlist ${cloudMeta.id}: ${e.message}")
+                }
+            }
+
+            // 3. 逐个同步收藏专辑曲目
+            for (album in library.subscribedAlbums) {
+                try {
+                    val tracks = ncmApi.getAlbumTracks(album.id)
+                    if (tracks.isNotEmpty() || album.songCount == 0) {
+                        saveOrUpdateSyncedAlbum(
+                            ncmAlbumId = album.id,
+                            name = album.name,
+                            coverImgUrl = album.picUrl,
+                            songs = tracks
+                        )
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    AppLogger.w("AME_CLOUD_SYNC", "Silent sync failed for album ${album.id}: ${e.message}")
                 }
             }
         } catch (e: CancellationException) {
@@ -814,15 +984,94 @@ init {
         addSongsToPlaylist(playlistId, listOf(song))
     }
 
+    /**
+     * 为本地曲目在已同步的云端歌单/专辑中反向匹配对应的云端歌曲条目（用于保留云端 ID 与元数据）。
+     */
+    private fun findCloudSongMatchForLocal(local: PlayableMedia.LocalNcm): PlayableMediaDTO? {
+        val cloudLists = _playlists.value.filter { it.isCloudPlaylist || it.isCloudAlbum }
+        if (cloudLists.isEmpty()) return null
+
+        val uriHashId = local.uri.hashCode().toString()
+        val parsedId = local.id.toLongOrNull()?.takeIf { it > 0L && local.id != uriHashId }
+        if (parsedId != null) {
+            val idStr = parsedId.toString()
+            for (pl in cloudLists) {
+                pl.songs.firstOrNull { it.id == idStr || it.cloudSongId == parsedId }?.let { return it }
+            }
+        }
+
+        // 按文件名 / 歌名与歌手构造候选匹配键，与正向本地匹配保持一致
+        val candidatePairs = mutableListOf<Pair<String, String>>()
+        if (local.artist.isNotBlank()) {
+            candidatePairs.add(local.title to local.artist)
+        }
+        val hyphenParts = local.title.split(" - ", limit = 2)
+        if (hyphenParts.size == 2) {
+            candidatePairs.add(hyphenParts[1].trim() to hyphenParts[0].trim())
+            candidatePairs.add(hyphenParts[0].trim() to hyphenParts[1].trim())
+        }
+        candidatePairs.add(local.title to "")
+
+        val l1Keys = candidatePairs.map { (t, a) -> layer1Key(t, a) }.toSet()
+        val l2Keys = candidatePairs.map { (t, a) -> layer2Key(t, a) }.toSet()
+        val l3Keys = candidatePairs.map { (t, a) -> layer3Key(t, a) }.toSet()
+        val l4Keys = candidatePairs.map { (t, a) -> layer4Key(t, a) }.toSet()
+
+        for (pl in cloudLists) {
+            for (song in pl.songs) {
+                val songCloudId = song.cloudSongId ?: song.id.toLongOrNull()?.takeIf { it > 0L } ?: continue
+                if (songCloudId <= 0L) continue
+                val k1 = layer1Key(song.title, song.artist)
+                if (k1 in l1Keys) return song
+                val k2 = layer2Key(song.title, song.artist)
+                if (k2 in l2Keys) return song
+                val k3 = layer3Key(song.title, song.artist)
+                if (k3 in l3Keys) return song
+                val k4 = layer4Key(song.title, song.artist)
+                if (k4 in l4Keys) return song
+            }
+        }
+        return null
+    }
+
+    /**
+     * 移入歌单前补全/保留曲目的云端 ID 与匹配元数据，确保进入新歌单后依然能够匹配歌词、封面与云端信息。
+     */
+    fun prepareSongDtoForPlaylist(song: PlayableMedia): PlayableMediaDTO {
+        val resolvedCloudId = resolveCloudSongId(song)
+        return when (song) {
+            is PlayableMedia.Online -> PlayableMediaDTO.fromPlayableMedia(song, resolvedCloudId)
+            is PlayableMedia.LocalNcm -> {
+                val matchedCloud = if (resolvedCloudId != null) findCloudSongMatchForLocal(song) else null
+                val enriched = if (resolvedCloudId != null) {
+                    song.copy(
+                        id = resolvedCloudId.toString(),
+                        coverUrl = song.coverUrl ?: matchedCloud?.coverUrl,
+                        albumId = song.albumId.takeIf { it > 0L } ?: (matchedCloud?.albumId ?: 0L),
+                        artistsList = song.artistsList.ifEmpty { matchedCloud?.artistsList.orEmpty() }
+                    )
+                } else {
+                    song
+                }
+                PlayableMediaDTO.fromPlayableMedia(enriched, resolvedCloudId)
+            }
+        }
+    }
+
     fun addSongsToPlaylist(playlistId: String, songs: List<PlayableMedia>): Int {
         if (songs.isEmpty()) return 0
+        val targetPlaylist = _playlists.value.find { it.id == playlistId } ?: return 0
+        // 严禁将包含本地未匹配曲目的集合移入云端歌单
+        if (targetPlaylist.isCloudPlaylist && !canAddAllToCloudPlaylist(songs)) {
+            return 0
+        }
         var addedCount = 0
         _playlists.value = _playlists.value.map { playlist ->
             if (playlist.id == playlistId) {
                 val existingIds = playlist.songs.map { it.id }.toMutableSet()
                 val toAppend = ArrayList<PlayableMediaDTO>(songs.size)
                 for (song in songs) {
-                    val dto = PlayableMediaDTO.fromPlayableMedia(song)
+                    val dto = prepareSongDtoForPlaylist(song)
                     if (existingIds.add(dto.id)) {
                         toAppend.add(dto)
                     }
@@ -842,28 +1091,47 @@ init {
     /**
      * 解析曲目对应的网易云云端歌曲 UID：
      * - 在线曲目：正数 ID 即有效云端 UID
-     * - 本地 NCM / 已嵌入网易云元数据 / 已下载库中的曲目：正数 ID 且非本地 URI 哈希值
-     * - 普通本地添加文件：返回 null（无法匹配云端 UID）
+     * - 本地 NCM / 已嵌入网易云元数据 / 已下载库 / 已保留云端 ID / 可在已同步云端歌单中匹配的曲目：返回对应正数云端 UID
+     * - 普通本地未匹配文件：返回 null（不可移入云端歌单）
      */
     fun resolveCloudSongId(media: PlayableMedia): Long? {
         return when (media) {
             is PlayableMedia.Online -> media.id.toLongOrNull()?.takeIf { it > 0L }
             is PlayableMedia.LocalNcm -> {
-                val parsedId = media.id.toLongOrNull()?.takeIf { it > 0L } ?: return null
                 val uriHashId = media.uri.hashCode().toString()
-                if (media.hasEmbeddedNcmMetadata) {
-                    parsedId
-                } else if (media.isNcm && media.id != uriHashId) {
-                    parsedId
-                } else {
-                    val inDownloaded = _playlists.value
-                        .find { it.ncmPlaylistId == DOWNLOADED_PLAYLIST_ID }
-                        ?.songs
-                        ?.any { it.id == media.id && it.uri == media.uri } == true
-                    if (inDownloaded && media.id != uriHashId) parsedId else null
+                val parsedId = media.id.toLongOrNull()?.takeIf { it > 0L }
+                when {
+                    media.hasEmbeddedNcmMetadata && parsedId != null -> parsedId
+                    media.isNcm && parsedId != null && media.id != uriHashId -> parsedId
+                    else -> {
+                        val inDownloaded = parsedId != null && media.id != uriHashId && _playlists.value
+                            .find { it.ncmPlaylistId == DOWNLOADED_PLAYLIST_ID }
+                            ?.songs
+                            ?.any { it.id == media.id && it.uri == media.uri } == true
+                        if (inDownloaded) {
+                            parsedId
+                        } else {
+                            // 检查是否在已有歌单中保留了 cloudSongId，或能在已同步云端歌单/专辑中匹配到云端 ID
+                            val preservedInPlaylist = _playlists.value
+                                .asSequence()
+                                .flatMap { it.songs.asSequence() }
+                                .firstOrNull { it.isLocal && it.uri == media.uri && (it.cloudSongId ?: 0L) > 0L }
+                                ?.cloudSongId
+                            if (preservedInPlaylist != null) {
+                                preservedInPlaylist
+                            } else {
+                                val matched = findCloudSongMatchForLocal(media)
+                                matched?.cloudSongId ?: matched?.id?.toLongOrNull()?.takeIf { it > 0L }
+                            }
+                        }
+                    }
                 }
             }
         }
+    }
+
+    fun findUnmatchedLocalSongs(songs: List<PlayableMedia>): List<PlayableMedia> {
+        return songs.filter { resolveCloudSongId(it) == null }
     }
 
     fun canAddAllToCloudPlaylist(songs: List<PlayableMedia>): Boolean {
