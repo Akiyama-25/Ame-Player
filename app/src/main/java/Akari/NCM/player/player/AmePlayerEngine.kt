@@ -320,6 +320,12 @@ class AmePlayerEngine @Inject constructor(
 
     private val _volume = MutableStateFlow(1f)
     override val volume: StateFlow<Float> = _volume.asStateFlow()
+    private var systemVolumeRatio: Float = 1f
+
+    private val defaultMusicAudioAttributes = androidx.media3.common.AudioAttributes.Builder()
+        .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+        .setUsage(C.USAGE_MEDIA)
+        .build()
 
     private val volumeReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
@@ -365,20 +371,22 @@ class AmePlayerEngine @Inject constructor(
 
     private fun applyEffectiveVolume(fadeMultiplier: Float = currentFadeMultiplier) {
         currentFadeMultiplier = fadeMultiplier.coerceIn(0f, 1f)
-        val baseVol = _volume.value
-        val effectiveVol = (baseVol * currentFadeMultiplier).coerceIn(0f, 1f)
+        val appVol = _volume.value.coerceIn(0f, 1f)
+        val standardEffectiveVol = (appVol * currentFadeMultiplier).coerceIn(0f, 1f)
+        val exclusiveEffectiveVol = (systemVolumeRatio * appVol * currentFadeMultiplier).coerceIn(0f, 1f)
 
-        // USB DAC 独占 / Bit-Perfect 模式下强制完全旁路音量均衡 DSP，不叠加任何响度增益系数
-        usbAudioSink?.setExclusiveVolume(effectiveVol)
+        // USB DAC 独占 / Bit-Perfect 模式绕过系统 AudioFlinger，需按系统媒体音量比例驱动独占增益；
+        // 标准模式下系统 AudioFlinger 已按 STREAM_MUSIC 衰减，ExoPlayer 仅应用应用内音量与淡入淡出系数，
+        // 避免双重衰减及手机静音时将 AudioTrack 增益置 0 导致后台被系统冻结。
+        usbAudioSink?.setExclusiveVolume(exclusiveEffectiveVol)
 
         val isUsbExclusiveActive = usbAudioManager.isExclusiveModeEnabled.value &&
             (usbAudioSink?.isExclusiveStreamActive() == true)
-        exoPlayer.volume = if (isUsbExclusiveActive) 0f else effectiveVol
+        exoPlayer.volume = if (isUsbExclusiveActive) 0f else standardEffectiveVol
     }
 
     fun syncVolumeFromSystem() {
-        val ratio = readSystemVolumeRatio()
-        _volume.value = ratio
+        systemVolumeRatio = readSystemVolumeRatio()
         applyEffectiveVolume()
     }
 
@@ -458,7 +466,7 @@ class AmePlayerEngine @Inject constructor(
     private var exoPlayer: ExoPlayer
 
     init {
-        _volume.value = readSystemVolumeRatio()
+        systemVolumeRatio = readSystemVolumeRatio()
         exoPlayer = createExoPlayer()
         restoreLastPlaybackState()
         startBackgroundObservers()
@@ -759,6 +767,8 @@ class AmePlayerEngine @Inject constructor(
         val player = ExoPlayer.Builder(context, audioOnlyFactory)
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(loadControl)
+            .setAudioAttributes(defaultMusicAudioAttributes, /* handleAudioFocus = */ true)
+            .setHandleAudioBecomingNoisy(true)
             // 默认仅持本地播放锁（WAKE_MODE_LOCAL），避免播放本地无损文件时长期占用 Wi-Fi 高性能锁；
             // 播放在线曲目时由 updateWakeModeForMedia 动态切至 WAKE_MODE_NETWORK。
             .setWakeMode(C.WAKE_MODE_LOCAL)
@@ -1019,7 +1029,7 @@ class AmePlayerEngine @Inject constructor(
         val isExclusiveActive = usbAudioManager.isExclusiveModeEnabled.value &&
             currentDevice != null &&
             (usbAudioManager.usbDeviceDetails.value?.hasPermission == true)
-        finalAudioSink.setExclusiveVolume(_volume.value)
+        finalAudioSink.setExclusiveVolume((systemVolumeRatio * _volume.value).coerceIn(0f, 1f))
         if (isExclusiveActive) {
             player.setPreferredAudioDevice(null)
         } else if (currentDevice != null) {
@@ -3508,7 +3518,7 @@ class AmePlayerEngine @Inject constructor(
                 .setUsage(C.USAGE_MEDIA)
                 .setAllowedCapturePolicy(C.ALLOW_CAPTURE_BY_NONE)
                 .build()
-            exoPlayer.setAudioAttributes(audioAttributes, false)
+            exoPlayer.setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
             usbAudioSink?.onUsbPermissionGranted()
             applyEffectiveVolume()
         } else {
@@ -3517,6 +3527,7 @@ class AmePlayerEngine @Inject constructor(
             } else {
                 AppLogger.i("[AME_USB_AUDIO]", ">>> Reverting USB Audio routing to default (isExclusive=$isExclusive, device=${device?.productName})")
             }
+            exoPlayer.setAudioAttributes(defaultMusicAudioAttributes, /* handleAudioFocus = */ true)
             if (device != null) {
                 AppLogger.i("[AME_USB_AUDIO]", ">>> Routing standard AudioTrack to USB device: '${device.productName}'")
                 exoPlayer.setPreferredAudioDevice(device)

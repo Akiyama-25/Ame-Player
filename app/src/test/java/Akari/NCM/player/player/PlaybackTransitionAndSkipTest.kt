@@ -8,7 +8,9 @@ import Akari.NCM.player.data.ThemePrefs
 import Akari.NCM.player.data.UsbAudioManager
 import Akari.NCM.player.data.UserSessionManager
 import android.content.Context
+import android.media.AudioManager
 import android.os.Looper
+import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.test.core.app.ApplicationProvider
@@ -209,5 +211,27 @@ class PlaybackTransitionAndSkipTest {
         playerEngine.play()
         assertFalse("Fade-out must be cancelled when play() resumes mid-fade", playerEngine.isFadingOutActive)
         assertTrue("Play/pause button state (isPlaying) must immediately become true on resume", playerEngine.isPlaying.value)
+    }
+
+    @Test
+    fun createExoPlayer_configuresMusicAudioAttributes() {
+        val attrs = playerEngine.player.audioAttributes
+        assertEquals(C.AUDIO_CONTENT_TYPE_MUSIC, attrs.contentType)
+        assertEquals(C.USAGE_MEDIA, attrs.usage)
+    }
+
+    @Test
+    fun syncVolumeFromSystem_whenSystemMuted_doesNotZeroStandardExoPlayerVolume() {
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
+
+        playerEngine.syncVolumeFromSystem()
+
+        assertEquals(
+            "Standard ExoPlayer volume must not mirror muted STREAM_MUSIC volume",
+            1.0f,
+            playerEngine.player.volume,
+            0.001f
+        )
     }
 }
