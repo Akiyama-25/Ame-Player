@@ -138,10 +138,6 @@ class AmePlaybackService : MediaSessionService() {
             .setBitmapLoader(CoilSessionBitmapLoader(this, serviceScope))
             .build()
 
-        mediaSession = session
-        // 显式注册 MediaSession，确保 MediaNotificationManager 与系统媒体控制器（超级岛/流体云/实况窗）立即生效
-        addSession(session)
-
         val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
             .setNotificationId(NOTIFICATION_ID)
             .setChannelId(CHANNEL_ID)
@@ -151,6 +147,10 @@ class AmePlaybackService : MediaSessionService() {
             }
 
         setMediaNotificationProvider(notificationProvider)
+
+        mediaSession = session
+        // 显式注册 MediaSession，确保 MediaNotificationManager 与系统媒体控制器（超级岛/流体云/实况窗）立即生效
+        addSession(session)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
