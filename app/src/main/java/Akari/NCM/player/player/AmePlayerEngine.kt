@@ -127,9 +127,25 @@ class AmePlayerEngine @Inject constructor(
     private val playHistoryReporter = NeteasePlayHistoryReporter(
         scope = scope,
         cookieProvider = { sessionManager.getCookie() },
-        deviceNameProvider = { deviceDisplayName(context) }
+        deviceNameProvider = { deviceDisplayName(context) },
+        isNetworkAvailable = ::isNetworkAvailableForScrobble,
+        pendingStore = SharedPrefsPendingScrobbleStore(context)
     ).apply {
         setEnabled(ThemePrefs.neteaseScrobbleEnabled)
+    }
+
+    private fun isNetworkAvailableForScrobble(): Boolean {
+        return runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+            val activeNetwork = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(activeNetwork) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) && (
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                )
+        }.getOrDefault(true)
     }
     val loudnessManager = LoudnessManager(context, ncmApi)
     val loudnessAudioProcessor = LoudnessAudioProcessor().apply {
@@ -906,12 +922,23 @@ class AmePlayerEngine @Inject constructor(
                 }
 
                 val realDur = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: (currentMedia?.durationMs ?: 0L)
+                val scrobbleSourceType = effectiveSourceTypeFor(currentMedia)
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ||
                     reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
                 ) {
-                    playHistoryReporter.onTrackAutoTransition(currentMedia, player.isPlaying, realDur)
+                    playHistoryReporter.onTrackAutoTransition(
+                        nextMedia = currentMedia,
+                        isPlaying = player.isPlaying,
+                        nextDurationMs = realDur,
+                        sourceType = scrobbleSourceType
+                    )
                 } else {
-                    playHistoryReporter.onTrackChanged(currentMedia, player.isPlaying && !isInterTrackWaiting, realDur)
+                    playHistoryReporter.onTrackChanged(
+                        media = currentMedia,
+                        isPlaying = player.isPlaying && !isInterTrackWaiting,
+                        durationMs = realDur,
+                        sourceType = scrobbleSourceType
+                    )
                 }
                 onTrackChanged(currentMedia)
                 applyLoudnessNormalization(currentMedia)
@@ -1014,7 +1041,8 @@ class AmePlayerEngine @Inject constructor(
                         playHistoryReporter.onTrackChanged(
                             media = media,
                             isPlaying = _isPlaying.value && !isInterTrackWaiting,
-                            durationMs = _durationMs.value
+                            durationMs = _durationMs.value,
+                            sourceType = effectiveSourceTypeFor(media)
                         )
                     }
                 }
@@ -1131,7 +1159,14 @@ class AmePlayerEngine @Inject constructor(
             if (cm != null) {
                 lastNetworkWasWifi = sessionManager.isWifiConnected()
                 val cb = object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: Network) {
+                        playHistoryReporter.onNetworkAvailable()
+                    }
+
                     override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                        if (networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                            playHistoryReporter.onNetworkAvailable()
+                        }
                         val nowWifi = networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
                             networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
                         if (lastNetworkWasWifi != null && lastNetworkWasWifi != nowWifi && sessionManager.isNetworkQualityIsolationEnabled()) {
