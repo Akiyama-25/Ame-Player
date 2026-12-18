@@ -268,15 +268,16 @@ class CloudPlaylistAndCategoryTest {
         composeTestRule.onNodeWithTag("playlist_category_tab_SUBSCRIBED_ALBUM").assertIsDisplayed()
         composeTestRule.onNodeWithTag("playlist_category_tab_AME").assertIsDisplayed()
 
-        // Default when logged out is Ame -> local folder & downloaded are separated here
-        composeTestRule.onNodeWithText("本地扫描文件夹").assertIsDisplayed()
-        composeTestRule.onNodeWithText("已下载音乐").assertIsDisplayed()
-
-        // Switch to 创建
-        composeTestRule.onNodeWithTag("playlist_category_tab_CREATED").performClick()
-        composeTestRule.waitForIdle()
+        // Default shows 创建 when created cloud playlists exist
         composeTestRule.onNodeWithText("云端自建歌单A").assertIsDisplayed()
         composeTestRule.onNodeWithText("本地扫描文件夹").assertDoesNotExist()
+
+        // Switch to Ame -> local folder & downloaded are separated here
+        composeTestRule.onNodeWithTag("playlist_category_tab_AME").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("本地扫描文件夹").assertIsDisplayed()
+        composeTestRule.onNodeWithText("已下载音乐").assertIsDisplayed()
+        composeTestRule.onNodeWithText("云端自建歌单A").assertDoesNotExist()
 
         // Switch to 歌单
         composeTestRule.onNodeWithTag("playlist_category_tab_SUBSCRIBED_PLAYLIST").performClick()

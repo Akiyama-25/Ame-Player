@@ -1943,7 +1943,11 @@ private fun PlaylistsView(
     val listState = rememberLazyListState()
     var selectedCategory by remember(isLoggedIn) {
         mutableStateOf(
-            if (isLoggedIn) PlaylistCategory.CREATED else PlaylistCategory.AME
+            when {
+                isLoggedIn -> PlaylistCategory.CREATED
+                playlists.any { it.resolvedCategory == PlaylistCategory.CREATED } -> PlaylistCategory.CREATED
+                else -> PlaylistCategory.AME
+            }
         )
     }
     val categoryPlaylists = remember(playlists, selectedCategory) {
