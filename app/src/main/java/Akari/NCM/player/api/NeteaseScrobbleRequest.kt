@@ -1,5 +1,6 @@
 package Akari.NCM.player.api
 
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -43,11 +44,13 @@ private const val COOKIE_HEX_DIGITS = "0123456789ABCDEF"
 private const val COOKIE_UNRESERVED = "-_.!~*'()"
 
 /** Single listening session report in whole seconds (durationSec = 0 when unknown). */
+@Serializable
 internal data class NeteaseScrobble(
     val songId: Long,
     val listenedSec: Long,
     val durationSec: Long,
-    val completed: Boolean
+    val completed: Boolean,
+    val recordedAtSec: Long = 0L
 ) {
     init {
         require(songId > 0L) { "songId must be positive" }

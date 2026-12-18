@@ -43,7 +43,8 @@ internal class NeteaseScrobbleUploader(
         nameDeviceIfNeeded(identity, execute)
         val nowMs = clock()
         val profile = buildNeteaseClientLogProfile(identity, nowMs)
-        buildNeteaseScrobbleRecords(scrobble, nowMs / 1000L).forEach { record ->
+        val recordSec = scrobble.recordedAtSec.takeIf { it > 0L } ?: (nowMs / 1000L)
+        buildNeteaseScrobbleRecords(scrobble, recordSec).forEach { record ->
             uploadRecord(profile, record, execute)
         }
     }
