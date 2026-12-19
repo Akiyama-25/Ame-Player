@@ -571,11 +571,21 @@ class QualityAndPlayerInteractionTest {
 
         composeTestRule.onNodeWithTag("player_artist_selector_box").assertIsDisplayed()
         composeTestRule.onNodeWithText("选择歌手").assertIsDisplayed()
-        composeTestRule.onNodeWithText("DAOKO").performClick()
-        composeTestRule.waitForIdle()
 
-        assertEquals(NcmArtistBrief(id = 102L, name = "DAOKO"), navigatedArtist)
-        assertTrue(composeTestRule.onAllNodesWithTag("player_artist_selector_box").fetchSemanticsNodes().isEmpty())
+        composeTestRule.mainClock.autoAdvance = false
+        try {
+            composeTestRule.onNodeWithText("DAOKO").performClick()
+            repeat(5) {
+                composeTestRule.mainClock.advanceTimeBy(100L)
+                composeTestRule.mainClock.advanceTimeByFrame()
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            }
+
+            assertEquals(NcmArtistBrief(id = 102L, name = "DAOKO"), navigatedArtist)
+            assertTrue(composeTestRule.onAllNodesWithTag("player_artist_selector_box").fetchSemanticsNodes().isEmpty())
+        } finally {
+            composeTestRule.mainClock.autoAdvance = true
+        }
     }
 
     @Test

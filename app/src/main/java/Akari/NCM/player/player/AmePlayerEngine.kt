@@ -22,7 +22,9 @@ import Akari.NCM.player.core.AppLogger
 import Akari.NCM.player.core.deviceDisplayName
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
+import kotlin.math.pow
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -369,19 +371,32 @@ class AmePlayerEngine @Inject constructor(
             (usbAudioManager.usbDeviceDetails.value?.hasPermission == true)
     }
 
+    private fun computeUsbStandardLinearGain(isUsbExclusiveActive: Boolean): Float {
+        if (isUsbExclusiveActive) return 1.0f
+        val connectedDevice = usbAudioManager.connectedUsbDevice.value
+        val details = usbAudioManager.usbDeviceDetails.value
+        val deviceName = usbAudioManager.connectedUsbDeviceName.value
+            ?: connectedDevice?.productName?.toString()
+        if (connectedDevice == null && details == null && deviceName.isNullOrBlank()) return 1.0f
+        val attenuationDb = ThemePrefs.resolveUsbPreAttenuationDb(details, deviceName)
+        if (attenuationDb >= 0f) return 1.0f
+        // 下限 0.01f (-40 dB)，避免将 AudioTrack 增益置 0 触发后台冻结判定
+        return 10.0.pow(attenuationDb / 20.0).toFloat().coerceIn(0.01f, 1f)
+    }
+
     private fun applyEffectiveVolume(fadeMultiplier: Float = currentFadeMultiplier) {
         currentFadeMultiplier = fadeMultiplier.coerceIn(0f, 1f)
         val appVol = _volume.value.coerceIn(0f, 1f)
-        val standardEffectiveVol = (appVol * currentFadeMultiplier).coerceIn(0f, 1f)
+        val isUsbExclusiveActive = usbAudioManager.isExclusiveModeEnabled.value &&
+            (usbAudioSink?.isExclusiveStreamActive() == true)
+        val usbPreGain = computeUsbStandardLinearGain(isUsbExclusiveActive)
+        val standardEffectiveVol = (appVol * usbPreGain * currentFadeMultiplier).coerceIn(0f, 1f)
         val exclusiveEffectiveVol = (systemVolumeRatio * appVol * currentFadeMultiplier).coerceIn(0f, 1f)
 
         // USB DAC 独占 / Bit-Perfect 模式绕过系统 AudioFlinger，需按系统媒体音量比例驱动独占增益；
-        // 标准模式下系统 AudioFlinger 已按 STREAM_MUSIC 衰减，ExoPlayer 仅应用应用内音量与淡入淡出系数，
-        // 避免双重衰减及手机静音时将 AudioTrack 增益置 0 导致后台被系统冻结。
+        // 标准模式下系统 AudioFlinger 已按 STREAM_MUSIC 衰减，ExoPlayer 仅应用应用内音量、
+        // 可选的按 USB 设备前置衰减与淡入淡出系数，避免双重衰减及手机静音时将 AudioTrack 增益置 0。
         usbAudioSink?.setExclusiveVolume(exclusiveEffectiveVol)
-
-        val isUsbExclusiveActive = usbAudioManager.isExclusiveModeEnabled.value &&
-            (usbAudioSink?.isExclusiveStreamActive() == true)
         exoPlayer.volume = if (isUsbExclusiveActive) 0f else standardEffectiveVol
     }
 
@@ -806,6 +821,9 @@ class AmePlayerEngine @Inject constructor(
                 _isPlaying.value = effectivePlaying
                 playHistoryReporter.onPlayingChanged(effectivePlaying && !isInterTrackWaiting)
                 AppLogger.i("[AME_ONLINE_PLAY]", ">>> ExoPlayer onIsPlayingChanged: $isPlaying (isFadingOut=$isFadingOut)")
+                if (effectivePlaying) {
+                    ensurePlaybackServiceStarted(requireForeground = true)
+                }
                 syncIslandState()
             }
 
@@ -1042,6 +1060,16 @@ class AmePlayerEngine @Inject constructor(
     }
 
     private fun startBackgroundObservers() {
+        scope.launch {
+            kotlinx.coroutines.flow.combine(
+                ThemePrefs.usbPreAttenuationEnabledFlow,
+                ThemePrefs.usbAttenuationMatchModeFlow,
+                ThemePrefs.usbDefaultAttenuationDbFlow,
+                ThemePrefs.usbDeviceAttenuationMapFlow
+            ) { _, _, _, _ -> Unit }.collect {
+                applyEffectiveVolume()
+            }
+        }
         scope.launch {
             ThemePrefs.neteaseScrobbleEnabledFlow.collect { enabled ->
                 playHistoryReporter.setEnabled(enabled)
@@ -2485,10 +2513,23 @@ class AmePlayerEngine @Inject constructor(
         )
     }
 
-    private fun ensurePlaybackServiceStarted() {
+    private fun ensurePlaybackServiceStarted(requireForeground: Boolean = false) {
+        val intent = Intent(context, AmePlaybackService::class.java).apply {
+            if (requireForeground) {
+                action = AmePlaybackService.ACTION_START_FOREGROUND_PLAYBACK
+            }
+        }
         runCatching {
-            val intent = Intent(context, AmePlaybackService::class.java)
-            context.startService(intent)
+            if (requireForeground) {
+                ContextCompat.startForegroundService(context, intent)
+            } else {
+                context.startService(intent)
+            }
+        }.onFailure { e ->
+            AppLogger.w("[AME_SERVICE]", "Failed to start AmePlaybackService (fg=$requireForeground): ${e.message}")
+            if (requireForeground) {
+                runCatching { context.startService(Intent(context, AmePlaybackService::class.java)) }
+            }
         }
     }
 
@@ -3143,7 +3184,7 @@ class AmePlayerEngine @Inject constructor(
 
     override fun play() {
         ensureActive()
-        ensurePlaybackServiceStarted()
+        ensurePlaybackServiceStarted(requireForeground = true)
         if (interTrackWaitJob?.isActive == true) {
             interTrackWaitJob?.cancel()
             interTrackWaitJob = null

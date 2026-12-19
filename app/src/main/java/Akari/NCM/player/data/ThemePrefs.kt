@@ -1,6 +1,8 @@
 package Akari.NCM.player.data
 
+import Akari.NCM.player.core.UsbDeviceDetails
 import android.content.Context
+import org.json.JSONObject
 import android.content.SharedPreferences
 import android.os.Build
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,6 +17,18 @@ enum class LoudnessOffsetMode(val key: String, val label: String) {
     companion object {
         fun fromKey(key: String?): LoudnessOffsetMode {
             return entries.firstOrNull { it.key == key } ?: VOLUME_PERCENT
+        }
+    }
+}
+
+enum class UsbAttenuationMatchMode(val key: String, val label: String) {
+    GLOBAL("global", "所有 USB 设备统一"),
+    BY_UID("by_uid", "按设备 UID (VID:PID)"),
+    BY_NAME("by_name", "按设备名称");
+
+    companion object {
+        fun fromKey(key: String?): UsbAttenuationMatchMode {
+            return entries.firstOrNull { it.key == key } ?: BY_UID
         }
     }
 }
@@ -63,6 +77,14 @@ object ThemePrefs {
     const val LOUDNESS_PREFETCH_COUNT_MAX = 20
     const val LOUDNESS_PREFETCH_COUNT_DEFAULT = 3
     private const val KEY_USB_EXCLUSIVE_MODE = "usb_exclusive_mode"
+    private const val KEY_KEEP_PLAYING_ON_TASK_REMOVED = "keep_playing_on_task_removed"
+    private const val KEY_USB_PRE_ATTENUATION_ENABLED = "usb_pre_attenuation_enabled"
+    private const val KEY_USB_ATTENUATION_MATCH_MODE = "usb_attenuation_match_mode"
+    private const val KEY_USB_DEFAULT_ATTENUATION_DB = "usb_default_attenuation_db"
+    private const val KEY_USB_DEVICE_ATTENUATION_MAP_JSON = "usb_device_attenuation_map_json"
+    const val USB_ATTENUATION_DB_MIN = -24.0f
+    const val USB_ATTENUATION_DB_MAX = 0.0f
+    const val USB_ATTENUATION_DB_DEFAULT = 0.0f
     private const val KEY_PLAYBACK_FADE_ENABLED = "playback_fade_enabled"
     private const val KEY_PLAYBACK_FADE_DURATION_MS = "playback_fade_duration_ms"
     private const val KEY_UPDATE_CHANNEL = "update_channel"
@@ -168,6 +190,21 @@ object ThemePrefs {
     private val _usbExclusiveModeFlow = MutableStateFlow(false)
     val usbExclusiveModeFlow: StateFlow<Boolean> = _usbExclusiveModeFlow.asStateFlow()
 
+    private val _keepPlayingOnTaskRemovedFlow = MutableStateFlow(true)
+    val keepPlayingOnTaskRemovedFlow: StateFlow<Boolean> = _keepPlayingOnTaskRemovedFlow.asStateFlow()
+
+    private val _usbPreAttenuationEnabledFlow = MutableStateFlow(false)
+    val usbPreAttenuationEnabledFlow: StateFlow<Boolean> = _usbPreAttenuationEnabledFlow.asStateFlow()
+
+    private val _usbAttenuationMatchModeFlow = MutableStateFlow(UsbAttenuationMatchMode.BY_UID)
+    val usbAttenuationMatchModeFlow: StateFlow<UsbAttenuationMatchMode> = _usbAttenuationMatchModeFlow.asStateFlow()
+
+    private val _usbDefaultAttenuationDbFlow = MutableStateFlow(USB_ATTENUATION_DB_DEFAULT)
+    val usbDefaultAttenuationDbFlow: StateFlow<Float> = _usbDefaultAttenuationDbFlow.asStateFlow()
+
+    private val _usbDeviceAttenuationMapFlow = MutableStateFlow<Map<String, Float>>(emptyMap())
+    val usbDeviceAttenuationMapFlow: StateFlow<Map<String, Float>> = _usbDeviceAttenuationMapFlow.asStateFlow()
+
     private val _playbackFadeEnabledFlow = MutableStateFlow(true)
     val playbackFadeEnabledFlow: StateFlow<Boolean> = _playbackFadeEnabledFlow.asStateFlow()
 
@@ -221,6 +258,11 @@ object ThemePrefs {
         _loudnessOffsetTenthsDbFlow.value = loudnessOffsetTenthsDb
         _loudnessPrefetchCountFlow.value = loudnessPrefetchCount
         _usbExclusiveModeFlow.value = usbExclusiveMode
+        _keepPlayingOnTaskRemovedFlow.value = keepPlayingOnTaskRemoved
+        _usbPreAttenuationEnabledFlow.value = usbPreAttenuationEnabled
+        _usbAttenuationMatchModeFlow.value = usbAttenuationMatchMode
+        _usbDefaultAttenuationDbFlow.value = usbDefaultAttenuationDb
+        _usbDeviceAttenuationMapFlow.value = usbDeviceAttenuationMap
         _playbackFadeEnabledFlow.value = playbackFadeEnabled
         _playbackFadeDurationMsFlow.value = playbackFadeDurationMs
         _updateChannelFlow.value = updateChannel
@@ -556,6 +598,130 @@ object ThemePrefs {
             }
             _usbExclusiveModeFlow.value = value
         }
+
+    var keepPlayingOnTaskRemoved: Boolean
+        get() = if (::prefs.isInitialized) prefs.getBoolean(KEY_KEEP_PLAYING_ON_TASK_REMOVED, true) else _keepPlayingOnTaskRemovedFlow.value
+        set(value) {
+            if (::prefs.isInitialized) {
+                prefs.edit().putBoolean(KEY_KEEP_PLAYING_ON_TASK_REMOVED, value).apply()
+            }
+            _keepPlayingOnTaskRemovedFlow.value = value
+        }
+
+    var usbPreAttenuationEnabled: Boolean
+        get() = if (::prefs.isInitialized) prefs.getBoolean(KEY_USB_PRE_ATTENUATION_ENABLED, false) else _usbPreAttenuationEnabledFlow.value
+        set(value) {
+            if (::prefs.isInitialized) {
+                prefs.edit().putBoolean(KEY_USB_PRE_ATTENUATION_ENABLED, value).apply()
+            }
+            _usbPreAttenuationEnabledFlow.value = value
+        }
+
+    var usbAttenuationMatchMode: UsbAttenuationMatchMode
+        get() = if (::prefs.isInitialized) {
+            UsbAttenuationMatchMode.fromKey(
+                prefs.getString(KEY_USB_ATTENUATION_MATCH_MODE, UsbAttenuationMatchMode.BY_UID.key)
+            )
+        } else {
+            _usbAttenuationMatchModeFlow.value
+        }
+        set(value) {
+            if (::prefs.isInitialized) {
+                prefs.edit().putString(KEY_USB_ATTENUATION_MATCH_MODE, value.key).apply()
+            }
+            _usbAttenuationMatchModeFlow.value = value
+        }
+
+    var usbDefaultAttenuationDb: Float
+        get() = (if (::prefs.isInitialized) {
+            prefs.getFloat(KEY_USB_DEFAULT_ATTENUATION_DB, USB_ATTENUATION_DB_DEFAULT)
+        } else {
+            _usbDefaultAttenuationDbFlow.value
+        }).coerceIn(USB_ATTENUATION_DB_MIN, USB_ATTENUATION_DB_MAX)
+        set(value) {
+            val clamped = value.coerceIn(USB_ATTENUATION_DB_MIN, USB_ATTENUATION_DB_MAX)
+            if (::prefs.isInitialized) {
+                prefs.edit().putFloat(KEY_USB_DEFAULT_ATTENUATION_DB, clamped).apply()
+            }
+            _usbDefaultAttenuationDbFlow.value = clamped
+        }
+
+    var usbDeviceAttenuationMap: Map<String, Float>
+        get() {
+            if (!::prefs.isInitialized) return _usbDeviceAttenuationMapFlow.value
+            val raw = prefs.getString(KEY_USB_DEVICE_ATTENUATION_MAP_JSON, null) ?: return emptyMap()
+            return runCatching {
+                val obj = JSONObject(raw)
+                buildMap {
+                    val keys = obj.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        val value = obj.optDouble(key, USB_ATTENUATION_DB_DEFAULT.toDouble()).toFloat()
+                            .coerceIn(USB_ATTENUATION_DB_MIN, USB_ATTENUATION_DB_MAX)
+                        put(key, value)
+                    }
+                }
+            }.getOrDefault(emptyMap())
+        }
+        set(value) {
+            val sanitized = value.mapValues { (_, db) ->
+                db.coerceIn(USB_ATTENUATION_DB_MIN, USB_ATTENUATION_DB_MAX)
+            }
+            if (::prefs.isInitialized) {
+                val obj = JSONObject()
+                sanitized.forEach { (k, v) -> obj.put(k, v.toDouble()) }
+                prefs.edit().putString(KEY_USB_DEVICE_ATTENUATION_MAP_JSON, obj.toString()).apply()
+            }
+            _usbDeviceAttenuationMapFlow.value = sanitized
+        }
+
+    fun buildUsbUidKey(vendorId: Int, productId: Int): String? {
+        if (vendorId == 0 && productId == 0) return null
+        return "uid:%04X:%04X".format(vendorId, productId)
+    }
+
+    fun buildUsbNameKey(name: String?): String? {
+        val normalized = name?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
+        return "name:$normalized"
+    }
+
+    fun activeUsbDeviceKey(details: UsbDeviceDetails?, deviceName: String?): String? {
+        val uidKey = details?.let { buildUsbUidKey(it.vendorId, it.productId) }
+        val nameKey = buildUsbNameKey(details?.productName ?: deviceName)
+        return when (usbAttenuationMatchMode) {
+            UsbAttenuationMatchMode.GLOBAL -> null
+            UsbAttenuationMatchMode.BY_UID -> uidKey ?: nameKey
+            UsbAttenuationMatchMode.BY_NAME -> nameKey ?: uidKey
+        }
+    }
+
+    fun setUsbDeviceAttenuationDb(deviceKey: String, db: Float) {
+        val updated = usbDeviceAttenuationMap.toMutableMap()
+        updated[deviceKey] = db.coerceIn(USB_ATTENUATION_DB_MIN, USB_ATTENUATION_DB_MAX)
+        usbDeviceAttenuationMap = updated
+    }
+
+    fun removeUsbDeviceAttenuation(deviceKey: String) {
+        val updated = usbDeviceAttenuationMap.toMutableMap()
+        if (updated.remove(deviceKey) != null) {
+            usbDeviceAttenuationMap = updated
+        }
+    }
+
+    fun resolveUsbPreAttenuationDb(details: UsbDeviceDetails?, deviceName: String?): Float {
+        if (!usbPreAttenuationEnabled) return 0.0f
+        if (details == null && deviceName.isNullOrBlank()) return 0.0f
+        val map = usbDeviceAttenuationMap
+        val uidKey = details?.let { buildUsbUidKey(it.vendorId, it.productId) }
+        val nameKey = buildUsbNameKey(details?.productName ?: deviceName)
+        return when (usbAttenuationMatchMode) {
+            UsbAttenuationMatchMode.GLOBAL -> usbDefaultAttenuationDb
+            UsbAttenuationMatchMode.BY_UID ->
+                uidKey?.let { map[it] } ?: nameKey?.let { map[it] } ?: usbDefaultAttenuationDb
+            UsbAttenuationMatchMode.BY_NAME ->
+                nameKey?.let { map[it] } ?: uidKey?.let { map[it] } ?: usbDefaultAttenuationDb
+        }.coerceIn(USB_ATTENUATION_DB_MIN, USB_ATTENUATION_DB_MAX)
+    }
 
     var playbackFadeEnabled: Boolean
         get() = if (::prefs.isInitialized) prefs.getBoolean(KEY_PLAYBACK_FADE_ENABLED, true) else _playbackFadeEnabledFlow.value
