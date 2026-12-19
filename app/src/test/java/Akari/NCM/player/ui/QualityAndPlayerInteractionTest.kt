@@ -566,14 +566,14 @@ class QualityAndPlayerInteractionTest {
             )
         }
 
+        composeTestRule.onNodeWithTag("player_artist_click").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("player_artist_selector_box").assertIsDisplayed()
+        composeTestRule.onNodeWithText("选择歌手").assertIsDisplayed()
+
         composeTestRule.mainClock.autoAdvance = false
         try {
-            composeTestRule.onNodeWithTag("player_artist_click").performClick()
-            composeTestRule.mainClock.advanceTimeBy(300L)
-            composeTestRule.mainClock.advanceTimeByFrame()
-
-            composeTestRule.onNodeWithTag("player_artist_selector_box").assertIsDisplayed()
-            composeTestRule.onNodeWithText("选择歌手").assertIsDisplayed()
             composeTestRule.onNodeWithText("DAOKO").performClick()
             composeTestRule.mainClock.advanceTimeBy(300L)
             composeTestRule.mainClock.advanceTimeByFrame()
