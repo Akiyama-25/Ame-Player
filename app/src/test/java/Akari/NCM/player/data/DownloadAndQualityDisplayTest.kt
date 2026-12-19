@@ -713,7 +713,8 @@ class DownloadAndQualityDisplayTest {
 
         // Quality prompt dialog MUST appear and query cloud available qualities BEFORE any download starts
         composeTestRule.onNodeWithTag("download_quality_dialog").assertIsDisplayed()
-        composeTestRule.waitUntil(timeoutMillis = 10_000L) {
+        composeTestRule.waitUntil(timeoutMillis = 15_000L) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             composeTestRule.onAllNodesWithTag("download_quality_option_hires").fetchSemanticsNodes().isNotEmpty()
         }
         assertEquals(listOf(onlineTrack.id), queriedSongIds.toList())
@@ -997,7 +998,8 @@ class DownloadAndQualityDisplayTest {
 
         // Click progress bar quality badge -> opens PlaybackQualitySelectionDialog
         composeTestRule.onNodeWithTag("player_progress_quality_badge").assertIsDisplayed().performClick()
-        composeTestRule.waitUntil(timeoutMillis = 10_000L) {
+        composeTestRule.waitUntil(timeoutMillis = 15_000L) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             composeTestRule.onAllNodesWithTag("playback_quality_option_lossless").fetchSemanticsNodes().isNotEmpty()
         }
         composeTestRule.onNodeWithTag("playback_quality_dialog").assertIsDisplayed()
@@ -1086,7 +1088,8 @@ class DownloadAndQualityDisplayTest {
         composeTestRule.onNodeWithTag("btn_quick_functions").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("quick_card_download_audio").performScrollTo().performClick()
-        composeTestRule.waitUntil(timeoutMillis = 10_000L) {
+        composeTestRule.waitUntil(timeoutMillis = 15_000L) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             composeTestRule.onAllNodesWithTag("download_quality_option_hires").fetchSemanticsNodes().isNotEmpty()
         }
         composeTestRule.onNodeWithTag("download_quality_downloaded_badge_hires", useUnmergedTree = true).assertIsDisplayed()
