@@ -3,7 +3,14 @@ package Akari.NCM.player.player
 import Akari.NCM.player.MainActivity
 import Akari.NCM.player.R
 import Akari.NCM.player.core.AppLogger
+import Akari.NCM.player.data.ThemePrefs
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -155,13 +162,78 @@ class AmePlaybackService : MediaSessionService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
+        val shouldPromote = intent?.action == ACTION_START_FOREGROUND_PLAYBACK ||
+            playerEngine.player.playWhenReady
+        if (shouldPromote) {
+            ensureImmediateForeground()
+        }
+        AppLogger.i(
+            "[AME_SERVICE]",
+            "onStartCommand action=${intent?.action}, shouldPromote=$shouldPromote, mediaCount=${playerEngine.player.mediaItemCount}"
+        )
         return START_STICKY
     }
 
     override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
         val player = session.player
-        val hasMedia = player.mediaItemCount > 0
-        super.onUpdateNotification(session, startInForegroundRequired || hasMedia)
+        val isActivelyPlaying = player.playWhenReady &&
+            player.playbackState != Player.STATE_IDLE &&
+            player.playbackState != Player.STATE_ENDED
+        val requireForeground = startInForegroundRequired || isActivelyPlaying
+        AppLogger.i(
+            "[AME_SERVICE]",
+            "onUpdateNotification req=$startInForegroundRequired -> effective=$requireForeground, playWhenReady=${player.playWhenReady}, state=${player.playbackState}"
+        )
+        runCatching {
+            super.onUpdateNotification(session, requireForeground)
+        }.onFailure { e ->
+            AppLogger.w("[AME_SERVICE]", "onUpdateNotification failed: ${e.message}", e)
+        }
+    }
+
+    private fun ensureImmediateForeground() {
+        runCatching {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+                val channel = NotificationChannel(
+                    CHANNEL_ID,
+                    "媒体播放",
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    setShowBadge(false)
+                }
+                nm.createNotificationChannel(channel)
+            }
+            val current = playerEngine.currentMedia.value
+            val contentIntent = PendingIntent.getActivity(
+                this,
+                0,
+                Intent(this, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    putExtra("open_player", true)
+                },
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_ame_status)
+                .setContentTitle(current?.title?.ifBlank { "Ame Player" } ?: "Ame Player")
+                .setContentText(current?.artist?.ifBlank { "正在播放" } ?: "正在播放")
+                .setContentIntent(contentIntent)
+                .setOngoing(true)
+                .setSilent(true)
+                .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .build()
+
+            val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            } else {
+                0
+            }
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
+        }.onFailure { e ->
+            AppLogger.w("[AME_SERVICE]", "ensureImmediateForeground failed: ${e.message}", e)
+        }
     }
 
     override fun onDestroy() {
@@ -176,8 +248,18 @@ class AmePlaybackService : MediaSessionService() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        val player = mediaSession?.player ?: playerEngine.player
+        val isActivelyPlaying = player.playWhenReady &&
+            player.mediaItemCount > 0 &&
+            player.playbackState != Player.STATE_IDLE &&
+            player.playbackState != Player.STATE_ENDED
+
+        if (isActivelyPlaying && ThemePrefs.keepPlayingOnTaskRemoved) {
+            AppLogger.i("[AME_SERVICE]", "onTaskRemoved: active playback detected, keeping foreground service alive")
+            return
+        }
+
         super.onTaskRemoved(rootIntent)
-        // 用户从“近期任务”划除应用时，立即暂停播放并完全停止前台服务与进程
         runCatching {
             playerEngine.pause()
             pauseAllPlayersAndStopSelf()
@@ -189,7 +271,6 @@ class AmePlaybackService : MediaSessionService() {
             mediaSession = null
             stopSelf()
         }
-        android.os.Process.killProcess(android.os.Process.myPid())
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
@@ -274,5 +355,6 @@ class AmePlaybackService : MediaSessionService() {
     companion object {
         const val CHANNEL_ID = "ame_playback"
         const val NOTIFICATION_ID = 2001
+        const val ACTION_START_FOREGROUND_PLAYBACK = "Akari.NCM.player.action.START_FOREGROUND_PLAYBACK"
     }
 }

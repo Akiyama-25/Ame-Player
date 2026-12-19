@@ -15,8 +15,10 @@ import Akari.NCM.player.data.CustomFontManager
 import Akari.NCM.player.data.FontItemInfo
 import Akari.NCM.player.data.FontSource
 import Akari.NCM.player.data.LoudnessOffsetMode
+import Akari.NCM.player.core.UsbDeviceDetails
 import Akari.NCM.player.data.ThemePrefs
 import Akari.NCM.player.data.UpdateChannel
+import Akari.NCM.player.data.UsbAttenuationMatchMode
 import Akari.NCM.player.data.UpdateCheckResult
 import Akari.NCM.player.data.UserSessionManager
 import Akari.NCM.player.ui.component.AdaptiveButtonGroup
@@ -115,6 +117,8 @@ fun SettingsScreen(
     ncmApi: NcmApi,
     localFolderManager: Akari.NCM.player.data.LocalFolderManager,
     audioDownloadManager: Akari.NCM.player.data.AudioDownloadManager? = null,
+    usbDeviceDetails: UsbDeviceDetails? = null,
+    connectedUsbDeviceName: String? = null,
     onOpenLog: () -> Unit = {},
     onOpenWebLogin: (() -> Unit)? = null,
     initialCategory: SettingsCategory? = null,
@@ -258,6 +262,11 @@ fun SettingsScreen(
     val loudnessOffsetTenthsDb by ThemePrefs.loudnessOffsetTenthsDbFlow.collectAsState()
     val loudnessPrefetchCount by ThemePrefs.loudnessPrefetchCountFlow.collectAsState()
     val playbackFadeEnabled by ThemePrefs.playbackFadeEnabledFlow.collectAsState()
+    val keepPlayingOnTaskRemoved by ThemePrefs.keepPlayingOnTaskRemovedFlow.collectAsState()
+    val usbPreAttenuationEnabled by ThemePrefs.usbPreAttenuationEnabledFlow.collectAsState()
+    val usbAttenuationMatchMode by ThemePrefs.usbAttenuationMatchModeFlow.collectAsState()
+    val usbDefaultAttenuationDb by ThemePrefs.usbDefaultAttenuationDbFlow.collectAsState()
+    val usbDeviceAttenuationMap by ThemePrefs.usbDeviceAttenuationMapFlow.collectAsState()
     val shuffleQueueUseOriginalOrder by ThemePrefs.shuffleQueueUseOriginalOrderFlow.collectAsState()
     val neteaseScrobbleEnabled by ThemePrefs.neteaseScrobbleEnabledFlow.collectAsState()
 
@@ -1373,6 +1382,197 @@ fun SettingsScreen(
                                                     onCheckedChange = { ThemePrefs.neteaseScrobbleEnabled = it },
                                                     modifier = Modifier.testTag("switch_netease_scrobble")
                                                 )
+                                            }
+
+                                            SettingsInnerDivider()
+
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { ThemePrefs.keepPlayingOnTaskRemoved = !keepPlayingOnTaskRemoved }
+                                                    .padding(horizontal = 18.dp, vertical = 12.dp)
+                                                    .testTag("setting_keep_playing_on_task_removed"),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "划除近期任务时保持播放",
+                                                        style = MaterialTheme.typography.bodyLarge,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                    Spacer(modifier = Modifier.height(2.dp))
+                                                    Text(
+                                                        text = if (keepPlayingOnTaskRemoved) {
+                                                            "已开启 · 正在播放时从近期任务划掉仍保持前台服务运行，可在系统「正在活动的应用」中彻底停止"
+                                                        } else {
+                                                            "已关闭 · 从近期任务划除应用时立即暂停并退出播放服务"
+                                                        },
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                Switch(
+                                                    checked = keepPlayingOnTaskRemoved,
+                                                    onCheckedChange = { ThemePrefs.keepPlayingOnTaskRemoved = it },
+                                                    modifier = Modifier.testTag("switch_keep_playing_on_task_removed")
+                                                )
+                                            }
+
+                                            SettingsInnerDivider()
+
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { ThemePrefs.usbPreAttenuationEnabled = !usbPreAttenuationEnabled }
+                                                    .padding(horizontal = 18.dp, vertical = 12.dp)
+                                                    .testTag("setting_usb_pre_attenuation"),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "USB 标准模式音量前置衰减",
+                                                        style = MaterialTheme.typography.bodyLarge,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                    Spacer(modifier = Modifier.height(2.dp))
+                                                    Text(
+                                                        text = if (usbPreAttenuationEnabled) {
+                                                            "已开启 · ${usbAttenuationMatchMode.label}，避免高推力 USB 小尾巴在标准模式下低音量档位偏大"
+                                                        } else {
+                                                            "已关闭 · 标准模式按原电平输出，仅由系统媒体音量控制"
+                                                        },
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                Switch(
+                                                    checked = usbPreAttenuationEnabled,
+                                                    onCheckedChange = { ThemePrefs.usbPreAttenuationEnabled = it },
+                                                    modifier = Modifier.testTag("switch_usb_pre_attenuation")
+                                                )
+                                            }
+
+                                            AnimatedVisibility(
+                                                visible = usbPreAttenuationEnabled,
+                                                enter = expandVertically() + fadeIn(),
+                                                exit = shrinkVertically() + fadeOut()
+                                            ) {
+                                                val currentUsbName = usbDeviceDetails?.productName?.takeIf { it.isNotBlank() }
+                                                    ?: connectedUsbDeviceName?.takeIf { it.isNotBlank() }
+                                                val activeDeviceKey = ThemePrefs.activeUsbDeviceKey(usbDeviceDetails, currentUsbName)
+                                                val activeDb = when (usbAttenuationMatchMode) {
+                                                    UsbAttenuationMatchMode.GLOBAL -> usbDefaultAttenuationDb
+                                                    else -> activeDeviceKey?.let { usbDeviceAttenuationMap[it] } ?: usbDefaultAttenuationDb
+                                                }
+                                                val sliderTargetLabel = when {
+                                                    usbAttenuationMatchMode == UsbAttenuationMatchMode.GLOBAL ->
+                                                        "全局默认衰减"
+                                                    activeDeviceKey != null -> {
+                                                        val uidSuffix = usbDeviceDetails
+                                                            ?.takeIf { it.vendorId != 0 || it.productId != 0 }
+                                                            ?.let { " (${it.formattedVidPid})" }
+                                                            .orEmpty()
+                                                        "当前设备: ${currentUsbName ?: activeDeviceKey}$uidSuffix"
+                                                    }
+                                                    else -> "未连接 USB 设备（调整默认回退衰减）"
+                                                }
+
+                                                Column(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(start = 18.dp, end = 18.dp, bottom = 14.dp)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .horizontalScroll(rememberScrollState()),
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                    ) {
+                                                        UsbAttenuationMatchMode.entries.forEach { mode ->
+                                                            FilterChip(
+                                                                selected = usbAttenuationMatchMode == mode,
+                                                                onClick = { ThemePrefs.usbAttenuationMatchMode = mode },
+                                                                label = { Text(mode.label, style = MaterialTheme.typography.labelMedium) }
+                                                            )
+                                                        }
+                                                    }
+
+                                                    Spacer(modifier = Modifier.height(8.dp))
+
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = sliderTargetLabel,
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                        Text(
+                                                            text = String.format("%.1f dB", activeDb),
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            color = MaterialTheme.colorScheme.primary,
+                                                            fontWeight = FontWeight.SemiBold
+                                                        )
+                                                    }
+
+                                                    Slider(
+                                                        value = activeDb,
+                                                        onValueChange = { raw ->
+                                                            val snapped = (kotlin.math.round(raw * 2f) / 2f)
+                                                                .coerceIn(ThemePrefs.USB_ATTENUATION_DB_MIN, ThemePrefs.USB_ATTENUATION_DB_MAX)
+                                                            if (usbAttenuationMatchMode != UsbAttenuationMatchMode.GLOBAL && activeDeviceKey != null) {
+                                                                ThemePrefs.setUsbDeviceAttenuationDb(activeDeviceKey, snapped)
+                                                            } else {
+                                                                ThemePrefs.usbDefaultAttenuationDb = snapped
+                                                            }
+                                                        },
+                                                        valueRange = ThemePrefs.USB_ATTENUATION_DB_MIN..ThemePrefs.USB_ATTENUATION_DB_MAX,
+                                                        steps = 47
+                                                    )
+
+                                                    if (usbAttenuationMatchMode != UsbAttenuationMatchMode.GLOBAL && usbDeviceAttenuationMap.isNotEmpty()) {
+                                                        Spacer(modifier = Modifier.height(6.dp))
+                                                        Text(
+                                                            text = "已保存的 USB 设备衰减配置",
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                        Spacer(modifier = Modifier.height(4.dp))
+                                                        usbDeviceAttenuationMap.entries.forEach { (key, db) ->
+                                                            Row(
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .padding(vertical = 2.dp),
+                                                                verticalAlignment = Alignment.CenterVertically
+                                                            ) {
+                                                                Text(
+                                                                    text = key,
+                                                                    style = MaterialTheme.typography.bodySmall,
+                                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                                    modifier = Modifier.weight(1f)
+                                                                )
+                                                                Text(
+                                                                    text = String.format("%.1f dB", db),
+                                                                    style = MaterialTheme.typography.bodySmall,
+                                                                    color = MaterialTheme.colorScheme.primary
+                                                                )
+                                                                TextButton(
+                                                                    onClick = { ThemePrefs.removeUsbDeviceAttenuation(key) },
+                                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                                                ) {
+                                                                    Text("移除", style = MaterialTheme.typography.labelSmall)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
