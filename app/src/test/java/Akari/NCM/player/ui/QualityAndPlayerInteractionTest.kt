@@ -566,16 +566,23 @@ class QualityAndPlayerInteractionTest {
             )
         }
 
-        composeTestRule.onNodeWithTag("player_artist_click").performClick()
-        composeTestRule.waitForIdle()
+        composeTestRule.mainClock.autoAdvance = false
+        try {
+            composeTestRule.onNodeWithTag("player_artist_click").performClick()
+            composeTestRule.mainClock.advanceTimeBy(300L)
+            composeTestRule.mainClock.advanceTimeByFrame()
 
-        composeTestRule.onNodeWithTag("player_artist_selector_box").assertIsDisplayed()
-        composeTestRule.onNodeWithText("选择歌手").assertIsDisplayed()
-        composeTestRule.onNodeWithText("DAOKO").performClick()
-        composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("player_artist_selector_box").assertIsDisplayed()
+            composeTestRule.onNodeWithText("选择歌手").assertIsDisplayed()
+            composeTestRule.onNodeWithText("DAOKO").performClick()
+            composeTestRule.mainClock.advanceTimeBy(300L)
+            composeTestRule.mainClock.advanceTimeByFrame()
 
-        assertEquals(NcmArtistBrief(id = 102L, name = "DAOKO"), navigatedArtist)
-        assertTrue(composeTestRule.onAllNodesWithTag("player_artist_selector_box").fetchSemanticsNodes().isEmpty())
+            assertEquals(NcmArtistBrief(id = 102L, name = "DAOKO"), navigatedArtist)
+            assertTrue(composeTestRule.onAllNodesWithTag("player_artist_selector_box").fetchSemanticsNodes().isEmpty())
+        } finally {
+            composeTestRule.mainClock.autoAdvance = true
+        }
     }
 
     @Test
