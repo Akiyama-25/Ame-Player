@@ -4,7 +4,9 @@ import Akari.NCM.player.api.NcmApi
 import Akari.NCM.player.core.AudioFormat
 import Akari.NCM.player.core.PlayableMedia
 import Akari.NCM.player.core.AppLogger
+import Akari.NCM.player.core.UsbDeviceDetails
 import Akari.NCM.player.data.ThemePrefs
+import Akari.NCM.player.data.UsbAttenuationMatchMode
 import Akari.NCM.player.data.UsbAudioManager
 import Akari.NCM.player.data.UserSessionManager
 import android.content.Context
@@ -233,5 +235,48 @@ class PlaybackTransitionAndSkipTest {
             playerEngine.player.volume,
             0.001f
         )
+    }
+
+    @Test
+    fun usbPreAttenuation_resolvesPerUidAndPerNameIndependently() {
+        val dawnPro = UsbDeviceDetails(
+            deviceName = "/dev/bus/usb/001/002",
+            productName = "MOONDROP Dawn Pro",
+            manufacturerName = "MOONDROP",
+            vendorId = 0x2FC6,
+            productId = 0xF06A,
+            uacVersion = "UAC 2.0",
+            isExclusiveClaimed = false,
+            hasPermission = false
+        )
+        val echoBp = UsbDeviceDetails(
+            deviceName = "/dev/bus/usb/001/003",
+            productName = "Echo-BP",
+            manufacturerName = null,
+            vendorId = 0x35D8,
+            productId = 0x0F05,
+            uacVersion = "UAC 1.0",
+            isExclusiveClaimed = false,
+            hasPermission = false
+        )
+
+        ThemePrefs.usbPreAttenuationEnabled = true
+        ThemePrefs.usbDefaultAttenuationDb = -3.0f
+        ThemePrefs.usbDeviceAttenuationMap = emptyMap()
+
+        ThemePrefs.usbAttenuationMatchMode = UsbAttenuationMatchMode.BY_UID
+        val dawnUidKey = ThemePrefs.activeUsbDeviceKey(dawnPro, dawnPro.productName)!!
+        ThemePrefs.setUsbDeviceAttenuationDb(dawnUidKey, -12.0f)
+
+        assertEquals(-12.0f, ThemePrefs.resolveUsbPreAttenuationDb(dawnPro, dawnPro.productName), 0.01f)
+        assertEquals(-3.0f, ThemePrefs.resolveUsbPreAttenuationDb(echoBp, echoBp.productName), 0.01f)
+
+        ThemePrefs.usbAttenuationMatchMode = UsbAttenuationMatchMode.BY_NAME
+        val echoNameKey = ThemePrefs.activeUsbDeviceKey(echoBp, echoBp.productName)!!
+        ThemePrefs.setUsbDeviceAttenuationDb(echoNameKey, -6.5f)
+        assertEquals(-6.5f, ThemePrefs.resolveUsbPreAttenuationDb(echoBp, echoBp.productName), 0.01f)
+
+        ThemePrefs.usbPreAttenuationEnabled = false
+        assertEquals(0.0f, ThemePrefs.resolveUsbPreAttenuationDb(dawnPro, dawnPro.productName), 0.01f)
     }
 }
