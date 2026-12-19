@@ -575,8 +575,11 @@ class QualityAndPlayerInteractionTest {
         composeTestRule.mainClock.autoAdvance = false
         try {
             composeTestRule.onNodeWithText("DAOKO").performClick()
-            composeTestRule.mainClock.advanceTimeBy(300L)
-            composeTestRule.mainClock.advanceTimeByFrame()
+            repeat(5) {
+                composeTestRule.mainClock.advanceTimeBy(100L)
+                composeTestRule.mainClock.advanceTimeByFrame()
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            }
 
             assertEquals(NcmArtistBrief(id = 102L, name = "DAOKO"), navigatedArtist)
             assertTrue(composeTestRule.onAllNodesWithTag("player_artist_selector_box").fetchSemanticsNodes().isEmpty())
