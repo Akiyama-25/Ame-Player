@@ -1,10 +1,11 @@
 /**
  * @file usb-audio-output.h
- * @brief Direct USB audio output context for bit-perfect playback.
+ * @brief Direct USB audio output context for bit-perfect playback (UAC 1.0 & UAC 2.0).
  *
  * Pipeline architecture:
- * - Pre-allocated ring buffer of 64 URB slots
- * - Each URB = 8 ISO packets (1ms of audio at high-speed)
+ * - Pre-allocated ring buffer of up to 80 URB slots
+ * - High-Speed (UAC 2.0, 8000 microframes/s): 8 packets/URB (1 ms), 80 active URBs (~80 ms)
+ * - Full-Speed (UAC 1.0, 1000 frames/s): 4 packets/URB (4 ms), 20 active URBs (~80 ms)
  * - URBs complete in FIFO order (ISO_ASAP guarantees this)
  * - No malloc/free during streaming — avoids MTE pointer tag issues
  */
@@ -16,27 +17,25 @@
 #include <linux/usbdevice_fs.h>
 
 /**
- * Number of isochronous packets per URB submission.
+ * Maximum number of isochronous packets per URB submission.
  * At USB high-speed (125us microframes), 8 packets = 1ms of audio.
+ * Full-speed streams use 4 packets/URB (= 4ms of audio).
  */
 #define USB_AUDIO_PACKETS_PER_URB 8
 
 /**
- * Number of URBs in the ring buffer.
- * 80 URBs ≈ 80 ms of in-flight audio at 44.1 kHz, which empirically gives
- * the xHCI host controller enough scheduling headroom to maintain
- * continuous isochronous output without underruns on commodity Android
- * SoCs. Smaller pipelines (< ~64 URBs at 44.1 kHz) trigger glitches as
- * the ring drains faster than the URB submit/reap cycle can refill it.
+ * Maximum number of URBs in the ring buffer.
+ * 80 URBs ≈ 80 ms of in-flight audio at 8000 microframes/s (High-Speed).
+ * Full-speed streams use 20 active URBs × 4 ms = 80 ms.
  */
 #define USB_AUDIO_NUM_URBS 80
 
 /**
  * Max bytes per URB data buffer.
- * Worst case: 384kHz * 4 bytes * 2 channels / 8000 microframes * 8 packets
- *           = 384 * 8 = 3072 bytes per URB. Round up generously.
+ * Generously sized for both High-Speed (up to 768kHz 32-bit stereo) and
+ * Full-Speed (up to 192kHz 32-bit stereo × 4 packets = 6144 bytes).
  */
-#define USB_AUDIO_URB_BUFFER_SIZE 8192
+#define USB_AUDIO_URB_BUFFER_SIZE 16384
 
 /**
  * One slot in the pre-allocated URB ring buffer.
@@ -74,6 +73,12 @@ struct UsbAudioContext {
     int32_t bytesPerFrame;
     int32_t maxPacketSize;
 
+    /** Effective USB ISO packet rate (8000.0 for High-Speed UAC2, 1000.0 for Full-Speed UAC1). */
+    double packetsPerSecond;
+    bool isHighSpeed;
+    int packetsPerUrb;
+    int numActiveUrbs;
+
     std::atomic<bool> running;
     std::atomic<float> volume{0.0f};
     float currentVolume = 0.0f;
@@ -89,10 +94,10 @@ struct UsbAudioContext {
     /** Pre-allocated URB slots. Never freed during streaming. */
     UrbSlot ring[USB_AUDIO_NUM_URBS];
 
-    /** Index of next slot to fill and submit (wraps modulo NUM_URBS). */
+    /** Index of next slot to fill and submit (wraps modulo numActiveUrbs). */
     int submitIdx;
 
-    /** Index of next slot to reap (wraps modulo NUM_URBS). */
+    /** Index of next slot to reap (wraps modulo numActiveUrbs). */
     int reapIdx;
 
     /** Number of URBs currently submitted and not yet reaped. */
@@ -105,32 +110,23 @@ struct UsbAudioContext {
     double frameAccumulator;
 
     /**
-     * Frames per microframe, calibrated from the DAC's async feedback endpoint.
-     * More accurate than the nominal sampleRate/8000.0 calculation because it
-     * reflects the DAC's actual hardware clock frequency.
-     * E.g., nominal 44100Hz = 5.5125 fpmf, but DAC may report 5.5127 (44101.6Hz).
-     * Without calibration, the drift causes periodic pops as the DAC's internal
-     * buffer underflows or overflows.
+     * Frames per ISO packet (microframe on HS, frame on FS), calibrated from
+     * the DAC's async feedback endpoint when available.
      */
     double calibratedFpmf;
 
     /**
-     * Residual buffer for bytes that didn't align to a complete frame
+     * Residual buffer for bytes that didn't align to a complete URB
      * at the end of a write() call. Prepended to the next call's data
      * to avoid micro-discontinuities (pops) at buffer boundaries.
-     * Max size = bytesPerFrame - 1 (e.g., 7 bytes for 32-bit stereo).
      */
     uint8_t residualBuffer[USB_AUDIO_URB_BUFFER_SIZE];
     int residualBytes;
 
     // ── Continuous feedback ─────────────────────────────────────
     /**
-     * Dedicated URB for the async feedback endpoint. Submitted at start
-     * and continuously recycled during streaming. When the reap loop
-     * gets this URB instead of an audio URB, it updates calibratedFpmf
-     * and resubmits — tracking the DAC's actual clock in real-time.
-     * Effective polling interval is ~1 ms (the host controller schedules
-     * the feedback endpoint once per microframe).
+     * Dedicated URB for the async feedback endpoint.
+     * Supports both 4-byte Q16.16 (High-Speed UAC 2.0) and 3-byte Q10.14 (Full-Speed UAC 1.0).
      */
     struct usbdevfs_urb *feedbackUrb;
     uint8_t feedbackBuffer[4];
