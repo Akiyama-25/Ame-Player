@@ -1,6 +1,6 @@
 package com.decent.usbaudio
 
-import Akari.NCM.player.data.AppLogger
+import Akari.NCM.player.core.AppLogger
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -236,6 +236,16 @@ class UsbAudioDevice private constructor(private val context: Context) {
 
         val isUac2 = (playbackInterface.interfaceProtocol == 0x20) ||
             (controlInterface?.interfaceProtocol == 0x20)
+        val isUac3 = !isUac2 && ((playbackInterface.interfaceProtocol == 0x30) ||
+            (controlInterface?.interfaceProtocol == 0x30))
+        if (isUac3) {
+            Log.w(TAG, "Detected UAC 3.0 device '${device.productName}'; exclusive usbdevfs mode is not supported yet")
+            AppLogger.w(APP_LOG_TAG, "Detected UAC 3.0 device '${device.productName}', USB exclusive mode is not supported; falling back to system audio")
+            connection = conn
+            currentDevice = device
+            closeDevice()
+            return null
+        }
 
         val fd = conn.fileDescriptor
         connection = conn

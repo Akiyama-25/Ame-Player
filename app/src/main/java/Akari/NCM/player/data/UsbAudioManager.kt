@@ -16,6 +16,9 @@ import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -178,7 +181,15 @@ class UsbAudioManager @Inject constructor(
             }
             lastDetectedDeviceKey = currentDeviceKey
             val detectedUac = detectUacVersion(matchingUsbDevice, hasPerm)
-            val isClaimed = _isExclusiveModeEnabled.value && hasPerm
+            if (detectedUac == "UAC 3.0") {
+                if (_isExclusiveModeEnabled.value) {
+                    resetExclusiveSwitch("UAC 3.0 device connected ($currentDeviceKey)")
+                }
+                if (isInitialScan || isDeviceChangedOrNewlyAttached) {
+                    showUac3UnsupportedToast(matchingUsbDevice.productName ?: _connectedUsbDeviceName.value)
+                }
+            }
+            val isClaimed = _isExclusiveModeEnabled.value && hasPerm && detectedUac != "UAC 3.0"
 
             _uacVersion.value = detectedUac
             _usbDeviceDetails.value = UsbDeviceDetails(
@@ -324,7 +335,28 @@ class UsbAudioManager @Inject constructor(
         }
     }
 
+    private fun showUac3UnsupportedToast(deviceName: String?) {
+        val label = deviceName?.takeIf { it.isNotBlank() } ?: "USB 音频设备"
+        AppLogger.w(TAG, "UAC 3.0 device '$label' is not supported by USB exclusive mode; using standard system audio")
+        Handler(Looper.getMainLooper()).post {
+            runCatching {
+                Toast.makeText(
+                    context,
+                    "检测到 UAC 3.0 设备（$label），暂不支持 USB 独占模式，已使用系统通道",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
     fun setExclusiveModeEnabled(enabled: Boolean) {
+        if (enabled && _uacVersion.value == "UAC 3.0") {
+            ThemePrefs.usbExclusiveMode = false
+            _isExclusiveModeEnabled.value = false
+            awaitingPermissionFromUserToggle = false
+            showUac3UnsupportedToast(_connectedUsbDeviceName.value)
+            return
+        }
         ThemePrefs.usbExclusiveMode = enabled
         _isExclusiveModeEnabled.value = enabled
         val matchingUsb = findMatchingUsbDevice(_connectedUsbDevice.value)

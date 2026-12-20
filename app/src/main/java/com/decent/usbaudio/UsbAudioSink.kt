@@ -1,6 +1,6 @@
 package com.decent.usbaudio
 
-import Akari.NCM.player.data.AppLogger
+import Akari.NCM.player.core.AppLogger
 import android.content.Context
 import android.media.AudioDeviceInfo
 import android.media.AudioManager

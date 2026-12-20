@@ -3066,8 +3066,9 @@ private fun QuickFunctionsCards(
 
     // ── 3. 独占 USB 通道（二级菜单内联展开 + 重写说明）──
     val hasDevice = !usbDeviceName.isNullOrBlank()
+    val isUac3Unsupported = hasDevice && uacVersion == "UAC 3.0"
     val hasUsbPermission = usbDeviceDetails?.hasPermission == true
-    val isUsbExclusiveActive = isUsbExclusive && hasDevice && hasUsbPermission
+    val isUsbExclusiveActive = isUsbExclusive && hasDevice && hasUsbPermission && !isUac3Unsupported
     val isUsbPendingPermission = isUsbExclusive && hasDevice && !hasUsbPermission
     val isUsbExpanded = expandedSubMenu == QuickSubMenu.USB_EXCLUSIVE
     val usbChevronRotation by animateFloatAsState(
@@ -3097,6 +3098,21 @@ private fun QuickFunctionsCards(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("独占 USB 通道", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = cardText)
                         when {
+                            isUac3Unsupported -> {
+                                Spacer(Modifier.width(6.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = palette.secondaryButtonContainer
+                                ) {
+                                    Text(
+                                        "暂不支持",
+                                        fontSize = 10.sp,
+                                        color = palette.onSecondaryButton,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
                             isUsbExclusiveActive -> {
                                 Spacer(Modifier.width(6.dp))
                                 Surface(
@@ -3147,6 +3163,7 @@ private fun QuickFunctionsCards(
                     }
                     val uacTag = if (!uacVersion.isNullOrBlank() && uacVersion != "未连接") " ($uacVersion)" else ""
                     val subText = when {
+                        isUac3Unsupported -> "检测到 UAC 3.0 设备，暂不支持独占模式（已使用系统通道）"
                         isUsbExclusiveActive -> "已独占绑定: $usbDeviceName$uacTag"
                         isUsbPendingPermission -> "待授权: 请确认 USB 权限以启用独占 ($usbDeviceName$uacTag)"
                         isUsbExclusive -> "开关已开启 · 等待 USB DAC 声卡接入"
