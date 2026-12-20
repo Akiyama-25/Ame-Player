@@ -60,6 +60,7 @@ class UsbAudioSink(
     private var handleBufferCallCount: Long = 0
 
     private var usbStartMediaTimeUs: Long = 0L
+    private var usbStartFramesWritten: Long = 0L
     private var usbStartMediaTimeNeedsInit: Boolean = true
     private var handledEndOfStream: Boolean = false
     private var isPlaying: Boolean = false
@@ -174,8 +175,9 @@ class UsbAudioSink(
 
             if (usbStartMediaTimeNeedsInit) {
                 usbStartMediaTimeUs = maxOf(0L, presentationTimeUs)
+                usbStartFramesWritten = stream.framesWritten
                 usbStartMediaTimeNeedsInit = false
-                Log.i(TAG, "Captured usbStartMediaTimeUs=$usbStartMediaTimeUs")
+                Log.i(TAG, "Captured usbStartMediaTimeUs=$usbStartMediaTimeUs startFrames=$usbStartFramesWritten")
             }
 
             val thread = usbStreamingThread ?: return true
@@ -223,8 +225,9 @@ class UsbAudioSink(
             if (streamAlive) {
                 if (usbStartMediaTimeNeedsInit) return AudioSink.CURRENT_POSITION_NOT_SET
                 val frames = usbAudioStream?.framesWritten ?: 0L
+                val elapsedFrames = (frames - usbStartFramesWritten).coerceAtLeast(0L)
                 return if (currentSampleRate > 0) {
-                    usbStartMediaTimeUs + frames * C.MICROS_PER_SECOND / currentSampleRate
+                    usbStartMediaTimeUs + elapsedFrames * C.MICROS_PER_SECOND / currentSampleRate
                 } else AudioSink.CURRENT_POSITION_NOT_SET
             }
         }
@@ -282,15 +285,23 @@ class UsbAudioSink(
         }
     }
 
+    override fun handleDiscontinuity() {
+        super.handleDiscontinuity()
+        usbStartMediaTimeNeedsInit = true
+    }
+
     override fun flush() {
         super.flush()
         usbStreamingThread?.flush()
         usbAudioStream?.flush()
         usbStartMediaTimeNeedsInit = true
+        usbStartFramesWritten = 0L
         handledEndOfStream = false
     }
 
     override fun reset() {
+        usbStartMediaTimeNeedsInit = true
+        usbStartFramesWritten = 0L
         handledEndOfStream = false
         super.reset()
     }
@@ -469,6 +480,8 @@ class UsbAudioSink(
         }
 
         usbAudioStream = stream
+        usbStartMediaTimeNeedsInit = true
+        usbStartFramesWritten = 0L
         activeSampleRate = sampleRate
         activeChannelCount = channelCount
         activeEncoding = encoding
@@ -499,6 +512,8 @@ class UsbAudioSink(
 
         val stream = usbAudioStream
         usbAudioStream = null
+        usbStartMediaTimeNeedsInit = true
+        usbStartFramesWritten = 0L
         handledEndOfStream = false
         activeSampleRate = 0
         activeChannelCount = 0
