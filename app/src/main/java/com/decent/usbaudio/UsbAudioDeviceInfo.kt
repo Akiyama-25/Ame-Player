@@ -17,5 +17,8 @@ data class UsbAudioDeviceInfo(
     val altSettingCount: Int,
     val clockSourceId: Int,
     val bestAltSetting: Int,
-    val bestBitDepth: Int
+    val bestBitDepth: Int,
+    val isUac2: Boolean = true,
+    val endpointOutInterval: Int = 1,
+    val altFormats: List<UsbAltSettingFormat> = emptyList()
 )

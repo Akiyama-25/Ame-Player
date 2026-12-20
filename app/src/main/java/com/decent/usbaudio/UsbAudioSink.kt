@@ -1,5 +1,6 @@
 package com.decent.usbaudio
 
+import Akari.NCM.player.data.AppLogger
 import android.content.Context
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -16,13 +17,8 @@ import java.nio.ByteBuffer
 
 /**
  * ExoPlayer [AudioSink] wrapper that delivers direct bit-perfect PCM to a
- * USB Audio Class 2.0 DAC via Linux usbdevfs isochronous transfers, bypassing
- * the entire Android audio stack (AudioFlinger, AudioTrack, AAudio).
- *
- * Supports arbitrary sample rates up to 384 kHz, 768 kHz without Android AudioTrack limits.
- *
- * The delegate [DefaultAudioSink] is kept alive (muted) for ExoPlayer clock and
- * media session state synchronization.
+ * USB Audio Class (1.0 & 2.0) DAC via Linux usbdevfs isochronous transfers,
+ * bypassing the Android audio stack (AudioFlinger, AudioTrack, AAudio).
  */
 @OptIn(UnstableApi::class)
 class UsbAudioSink(
@@ -34,6 +30,7 @@ class UsbAudioSink(
 
     companion object {
         private const val TAG = "UsbAudioSink"
+        private const val APP_LOG_TAG = "[AME_USB_AUDIO]"
         private const val QUEUE_BACKPRESSURE_THRESHOLD = 16
     }
 
@@ -47,6 +44,7 @@ class UsbAudioSink(
     private var activeEncoding: Int = C.ENCODING_PCM_16BIT
     private var activeSampleRate: Int = 0
     private var activeChannelCount: Int = 0
+
     private fun readSystemVolumeRatio(): Float {
         return runCatching {
             val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -76,9 +74,11 @@ class UsbAudioSink(
             config.bitPerfectEnabled = enabled
             Log.i(TAG, "setBitPerfectEnabled: $enabled")
             if (enabled) {
-                if (config.forceRouteToSpeaker) forceMediaToSpeaker()
-                muteDelegateIfNeeded()
                 startUsbStreamIfReady()
+                if (usbAudioStream?.isAlive == true) {
+                    if (config.forceRouteToSpeaker) forceMediaToSpeaker()
+                    muteDelegateIfNeeded()
+                }
             } else {
                 releaseUsbStream()
                 unmuteDelegateIfNeeded()
@@ -88,14 +88,15 @@ class UsbAudioSink(
 
     fun onUsbPermissionGranted() {
         if (config.bitPerfectEnabled) {
-            if (config.forceRouteToSpeaker) forceMediaToSpeaker()
-            muteDelegateIfNeeded()
             startUsbStreamIfReady()
+            if (usbAudioStream?.isAlive == true) {
+                if (config.forceRouteToSpeaker) forceMediaToSpeaker()
+                muteDelegateIfNeeded()
+            }
         }
     }
 
     private fun startUsbStreamIfReady() {
-        // 若在播放进行中开启独占或刚刚获得 USB 权限，立即初始化并启动 USB 独占输出管道
         if ((activeSampleRate != currentSampleRate || usbAudioStream == null) && currentSampleRate > 0 && currentChannelCount > 0) {
             val device = usbAudioDevice.findUsbAudioDevice()
             if (device != null && usbAudioDevice.hasPermission(device)) {
@@ -131,22 +132,24 @@ class UsbAudioSink(
                     }
                 }
                 configureUsbBitPerfect(sr, ch, targetEncoding)
-                usbStartMediaTimeNeedsInit = true
-                if (config.forceRouteToSpeaker) forceMediaToSpeaker()
+                if (usbAudioStream?.isAlive == true) {
+                    usbStartMediaTimeNeedsInit = true
+                    if (config.forceRouteToSpeaker) forceMediaToSpeaker()
 
-                // Crucial: Android AudioTrack hard-limits SAMPLE_RATE_HZ_MAX = 192000.
-                // The delegate is muted and only used for ExoPlayer timeline tracking.
-                // We clamp the delegate's format to <= 192000 so DefaultAudioSink.configure
-                // never throws IllegalStateException on 384kHz / DXD files.
-                val safeDelegateFormat = if (inputFormat.sampleRate > 192000) {
-                    inputFormat.buildUpon().setSampleRate(192000).build()
+                    val safeDelegateFormat = if (inputFormat.sampleRate > 192000) {
+                        inputFormat.buildUpon().setSampleRate(192000).build()
+                    } else {
+                        inputFormat
+                    }
+                    super.configure(safeDelegateFormat, specifiedBufferSize, outputChannels)
+                    muteDelegateIfNeeded()
+                    Log.i(TAG, "Delegate configured for timeline clock (muted, routed to speaker)")
+                    return
                 } else {
-                    inputFormat
+                    AppLogger.w(APP_LOG_TAG, "USB exclusive stream failed to activate in configure(), falling back to standard AudioTrack")
+                    clearForcedRouting()
+                    unmuteDelegateIfNeeded()
                 }
-                super.configure(safeDelegateFormat, specifiedBufferSize, outputChannels)
-                muteDelegateIfNeeded()
-                Log.i(TAG, "Delegate configured for timeline clock (muted, routed to speaker)")
-                return
             } else if (device != null) {
                 Log.w(TAG, "USB DAC found but permission not yet granted")
             }
@@ -263,7 +266,6 @@ class UsbAudioSink(
         val clamped = volume.coerceIn(0f, 1f)
         standardVolume = clamped
         if (config.bitPerfectEnabled && usbAudioStream?.isAlive == true) {
-            // 拦截 ExoPlayer / MediaCodecAudioRenderer 的异步回写，防止覆盖 USB 独占增益与流音量
             muteDelegateIfNeeded()
             return
         }
@@ -314,7 +316,8 @@ class UsbAudioSink(
 
     private fun configureUsbBitPerfect(sampleRate: Int, channelCount: Int, encoding: Int) {
         if (sampleRate == activeSampleRate && channelCount == activeChannelCount
-            && encoding == activeEncoding && usbAudioStream?.isAlive == true) {
+            && encoding == activeEncoding && usbAudioStream?.isAlive == true
+        ) {
             Log.d(TAG, "USB stream cached for rate=$sampleRate ch=$channelCount bits=$encoding — reusing")
             return
         }
@@ -330,29 +333,55 @@ class UsbAudioSink(
             return
         }
 
-        val bitDepth = deviceInfo.bestBitDepth
-        val altSetting = deviceInfo.bestAltSetting
-        Log.i(TAG, "Bit-perfect: alt=$altSetting usb=${bitDepth}bit clockSource=0x${deviceInfo.clockSourceId.toString(16)} targetRate=$sampleRate")
+        // Select best alt setting for this specific sample rate & channel count
+        val selectedFormat = UsbAudioDescriptorParser.selectBestAltSetting(
+            deviceInfo.altFormats,
+            preferredSampleRate = sampleRate,
+            preferredChannels = channelCount
+        )
+        val altSetting = selectedFormat?.altSetting ?: deviceInfo.bestAltSetting
+        val bitDepth = selectedFormat?.wireBitDepth ?: deviceInfo.bestBitDepth
+        val altEp = usbAudioDevice.getAltEndpointInfo(altSetting)
+        val epOut = altEp?.endpointOutAddress ?: deviceInfo.endpointOutAddress
+        val epFb = altEp?.endpointFeedbackAddress ?: deviceInfo.endpointFeedbackAddress
+        val maxPkt = altEp?.maxPacketSize ?: deviceInfo.maxPacketSize
+        val epInterval = altEp?.interval ?: deviceInfo.endpointOutInterval
+        val bytesPerFrame = (bitDepth / 8) * channelCount
+        val packetsPerSecond = UsbAudioDescriptorParser.computePacketsPerSecond(
+            isUac2 = deviceInfo.isUac2,
+            bInterval = epInterval,
+            sampleRate = sampleRate,
+            bytesPerFrame = bytesPerFrame,
+            maxPacketSize = maxPkt
+        )
+
+        val uacLabel = if (deviceInfo.isUac2) "UAC 2.0" else "UAC 1.0"
+        Log.i(
+            TAG,
+            "Bit-perfect ($uacLabel): alt=$altSetting usb=${bitDepth}bit epOut=0x${epOut.toString(16)} " +
+                "epFb=0x${epFb.toString(16)} maxPkt=$maxPkt interval=$epInterval pps=$packetsPerSecond targetRate=$sampleRate"
+        )
 
         var stream = UsbAudioStream(
             fd = deviceInfo.fd,
             interfaceId = deviceInfo.interfaceId,
-            endpointOut = deviceInfo.endpointOutAddress,
-            endpointFeedback = deviceInfo.endpointFeedbackAddress,
+            endpointOut = epOut,
+            endpointFeedback = epFb,
             sampleRate = sampleRate,
             channelCount = channelCount,
             bitDepth = bitDepth,
-            maxPacketSize = deviceInfo.maxPacketSize
+            maxPacketSize = maxPkt,
+            packetsPerSecond = packetsPerSecond
         )
 
         if (!stream.isReady) {
             Log.e(TAG, "USB stream creation failed")
+            AppLogger.e(APP_LOG_TAG, "UsbAudioStream native creation failed for '${deviceInfo.deviceName}'")
             stream.release()
             return
         }
 
-        // ─── UAC2 xHCI-verified rate transition sequence ───
-        // 1. setAlt(0) → FREE old ISO rings, idle interface
+        // Step 1: setAlt(0) -> idle interface & free old ISO rings
         if (!usbAudioDevice.setAltSetting(0)) {
             Log.w(TAG, "setAlt(0) failed — stale fd, reopening device...")
             usbAudioDevice.closeDevice()
@@ -362,15 +391,28 @@ class UsbAudioSink(
                 Log.e(TAG, "Failed to reopen USB device")
                 return
             }
+            val reopenedEp = usbAudioDevice.getAltEndpointInfo(altSetting)
+            val rEpOut = reopenedEp?.endpointOutAddress ?: deviceInfo.endpointOutAddress
+            val rEpFb = reopenedEp?.endpointFeedbackAddress ?: deviceInfo.endpointFeedbackAddress
+            val rMaxPkt = reopenedEp?.maxPacketSize ?: deviceInfo.maxPacketSize
+            val rInterval = reopenedEp?.interval ?: deviceInfo.endpointOutInterval
+            val rPps = UsbAudioDescriptorParser.computePacketsPerSecond(
+                isUac2 = deviceInfo.isUac2,
+                bInterval = rInterval,
+                sampleRate = sampleRate,
+                bytesPerFrame = bytesPerFrame,
+                maxPacketSize = rMaxPkt
+            )
             stream = UsbAudioStream(
                 fd = deviceInfo.fd,
                 interfaceId = deviceInfo.interfaceId,
-                endpointOut = deviceInfo.endpointOutAddress,
-                endpointFeedback = deviceInfo.endpointFeedbackAddress,
+                endpointOut = rEpOut,
+                endpointFeedback = rEpFb,
                 sampleRate = sampleRate,
                 channelCount = channelCount,
                 bitDepth = bitDepth,
-                maxPacketSize = deviceInfo.maxPacketSize
+                maxPacketSize = rMaxPkt,
+                packetsPerSecond = rPps
             )
             if (!stream.isReady) {
                 Log.e(TAG, "USB stream recreation failed after reopen")
@@ -379,32 +421,49 @@ class UsbAudioSink(
             }
             usbAudioDevice.setAltSetting(0)
         }
-        Log.i(TAG, "Step 1: setAlt(0) — old ISO ring freed")
 
-        // 2. SET_CUR → write new sample rate on the clock source while in alt=0
-        val rateOk = usbAudioDevice.setSampleRate(sampleRate)
-        val verifiedRate = usbAudioDevice.readSampleRate()
-        val clockValid = usbAudioDevice.readClockValid()
-        Log.i(TAG, "Step 2: setSampleRate($sampleRate Hz): success=$rateOk, verifiedRate=$verifiedRate Hz, CLOCK_VALID=$clockValid")
+        val altResult: Boolean
+        val rateOk: Boolean
+        val verifiedRate: Int
+        val clockValid: Boolean
 
-        // 3. wait 20ms for hardware PLL lock
-        Thread.sleep(20)
+        if (deviceInfo.isUac2) {
+            // UAC 2.0 sequence: setAlt(0) -> SET_CUR clock -> wait 20ms -> setAlt(N) -> wait 30ms
+            rateOk = usbAudioDevice.setSampleRate(sampleRate, epOut)
+            verifiedRate = usbAudioDevice.readSampleRate(epOut)
+            clockValid = usbAudioDevice.readClockValid()
+            Thread.sleep(20)
+            altResult = usbAudioDevice.setAltSetting(altSetting)
+            Thread.sleep(30)
+        } else {
+            // UAC 1.0 sequence: setAlt(N) FIRST so ISO OUT endpoint is active -> SET_CUR on endpoint -> wait 30ms
+            altResult = usbAudioDevice.setAltSetting(altSetting)
+            Thread.sleep(20)
+            rateOk = usbAudioDevice.setSampleRate(sampleRate, epOut)
+            verifiedRate = usbAudioDevice.readSampleRate(epOut)
+            clockValid = true
+            Thread.sleep(30)
+        }
 
-        // 4. setAlt(altSetting) → ALLOC new ISO rings with target format on the newly locked clock
-        val altResult = usbAudioDevice.setAltSetting(altSetting)
-        Log.i(TAG, "Step 4: setAlt($altSetting): $altResult — new ISO ring allocated")
+        Log.i(
+            TAG,
+            "Configured ($uacLabel): setAlt($altSetting)=$altResult, setSampleRate($sampleRate)=$rateOk, " +
+                "verifiedRate=$verifiedRate, clockValid=$clockValid"
+        )
 
-        // 5. wait 30ms for endpoint stabilization
-        Thread.sleep(30)
+        if (!altResult) {
+            AppLogger.e(APP_LOG_TAG, "setAltSetting($altSetting) failed on '${deviceInfo.deviceName}' ($uacLabel)")
+            stream.release()
+            return
+        }
 
-        // 6. enforce speaker-muted delegate and set initial software volume BEFORE starting native stream
         if (config.forceRouteToSpeaker) forceMediaToSpeaker()
         muteDelegateIfNeeded()
         stream.setVolume(exclusiveVolume)
 
-        // 7. start stream with initial volume already latched cleanly
         if (!stream.start()) {
             Log.e(TAG, "USB stream start failed")
+            AppLogger.e(APP_LOG_TAG, "UsbAudioStream.start() failed for '${deviceInfo.deviceName}' ($uacLabel)")
             stream.release()
             return
         }
@@ -420,7 +479,18 @@ class UsbAudioSink(
         usbStreamingThread?.stop()
         usbStreamingThread = UsbStreamingThread(stream).also { it.start() }
 
-        Log.i(TAG, "USB bit-perfect stream ACTIVE: rate=$sampleRate ch=$channelCount bits=$bitDepth vol=$exclusiveVolume device=${deviceInfo.deviceName}")
+        Log.i(
+            TAG,
+            "USB bit-perfect stream ACTIVE ($uacLabel): rate=$sampleRate ch=$channelCount bits=$bitDepth " +
+                "pps=$packetsPerSecond vol=$exclusiveVolume device=${deviceInfo.deviceName}"
+        )
+        AppLogger.i(
+            APP_LOG_TAG,
+            "USB Exclusive Stream ACTIVE ($uacLabel): device='${deviceInfo.deviceName}', " +
+                "rate=${sampleRate}Hz (setOk=$rateOk, verified=${verifiedRate}Hz), ch=$channelCount, " +
+                "wireBits=${bitDepth}bit, alt=$altSetting, epOut=0x${epOut.toString(16)}, " +
+                "maxPkt=$maxPkt, pps=$packetsPerSecond"
+        )
     }
 
     private fun releaseUsbStream() {
