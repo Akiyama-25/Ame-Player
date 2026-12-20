@@ -379,6 +379,12 @@ class QueueQuickFunctionsAndUsbStateUiTest {
         composeTestRule.onNodeWithTag("quick_functions_sheet", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithTag("quick_submenu_usb_exclusive", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("switch_usb_exclusive", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("quick_usb_pre_attenuation", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("switch_usb_pre_attenuation", useUnmergedTree = true).performScrollTo().performClick()
+        composeTestRule.mainClock.advanceTimeBy(300)
+        composeTestRule.waitForIdle()
+        assertTrue(ThemePrefs.usbPreAttenuationEnabled)
+        composeTestRule.onNodeWithTag("slider_usb_pre_attenuation", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
 
         // 4. 点击「添加到歌单」：二级菜单内联展开，支持直接新建歌单并添加歌曲，抽屉仍保持打开
         composeTestRule.onNodeWithTag("quick_card_add_to_playlist").performScrollTo().performClick()

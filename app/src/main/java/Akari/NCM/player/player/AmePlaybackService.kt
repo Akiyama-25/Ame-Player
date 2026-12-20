@@ -23,6 +23,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.MediaStyleNotificationHelper
 import coil.imageLoader
 import coil.request.ImageRequest
 import coil.size.Size
@@ -162,14 +163,17 @@ class AmePlaybackService : MediaSessionService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
-        val shouldPromote = intent?.action == ACTION_START_FOREGROUND_PLAYBACK ||
-            playerEngine.player.playWhenReady
-        if (shouldPromote) {
-            ensureImmediateForeground()
+        val isForegroundRequest = intent?.action == ACTION_START_FOREGROUND_PLAYBACK
+        if (isForegroundRequest) {
+            // 通过 MediaSessionService 原生 MediaStyle 通知晋升前台服务，
+            // 严禁使用普通 NotificationCompat 覆盖 NOTIFICATION_ID，避免踢出系统媒体播放控件。
+            mediaSession?.let { session ->
+                onUpdateNotification(session, /* startInForegroundRequired = */ true)
+            }
         }
         AppLogger.i(
             "[AME_SERVICE]",
-            "onStartCommand action=${intent?.action}, shouldPromote=$shouldPromote, mediaCount=${playerEngine.player.mediaItemCount}"
+            "onStartCommand action=${intent?.action}, fgRequest=$isForegroundRequest, mediaCount=${playerEngine.player.mediaItemCount}"
         )
         return START_STICKY
     }
@@ -188,10 +192,13 @@ class AmePlaybackService : MediaSessionService() {
             super.onUpdateNotification(session, requireForeground)
         }.onFailure { e ->
             AppLogger.w("[AME_SERVICE]", "onUpdateNotification failed: ${e.message}", e)
+            if (requireForeground) {
+                ensureFallbackMediaStyleForeground(session)
+            }
         }
     }
 
-    private fun ensureImmediateForeground() {
+    private fun ensureFallbackMediaStyleForeground(session: MediaSession) {
         runCatching {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             if (nm.getNotificationChannel(CHANNEL_ID) == null) {
@@ -219,6 +226,7 @@ class AmePlaybackService : MediaSessionService() {
                 .setContentTitle(current?.title?.ifBlank { "Ame Player" } ?: "Ame Player")
                 .setContentText(current?.artist?.ifBlank { "正在播放" } ?: "正在播放")
                 .setContentIntent(contentIntent)
+                .setStyle(MediaStyleNotificationHelper.MediaStyle(session))
                 .setOngoing(true)
                 .setSilent(true)
                 .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
@@ -232,7 +240,7 @@ class AmePlaybackService : MediaSessionService() {
             }
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
         }.onFailure { e ->
-            AppLogger.w("[AME_SERVICE]", "ensureImmediateForeground failed: ${e.message}", e)
+            AppLogger.w("[AME_SERVICE]", "ensureFallbackMediaStyleForeground failed: ${e.message}", e)
         }
     }
 

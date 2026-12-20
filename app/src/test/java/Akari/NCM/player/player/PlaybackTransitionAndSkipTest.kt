@@ -279,4 +279,37 @@ class PlaybackTransitionAndSkipTest {
         ThemePrefs.usbPreAttenuationEnabled = false
         assertEquals(0.0f, ThemePrefs.resolveUsbPreAttenuationDb(dawnPro, dawnPro.productName), 0.01f)
     }
+
+    @Test
+    fun usbExclusiveEffectiveVolume_compensatesNativeQuadraticCurveForExactDbAttenuation() {
+        val noAtten = playerEngine.computeExclusiveEffectiveVolume(
+            systemVolRatio = 1.0f,
+            appVol = 1.0f,
+            usbPreLinearGain = 1.0f,
+            fadeMultiplier = 1.0f
+        )
+        assertEquals(1.0f, noAtten, 0.0001f)
+
+        // -12 dB -> linear gain = 10^(-12/20) ≈ 0.2512
+        // Native UsbAudioStream applies applied = v * v, so v^2 must equal linearGain
+        val gainMinus12Db = Math.pow(10.0, -12.0 / 20.0).toFloat()
+        val vMinus12 = playerEngine.computeExclusiveEffectiveVolume(
+            systemVolRatio = 1.0f,
+            appVol = 1.0f,
+            usbPreLinearGain = gainMinus12Db,
+            fadeMultiplier = 1.0f
+        )
+        assertEquals(gainMinus12Db, vMinus12 * vMinus12, 0.001f)
+
+        // -24 dB -> linear gain = 10^(-24/20) ≈ 0.0631
+        val gainMinus24Db = Math.pow(10.0, -24.0 / 20.0).toFloat()
+        val vMinus24 = playerEngine.computeExclusiveEffectiveVolume(
+            systemVolRatio = 0.5f,
+            appVol = 1.0f,
+            usbPreLinearGain = gainMinus24Db,
+            fadeMultiplier = 1.0f
+        )
+        // With systemVolRatio = 0.5, base quadratic applied = 0.25, attenuated = 0.25 * gainMinus24Db
+        assertEquals(0.25f * gainMinus24Db, vMinus24 * vMinus24, 0.001f)
+    }
 }

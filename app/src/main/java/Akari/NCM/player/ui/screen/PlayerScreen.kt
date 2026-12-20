@@ -23,6 +23,7 @@ import Akari.NCM.player.data.LyricResult
 import Akari.NCM.player.data.LyricsManager
 import Akari.NCM.player.data.PlaylistManager
 import Akari.NCM.player.data.ThemePrefs
+import Akari.NCM.player.data.UsbAttenuationMatchMode
 import Akari.NCM.player.data.UserSessionManager
 import android.widget.Toast
 import Akari.NCM.player.ui.component.AdaptiveButtonGroup
@@ -72,6 +73,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -3490,6 +3492,198 @@ private fun UsbExclusiveSubMenuContent(
                         Icon(Icons.Rounded.Usb, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("申请 USB 硬件权限", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+
+        // ── USB 独立音量衰减（对 USB 独占与标准模式均生效）──
+        val usbPreAttenuationEnabled by ThemePrefs.usbPreAttenuationEnabledFlow.collectAsState()
+        val usbAttenuationMatchMode by ThemePrefs.usbAttenuationMatchModeFlow.collectAsState()
+        val usbDefaultAttenuationDb by ThemePrefs.usbDefaultAttenuationDbFlow.collectAsState()
+        val usbDeviceAttenuationMap by ThemePrefs.usbDeviceAttenuationMapFlow.collectAsState()
+        val currentUsbName = deviceDetails?.productName?.takeIf { it.isNotBlank() }
+            ?: usbDeviceName?.takeIf { it.isNotBlank() }
+        val activeDeviceKey = ThemePrefs.activeUsbDeviceKey(deviceDetails, currentUsbName)
+        val activeDb = when (usbAttenuationMatchMode) {
+            UsbAttenuationMatchMode.GLOBAL -> usbDefaultAttenuationDb
+            else -> activeDeviceKey?.let { usbDeviceAttenuationMap[it] } ?: usbDefaultAttenuationDb
+        }
+        val sliderTargetLabel = when {
+            usbAttenuationMatchMode == UsbAttenuationMatchMode.GLOBAL ->
+                "全局默认衰减"
+            activeDeviceKey != null -> {
+                val uidSuffix = deviceDetails
+                    ?.takeIf { it.vendorId != 0 || it.productId != 0 }
+                    ?.let { " (${it.formattedVidPid})" }
+                    .orEmpty()
+                "当前设备: ${currentUsbName ?: activeDeviceKey}$uidSuffix"
+            }
+            else -> "未连接 USB 设备（调整默认回退衰减）"
+        }
+
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = palette.secondaryButtonContainer.copy(alpha = 0.45f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("quick_usb_pre_attenuation")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { ThemePrefs.usbPreAttenuationEnabled = !usbPreAttenuationEnabled },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "USB 独立音量衰减",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = cardText
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = if (usbPreAttenuationEnabled) {
+                                "已开启 · ${usbAttenuationMatchMode.label} (${String.format("%.1f dB", activeDb)})，USB 独占与标准模式均生效"
+                            } else {
+                                "已关闭 · 按原始电平输出，避免高推力 USB 小尾巴低音量档位偏大"
+                            },
+                            fontSize = 12.sp,
+                            color = cardSubText
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Switch(
+                        checked = usbPreAttenuationEnabled,
+                        onCheckedChange = { ThemePrefs.usbPreAttenuationEnabled = it },
+                        colors = playerSwitchColors(palette),
+                        modifier = Modifier.testTag("switch_usb_pre_attenuation")
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = usbPreAttenuationEnabled,
+                    enter = expandVertically(tween(200)) + fadeIn(tween(180)),
+                    exit = shrinkVertically(tween(180)) + fadeOut(tween(140))
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        HorizontalDivider(color = cardSubText.copy(alpha = 0.18f))
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            UsbAttenuationMatchMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = usbAttenuationMatchMode == mode,
+                                    onClick = { ThemePrefs.usbAttenuationMatchMode = mode },
+                                    label = {
+                                        Text(
+                                            text = mode.label,
+                                            fontSize = 12.sp
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = palette.primaryButtonContainer,
+                                        selectedLabelColor = palette.onPrimaryButton,
+                                        labelColor = cardText
+                                    )
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = sliderTargetLabel,
+                                fontSize = 12.sp,
+                                color = cardSubText,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = String.format("%.1f dB", activeDb),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.playedLyricColor,
+                                modifier = Modifier.testTag("text_usb_attenuation_db")
+                            )
+                        }
+
+                        Slider(
+                            value = activeDb,
+                            onValueChange = { raw ->
+                                val snapped = (kotlin.math.round(raw * 2f) / 2f)
+                                    .coerceIn(ThemePrefs.USB_ATTENUATION_DB_MIN, ThemePrefs.USB_ATTENUATION_DB_MAX)
+                                if (usbAttenuationMatchMode != UsbAttenuationMatchMode.GLOBAL && activeDeviceKey != null) {
+                                    ThemePrefs.setUsbDeviceAttenuationDb(activeDeviceKey, snapped)
+                                } else {
+                                    ThemePrefs.usbDefaultAttenuationDb = snapped
+                                }
+                            },
+                            valueRange = ThemePrefs.USB_ATTENUATION_DB_MIN..ThemePrefs.USB_ATTENUATION_DB_MAX,
+                            steps = 47,
+                            colors = SliderDefaults.colors(
+                                thumbColor = palette.primaryButtonContainer,
+                                activeTrackColor = palette.primaryButtonContainer,
+                                inactiveTrackColor = cardSubText.copy(alpha = 0.25f)
+                            ),
+                            modifier = Modifier.testTag("slider_usb_pre_attenuation")
+                        )
+
+                        if (usbAttenuationMatchMode != UsbAttenuationMatchMode.GLOBAL && usbDeviceAttenuationMap.isNotEmpty()) {
+                            Text(
+                                text = "已保存的 USB 设备衰减配置",
+                                fontSize = 11.sp,
+                                color = cardSubText
+                            )
+                            usbDeviceAttenuationMap.entries.forEach { (key, db) ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = key,
+                                        fontSize = 12.sp,
+                                        color = cardText,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = String.format("%.1f dB", db),
+                                        fontSize = 12.sp,
+                                        color = palette.playedLyricColor
+                                    )
+                                    TextButton(
+                                        onClick = { ThemePrefs.removeUsbDeviceAttenuation(key) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                    ) {
+                                        Text("移除", fontSize = 11.sp, color = cardSubText)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
