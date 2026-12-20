@@ -52,6 +52,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -1973,6 +1975,30 @@ private fun PlaylistsView(
         }
     }
 
+    // 歌单栏与管理模式切换过渡动画（500ms 平滑缓出曲线）
+    val playlistTransitionDurationMs = 500
+    val playlistSmoothEasing = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+    var previousCategoryIndex by remember {
+        mutableIntStateOf(PlaylistCategory.entries.indexOf(selectedCategory).coerceAtLeast(0))
+    }
+    val categorySlideProgress = remember { Animatable(0f) }
+
+    LaunchedEffect(selectedCategory) {
+        val targetIdx = PlaylistCategory.entries.indexOf(selectedCategory).coerceAtLeast(0)
+        if (targetIdx != previousCategoryIndex) {
+            val direction = if (targetIdx > previousCategoryIndex) 1f else -1f
+            previousCategoryIndex = targetIdx
+            categorySlideProgress.snapTo(direction)
+            categorySlideProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(
+                    durationMillis = playlistTransitionDurationMs,
+                    easing = playlistSmoothEasing
+                )
+            )
+        }
+    }
+
     // 歌单管理与多选状态（独立于已选数量，避免进入管理模式时强制勾选第一个歌单）
     var isPlaylistManageMode by remember { mutableStateOf(false) }
     var selectedPlaylistIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -2153,7 +2179,32 @@ private fun PlaylistsView(
 
             // ── 歌单列上方栏（将新建歌单与同步云端歌单移动至此，紧邻右侧管理区） ──
             item(key = "my_playlists_section_header") {
-                if (isPlaylistManageMode) {
+                AnimatedContent(
+                    targetState = isPlaylistManageMode,
+                    transitionSpec = {
+                        val enterOffset = if (targetState) { fullWidth: Int -> fullWidth / 4 } else { fullWidth: Int -> -fullWidth / 4 }
+                        val exitOffset = if (targetState) { fullWidth: Int -> -fullWidth / 4 } else { fullWidth: Int -> fullWidth / 4 }
+                        (slideInHorizontally(
+                            animationSpec = tween(playlistTransitionDurationMs, easing = playlistSmoothEasing),
+                            initialOffsetX = enterOffset
+                        ) + fadeIn(
+                            animationSpec = tween(playlistTransitionDurationMs, easing = playlistSmoothEasing)
+                        )).togetherWith(
+                            slideOutHorizontally(
+                                animationSpec = tween(playlistTransitionDurationMs, easing = playlistSmoothEasing),
+                                targetOffsetX = exitOffset
+                            ) + fadeOut(
+                                animationSpec = tween(playlistTransitionDurationMs, easing = playlistSmoothEasing)
+                            )
+                        ).using(
+                            SizeTransform(clip = false) { _, _ ->
+                                tween(playlistTransitionDurationMs, easing = playlistSmoothEasing)
+                            }
+                        )
+                    },
+                    label = "PlaylistManageHeaderTransition"
+                ) { inManageMode ->
+                if (inManageMode) {
                     val allSelected = workingOrder.isNotEmpty() && selectedPlaylistIds.size == workingOrder.size
                     Surface(
                         shape = RoundedCornerShape(16.dp),
@@ -2303,6 +2354,7 @@ private fun PlaylistsView(
                         }
                     }
                 }
+                }
             }
 
             // ── 歌单分类切换栏（位于“歌单”交互按钮栏下方、歌单列表上方） ──
@@ -2315,46 +2367,73 @@ private fun PlaylistsView(
                         .padding(top = 4.dp, bottom = 8.dp)
                         .testTag("playlist_category_switch_bar")
                 ) {
-                    Row(
+                    val categories = PlaylistCategory.entries
+                    val selectedIndex = categories.indexOf(selectedCategory).coerceAtLeast(0)
+                    val tabSpacing = 4.dp
+                    val tabHeight = 36.dp
+                    BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(4.dp)
                     ) {
-                        PlaylistCategory.entries.forEach { category ->
-                            val isSelected = selectedCategory == category
-                            Surface(
-                                onClick = {
-                                    if (selectedCategory != category) {
-                                        selectedCategory = category
-                                        selectedPlaylistIds = emptySet()
-                                    }
-                                },
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (isSelected) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    Color.Transparent
-                                },
-                                contentColor = if (isSelected) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("playlist_category_tab_${category.name}")
-                            ) {
+                        val tabWidth = ((maxWidth - tabSpacing * (categories.size - 1)) / categories.size)
+                            .coerceAtLeast(0.dp)
+                        val indicatorOffsetX by animateDpAsState(
+                            targetValue = (tabWidth + tabSpacing) * selectedIndex,
+                            animationSpec = tween(
+                                durationMillis = playlistTransitionDurationMs,
+                                easing = playlistSmoothEasing
+                            ),
+                            label = "PlaylistCategoryIndicatorOffset"
+                        )
+
+                        // 平滑滑动的选中胶囊背景指示器
+                        Box(
+                            modifier = Modifier
+                                .offset(x = indicatorOffsetX)
+                                .width(tabWidth)
+                                .height(tabHeight)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.primaryContainer)
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(tabSpacing),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            categories.forEach { category ->
+                                val isSelected = selectedCategory == category
+                                val labelColor by animateColorAsState(
+                                    targetValue = if (isSelected) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    animationSpec = tween(
+                                        durationMillis = playlistTransitionDurationMs,
+                                        easing = playlistSmoothEasing
+                                    ),
+                                    label = "PlaylistCategoryLabelColor_${category.name}"
+                                )
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 8.dp),
+                                        .weight(1f)
+                                        .height(tabHeight)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            if (selectedCategory != category) {
+                                                selectedCategory = category
+                                                selectedPlaylistIds = emptySet()
+                                            }
+                                        }
+                                        .testTag("playlist_category_tab_${category.name}"),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = category.displayLabel,
                                         style = MaterialTheme.typography.labelLarge,
+                                        color = labelColor,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                         maxLines = 1
                                     )
@@ -2376,7 +2455,12 @@ private fun PlaylistsView(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 64.dp),
+                            .padding(vertical = 64.dp)
+                            .graphicsLayer {
+                                val progress = categorySlideProgress.value
+                                translationX = progress * 56.dp.toPx()
+                                alpha = (1f - kotlin.math.abs(progress) * 0.65f).coerceIn(0f, 1f)
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -2404,7 +2488,10 @@ private fun PlaylistsView(
                             .padding(vertical = 6.dp)
                             .zIndex(if (isDraggingThis) 10f else 0f)
                             .graphicsLayer {
+                                val slideProgress = categorySlideProgress.value
+                                translationX = if (isDraggingThis) 0f else slideProgress * 56.dp.toPx()
                                 translationY = if (isDraggingThis) dragOffsetY else 0f
+                                alpha = if (isDraggingThis) 1f else (1f - kotlin.math.abs(slideProgress) * 0.65f).coerceIn(0f, 1f)
                                 scaleX = scale
                                 scaleY = scale
                             }
@@ -2492,11 +2579,15 @@ private fun PlaylistsView(
                             else -> null
                         },
                         colors = CardDefaults.cardColors(
-                            containerColor = when {
-                                isDraggingThis -> MaterialTheme.colorScheme.surfaceContainerHighest
-                                isSelectedThis -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.62f)
-                                else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                            },
+                            containerColor = animateColorAsState(
+                                targetValue = when {
+                                    isDraggingThis -> MaterialTheme.colorScheme.surfaceContainerHighest
+                                    isSelectedThis -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.62f)
+                                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                },
+                                animationSpec = tween(playlistTransitionDurationMs, easing = playlistSmoothEasing),
+                                label = "PlaylistCardColor_${playlist.id}"
+                            ).value,
                             contentColor = MaterialTheme.colorScheme.onSurface
                         )
                     ) {
@@ -2534,7 +2625,13 @@ private fun PlaylistsView(
                                     )
                                 }
 
-                                if (isSelectedThis) {
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = isSelectedThis,
+                                    enter = fadeIn(tween(playlistTransitionDurationMs, easing = playlistSmoothEasing)) +
+                                        scaleIn(tween(playlistTransitionDurationMs, easing = playlistSmoothEasing), initialScale = 0.72f),
+                                    exit = fadeOut(tween(playlistTransitionDurationMs, easing = playlistSmoothEasing)) +
+                                        scaleOut(tween(playlistTransitionDurationMs, easing = playlistSmoothEasing), targetScale = 0.72f)
+                                ) {
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
@@ -2553,7 +2650,16 @@ private fun PlaylistsView(
 
                             Spacer(modifier = Modifier.width(14.dp))
 
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .animateContentSize(
+                                        animationSpec = tween(
+                                            durationMillis = playlistTransitionDurationMs,
+                                            easing = playlistSmoothEasing
+                                        )
+                                    )
+                            ) {
                                 Text(
                                     playlist.name,
                                     style = MaterialTheme.typography.titleMedium,
@@ -2602,35 +2708,63 @@ private fun PlaylistsView(
                                 }
                             }
 
-                            if (!isPlaylistManageMode) {
-                                val canResync = playlist.ncmPlaylistId == PlaylistManager.LOCAL_FOLDER_PLAYLIST_ID ||
-                                    ((playlist.isCloudPlaylist || playlist.isCloudAlbum) && hasApi && isLoggedIn)
-                                if (canResync) {
-                                    IconButton(onClick = { onReSyncPlaylist(playlist) }) {
-                                        Icon(
-                                            Icons.Rounded.Sync,
-                                            contentDescription = "重新同步",
-                                            tint = MaterialTheme.colorScheme.primary
+                            AnimatedContent(
+                                targetState = isPlaylistManageMode,
+                                transitionSpec = {
+                                    val enterX = if (targetState) { w: Int -> w / 2 } else { w: Int -> -w / 2 }
+                                    val exitX = if (targetState) { w: Int -> -w / 2 } else { w: Int -> w / 2 }
+                                    (slideInHorizontally(
+                                        animationSpec = tween(playlistTransitionDurationMs, easing = playlistSmoothEasing),
+                                        initialOffsetX = enterX
+                                    ) + fadeIn(
+                                        animationSpec = tween(playlistTransitionDurationMs, easing = playlistSmoothEasing)
+                                    )).togetherWith(
+                                        slideOutHorizontally(
+                                            animationSpec = tween(playlistTransitionDurationMs, easing = playlistSmoothEasing),
+                                            targetOffsetX = exitX
+                                        ) + fadeOut(
+                                            animationSpec = tween(playlistTransitionDurationMs, easing = playlistSmoothEasing)
                                         )
-                                    }
-                                }
-                            } else {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    IconButton(
-                                        onClick = { playlistPendingDelete = playlist },
-                                        modifier = Modifier.testTag("btn_delete_playlist_${playlist.id}")
-                                    ) {
-                                        Icon(
-                                            Icons.Rounded.DeleteOutline,
-                                            contentDescription = "删除歌单",
-                                            tint = MaterialTheme.colorScheme.error.copy(alpha = 0.8f)
-                                        )
-                                    }
-                                    Checkbox(
-                                        checked = isSelectedThis,
-                                        onCheckedChange = { togglePlaylistSelect(playlist.id) },
-                                        modifier = Modifier.testTag("checkbox_select_playlist_${playlist.id}")
+                                    ).using(
+                                        SizeTransform(clip = false) { _, _ ->
+                                            tween(playlistTransitionDurationMs, easing = playlistSmoothEasing)
+                                        }
                                     )
+                                },
+                                label = "PlaylistCardTrailingTransition_${playlist.id}"
+                            ) { inManageMode ->
+                                if (!inManageMode) {
+                                    val canResync = playlist.ncmPlaylistId == PlaylistManager.LOCAL_FOLDER_PLAYLIST_ID ||
+                                        ((playlist.isCloudPlaylist || playlist.isCloudAlbum) && hasApi && isLoggedIn)
+                                    if (canResync) {
+                                        IconButton(onClick = { onReSyncPlaylist(playlist) }) {
+                                            Icon(
+                                                Icons.Rounded.Sync,
+                                                contentDescription = "重新同步",
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    } else {
+                                        Spacer(modifier = Modifier.size(0.dp))
+                                    }
+                                } else {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = { playlistPendingDelete = playlist },
+                                            modifier = Modifier.testTag("btn_delete_playlist_${playlist.id}")
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.DeleteOutline,
+                                                contentDescription = "删除歌单",
+                                                tint = MaterialTheme.colorScheme.error.copy(alpha = 0.8f)
+                                            )
+                                        }
+                                        Checkbox(
+                                            checked = isSelectedThis,
+                                            onCheckedChange = { togglePlaylistSelect(playlist.id) },
+                                            modifier = Modifier.testTag("checkbox_select_playlist_${playlist.id}")
+                                        )
+                                    }
                                 }
                             }
                         }
