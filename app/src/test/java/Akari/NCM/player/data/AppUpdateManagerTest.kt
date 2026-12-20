@@ -105,6 +105,23 @@ class AppUpdateManagerTest {
         assertTrue(netease.matchesActionArtifactName("Ame-Player-Netease_Music-signed"))
         assertFalse(netease.matchesActionArtifactName("Ame-Player-Standard-signed"))
         assertFalse(netease.matchesActionArtifactName("Ame-Player-Apple_Music-signed"))
+
+        // Intermediate unsigned-release-apk-* artifacts must never match
+        assertFalse(standard.matchesActionArtifactName("unsigned-release-apk-Standard"))
+        assertFalse(appleMusic.matchesActionArtifactName("unsigned-release-apk-Apple_Music"))
+        assertFalse(spotify.matchesActionArtifactName("unsigned-release-apk-Spotify"))
+        assertFalse(netease.matchesActionArtifactName("unsigned-release-apk-Netease_Music"))
+
+        // Signed artifact must always take precedence over unsigned fallback regardless of API order
+        val selected = AppUpdateManager.selectBestActionArtifactName(
+            listOf(
+                "unsigned-release-apk-Standard",
+                "Ame-Player-Standard-unsigned",
+                "Ame-Player-Standard-signed"
+            ),
+            standard
+        )
+        assertEquals("Ame-Player-Standard-signed", selected)
     }
 
     @Test

@@ -55,6 +55,7 @@ fun AppPackageVariant.matchesReleaseAssetName(fileName: String): Boolean {
 
 fun AppPackageVariant.matchesActionArtifactName(artifactName: String): Boolean {
     val name = artifactName.lowercase()
+    if (name.startsWith("unsigned-release-apk-")) return false
     return when (this) {
         AppPackageVariant.STANDARD -> {
             name.contains("standard") ||
@@ -395,6 +396,24 @@ object AppUpdateManager {
         return false
     }
 
+    internal fun selectBestActionArtifactName(
+        artifactNames: List<String>,
+        variant: AppPackageVariant
+    ): String? {
+        var unsignedFallback: String? = null
+        for (name in artifactNames) {
+            if (!variant.matchesActionArtifactName(name)) continue
+            val lower = name.lowercase()
+            if (!lower.contains("unsigned") && lower.contains("signed")) {
+                return name
+            }
+            if (unsignedFallback == null) {
+                unsignedFallback = name
+            }
+        }
+        return unsignedFallback
+    }
+
     internal fun isNewerActionBuild(
         remoteRunNumber: Int,
         remoteHeadSha: String,
@@ -618,13 +637,22 @@ object AppUpdateManager {
             val artText = artConn.inputStream.bufferedReader().use { it.readText() }
             val artObj = JSONObject(artText)
             val artifacts = artObj.optJSONArray("artifacts") ?: JSONArray()
+            var unsignedFallback: JSONObject? = null
             for (i in 0 until artifacts.length()) {
                 val art = artifacts.getJSONObject(i)
                 val name = art.getString("name")
-                if (variant.matchesActionArtifactName(name)) {
+                if (!variant.matchesActionArtifactName(name)) continue
+                val lower = name.lowercase()
+                if (!lower.contains("unsigned") && lower.contains("signed")) {
                     matchingArtifact = art
                     break
                 }
+                if (unsignedFallback == null) {
+                    unsignedFallback = art
+                }
+            }
+            if (matchingArtifact == null) {
+                matchingArtifact = unsignedFallback
             }
         }
 
