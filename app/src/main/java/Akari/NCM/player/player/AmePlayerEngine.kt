@@ -371,8 +371,7 @@ class AmePlayerEngine @Inject constructor(
             (usbAudioManager.usbDeviceDetails.value?.hasPermission == true)
     }
 
-    private fun computeUsbStandardLinearGain(isUsbExclusiveActive: Boolean): Float {
-        if (isUsbExclusiveActive) return 1.0f
+    internal fun computeUsbPreAttenuationLinearGain(): Float {
         val connectedDevice = usbAudioManager.connectedUsbDevice.value
         val details = usbAudioManager.usbDeviceDetails.value
         val deviceName = usbAudioManager.connectedUsbDeviceName.value
@@ -384,16 +383,33 @@ class AmePlayerEngine @Inject constructor(
         return 10.0.pow(attenuationDb / 20.0).toFloat().coerceIn(0.01f, 1f)
     }
 
+    internal fun computeExclusiveEffectiveVolume(
+        systemVolRatio: Float,
+        appVol: Float,
+        usbPreLinearGain: Float,
+        fadeMultiplier: Float
+    ): Float {
+        // UsbAudioStream.nativeUsbAudioSetVolume 内部使用二次感知曲线 applied = v * v，
+        // 对前置线性增益取平方根，使最终施加到 PCM 的振幅衰减精确匹配所选 dB 值。
+        val exclusivePreFactor = kotlin.math.sqrt(usbPreLinearGain.coerceIn(0.01f, 1f))
+        return (systemVolRatio * appVol * exclusivePreFactor * fadeMultiplier).coerceIn(0f, 1f)
+    }
+
     private fun applyEffectiveVolume(fadeMultiplier: Float = currentFadeMultiplier) {
         currentFadeMultiplier = fadeMultiplier.coerceIn(0f, 1f)
         val appVol = _volume.value.coerceIn(0f, 1f)
         val isUsbExclusiveActive = usbAudioManager.isExclusiveModeEnabled.value &&
             (usbAudioSink?.isExclusiveStreamActive() == true)
-        val usbPreGain = computeUsbStandardLinearGain(isUsbExclusiveActive)
+        val usbPreGain = computeUsbPreAttenuationLinearGain()
         val standardEffectiveVol = (appVol * usbPreGain * currentFadeMultiplier).coerceIn(0f, 1f)
-        val exclusiveEffectiveVol = (systemVolumeRatio * appVol * currentFadeMultiplier).coerceIn(0f, 1f)
+        val exclusiveEffectiveVol = computeExclusiveEffectiveVolume(
+            systemVolRatio = systemVolumeRatio,
+            appVol = appVol,
+            usbPreLinearGain = usbPreGain,
+            fadeMultiplier = currentFadeMultiplier
+        )
 
-        // USB DAC 独占 / Bit-Perfect 模式绕过系统 AudioFlinger，需按系统媒体音量比例驱动独占增益；
+        // USB DAC 独占 / Bit-Perfect 模式绕过系统 AudioFlinger，需按系统媒体音量比例与独立 USB 音量衰减驱动独占增益；
         // 标准模式下系统 AudioFlinger 已按 STREAM_MUSIC 衰减，ExoPlayer 仅应用应用内音量、
         // 可选的按 USB 设备前置衰减与淡入淡出系数，避免双重衰减及手机静音时将 AudioTrack 增益置 0。
         usbAudioSink?.setExclusiveVolume(exclusiveEffectiveVol)
@@ -1047,7 +1063,14 @@ class AmePlayerEngine @Inject constructor(
         val isExclusiveActive = usbAudioManager.isExclusiveModeEnabled.value &&
             currentDevice != null &&
             (usbAudioManager.usbDeviceDetails.value?.hasPermission == true)
-        finalAudioSink.setExclusiveVolume((systemVolumeRatio * _volume.value).coerceIn(0f, 1f))
+        finalAudioSink.setExclusiveVolume(
+            computeExclusiveEffectiveVolume(
+                systemVolRatio = systemVolumeRatio,
+                appVol = _volume.value.coerceIn(0f, 1f),
+                usbPreLinearGain = computeUsbPreAttenuationLinearGain(),
+                fadeMultiplier = 1f
+            )
+        )
         if (isExclusiveActive) {
             player.setPreferredAudioDevice(null)
         } else if (currentDevice != null) {
@@ -2481,8 +2504,6 @@ class AmePlayerEngine @Inject constructor(
             islandManager.cancelIsland()
             return
         }
-
-        ensurePlaybackServiceStarted()
 
         val currentMedia = _currentMedia.value
         val mediaMetadata = exoPlayer.currentMediaItem?.mediaMetadata

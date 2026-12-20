@@ -1492,8 +1492,6 @@ fun MainScreen(
                     ncmApi = ncmApi,
                     localFolderManager = localFolderManager,
                     audioDownloadManager = audioDownloadManager,
-                    usbDeviceDetails = playerEngine.usbDeviceDetails.collectAsState().value,
-                    connectedUsbDeviceName = playerEngine.connectedUsbDeviceName.collectAsState().value,
                     onOpenLog = { showLogScreen = true },
                     onOpenWebLogin = { showWebLoginScreen = true },
                     backHandlerEnabled = !showLogScreen && !showWebLoginScreen,
