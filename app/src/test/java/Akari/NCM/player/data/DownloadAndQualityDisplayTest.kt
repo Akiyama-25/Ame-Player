@@ -715,7 +715,9 @@ class DownloadAndQualityDisplayTest {
         composeTestRule.onNodeWithTag("download_quality_dialog").assertIsDisplayed()
         composeTestRule.waitUntil(timeoutMillis = 15_000L) {
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            composeTestRule.onAllNodesWithTag("download_quality_option_hires").fetchSemanticsNodes().isNotEmpty()
+            val found = composeTestRule.onAllNodesWithTag("download_quality_option_hires").fetchSemanticsNodes().isNotEmpty()
+            if (!found) Thread.sleep(25)
+            found
         }
         assertEquals(listOf(onlineTrack.id), queriedSongIds.toList())
         assertTrue(capturedQualities.isEmpty())
@@ -1000,7 +1002,9 @@ class DownloadAndQualityDisplayTest {
         composeTestRule.onNodeWithTag("player_progress_quality_badge").assertIsDisplayed().performClick()
         composeTestRule.waitUntil(timeoutMillis = 15_000L) {
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            composeTestRule.onAllNodesWithTag("playback_quality_option_lossless").fetchSemanticsNodes().isNotEmpty()
+            val found = composeTestRule.onAllNodesWithTag("playback_quality_option_lossless").fetchSemanticsNodes().isNotEmpty()
+            if (!found) Thread.sleep(25)
+            found
         }
         composeTestRule.onNodeWithTag("playback_quality_dialog").assertIsDisplayed()
 
@@ -1090,7 +1094,9 @@ class DownloadAndQualityDisplayTest {
         composeTestRule.onNodeWithTag("quick_card_download_audio").performScrollTo().performClick()
         composeTestRule.waitUntil(timeoutMillis = 15_000L) {
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            composeTestRule.onAllNodesWithTag("download_quality_option_hires").fetchSemanticsNodes().isNotEmpty()
+            val found = composeTestRule.onAllNodesWithTag("download_quality_option_hires").fetchSemanticsNodes().isNotEmpty()
+            if (!found) Thread.sleep(25)
+            found
         }
         composeTestRule.onNodeWithTag("download_quality_downloaded_badge_hires", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithTag("download_quality_downloaded_badge_lossless", useUnmergedTree = true).assertDoesNotExist()
