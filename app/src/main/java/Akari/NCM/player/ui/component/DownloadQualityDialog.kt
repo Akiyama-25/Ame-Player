@@ -27,8 +27,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 /**
  * 音频下载前的目标音质询问弹窗：
@@ -58,7 +56,7 @@ fun DownloadQualitySelectionDialog(
         isLoading = true
         loadError = null
         try {
-            val fetched = withContext(Dispatchers.IO) { loadAvailableQualities() }
+            val fetched = loadAvailableQualities()
                 .sortedBy { QualityLevel.displayOrderIndex(it.quality) }
             availableQualities = fetched
             if (fetched.isEmpty()) {
@@ -181,7 +179,7 @@ fun PlaybackQualitySelectionDialog(
         isLoading = true
         loadError = null
         try {
-            val fetched = withContext(Dispatchers.IO) { loadAvailableQualities() }
+            val fetched = loadAvailableQualities()
                 .sortedBy { QualityLevel.displayOrderIndex(it.quality) }
             availableQualities = fetched
             if (fetched.isEmpty()) {

@@ -838,8 +838,8 @@ class NcmApi @Inject constructor(
      * 优先查询 `/song/music/detail`（覆盖 l/m/h/sq/hr/je/db/sk/jm 全部高规格档位），
      * 失败或为空时回退 `/v3/song/detail`（覆盖基础档位 l/m/h/sq/hr）。
      */
-    suspend fun getAvailableSongQualities(songId: String): List<AvailableSongQuality> {
-        val idLong = songId.toLongOrNull() ?: return emptyList()
+    suspend fun getAvailableSongQualities(songId: String): List<AvailableSongQuality> = withContext(Dispatchers.IO) {
+        val idLong = songId.toLongOrNull() ?: return@withContext emptyList()
 
         // 1. 优先查询 /song/music/detail
         if (isDirectMode) {
@@ -854,7 +854,7 @@ class NcmApi @Inject constructor(
                 val parsed = parseAvailableQualitiesFromMusicDetailJson(body)
                 if (parsed.isNotEmpty()) {
                     AppLogger.i("AME_DOWNLOAD", "Direct /song/music/detail qualities for $songId: ${parsed.map { it.quality.value }}")
-                    return parsed
+                    return@withContext parsed
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -868,7 +868,7 @@ class NcmApi @Inject constructor(
                 val parsed = parseAvailableQualitiesFromMusicDetailJson(resp.bodyAsText())
                 if (parsed.isNotEmpty()) {
                     AppLogger.i("AME_DOWNLOAD", "Proxy /song/music/detail qualities for $songId: ${parsed.map { it.quality.value }}")
-                    return parsed
+                    return@withContext parsed
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -888,7 +888,7 @@ class NcmApi @Inject constructor(
                     payload
                 )
                 val parsed = parseAvailableQualitiesFromSongDetailJson(body)
-                if (parsed.isNotEmpty()) return parsed
+                if (parsed.isNotEmpty()) return@withContext parsed
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 AppLogger.w("AME_DOWNLOAD", "Direct /song/detail quality fallback failed for $songId: ${e.message}")
@@ -899,14 +899,14 @@ class NcmApi @Inject constructor(
                     parameter("ids", songId)
                 }
                 val parsed = parseAvailableQualitiesFromSongDetailJson(resp.bodyAsText())
-                if (parsed.isNotEmpty()) return parsed
+                if (parsed.isNotEmpty()) return@withContext parsed
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 AppLogger.w("AME_DOWNLOAD", "Proxy /song/detail quality fallback failed for $songId: ${e.message}")
             }
         }
 
-        return emptyList()
+        return@withContext emptyList()
     }
 
     companion object {
