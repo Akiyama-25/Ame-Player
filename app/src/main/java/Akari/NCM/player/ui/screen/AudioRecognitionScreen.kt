@@ -1199,7 +1199,6 @@ private fun LiveCaptureCard(
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
-                    shadowElevation = if (isRecognizing) 8.dp else 4.dp,
                     modifier = Modifier
                         .size(128.dp)
                         .testTag("recognition_live_action_btn")
@@ -1893,8 +1892,7 @@ private fun RecognizedBestMatchCard(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
             contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-        ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
+        )
     ) {
         Column(
             modifier = Modifier

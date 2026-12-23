@@ -135,16 +135,16 @@ fun ExpressiveAdaptiveButton(
             }
         }
         ExpressiveButtonStyle.OUTLINED -> {
-            val rawFg = contentColor ?: scheme.primary
-            val safeFg = ensureContrast(rawFg, backgroundForContrast, minContrastRatio)
-            val borderColor = ensureContrast(scheme.outline, backgroundForContrast, 2.5f)
-            OutlinedButton(
+            val rawBg = containerColor ?: scheme.surfaceContainerHigh
+            val rawFg = contentColor ?: scheme.onSurfaceVariant
+            val safeFg = ensureContrast(rawFg, rawBg, minContrastRatio)
+            FilledTonalButton(
                 onClick = onClick,
                 enabled = enabled,
                 shapes = buttonShapes,
                 contentPadding = contentPadding,
-                border = BorderStroke(1.2.dp, borderColor.copy(alpha = 0.75f)),
-                colors = ButtonDefaults.outlinedButtonColors(
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = rawBg,
                     contentColor = safeFg
                 ),
                 modifier = finalModifier

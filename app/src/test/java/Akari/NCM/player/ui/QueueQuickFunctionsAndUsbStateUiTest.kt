@@ -359,7 +359,7 @@ class QueueQuickFunctionsAndUsbStateUiTest {
             0,
             composeTestRule.onAllNodesWithText("方案三", substring = true).fetchSemanticsNodes().size
         )
-        composeTestRule.onNodeWithText("绕过系统混音与重采样，直连 USB DAC 实现无损源码输出").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("quick_card_usb_exclusive").assertIsDisplayed()
 
         // 2. 点击「播放状态」：二级菜单内联展开，快捷功能抽屉保持打开
         composeTestRule.onNodeWithTag("quick_card_playback_status").performClick()

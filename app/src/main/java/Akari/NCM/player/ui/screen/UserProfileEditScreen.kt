@@ -521,8 +521,8 @@ private fun UserProfileEditContent(
                             val hintText = when {
                                 nicknameBlocksSave -> nicknameValidation.errorMessage ?: "昵称格式不符合要求"
                                 !nicknameChanged && !nicknameValidation.isValid ->
-                                    "当前昵称保持不变；如需修改，仅支持 2-24 位中文、字母、\"-\" 和 \"_\""
-                                else -> "支持 2-24 位中文、英文字母、\"-\" 和 \"_\""
+                                    "当前昵称保持不变；如需修改，仅支持 2-24 位中文、字母、数字、\"-\" 和 \"_\""
+                                else -> "支持 2-24 位中文、英文字母、数字、\"-\" 和 \"_\""
                             }
                             Text(text = hintText)
                         },
@@ -542,10 +542,13 @@ private fun UserProfileEditContent(
                             Triple(UserProfile.GENDER_MALE, "男", Icons.Rounded.Male),
                             Triple(UserProfile.GENDER_FEMALE, "女", Icons.Rounded.Female)
                         )
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            genderOptions.forEachIndexed { index, (code, label, icon) ->
-                                SegmentedButton(
-                                    selected = genderInput == code,
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            genderOptions.forEach { (code, label, icon) ->
+                                val selected = genderInput == code
+                                Surface(
                                     onClick = {
                                         if (!isSaving) {
                                             genderInput = code
@@ -555,19 +558,38 @@ private fun UserProfileEditContent(
                                         }
                                     },
                                     enabled = !isSaving,
-                                    shape = SegmentedButtonDefaults.itemShape(
-                                        index = index,
-                                        count = genderOptions.size
-                                    ),
-                                    icon = {
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.secondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
+                                    contentColor = if (selected) {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 42.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
                                         Icon(
                                             imageVector = icon,
                                             contentDescription = null,
                                             modifier = Modifier.size(16.dp)
                                         )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        )
                                     }
-                                ) {
-                                    Text(label, fontWeight = FontWeight.Medium)
                                 }
                             }
                         }
@@ -696,10 +718,10 @@ private fun UserProfileEditContent(
 
             Spacer(modifier = Modifier.weight(1f))
 
-            OutlinedButton(
+            FilledTonalButton(
                 onClick = onDismiss,
                 enabled = !isSaving,
-                shape = RoundedCornerShape(14.dp)
+                shapes = ButtonDefaults.shapes()
             ) {
                 Text("关闭")
             }
@@ -874,11 +896,6 @@ private fun ProfileHeaderBannerCard(
                     val avatarModifier = Modifier
                         .size(88.dp)
                         .clip(CircleShape)
-                        .border(
-                            width = 2.5.dp,
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
-                            shape = CircleShape
-                        )
                         .background(MaterialTheme.colorScheme.primaryContainer)
 
                     when {
@@ -914,9 +931,7 @@ private fun ProfileHeaderBannerCard(
                             .align(Alignment.BottomEnd)
                             .size(30.dp),
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary,
-                        border = BorderStroke(2.dp, MaterialTheme.colorScheme.surfaceContainerHigh),
-                        shadowElevation = 2.dp
+                        color = MaterialTheme.colorScheme.primary
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             if (isProcessingImage) {

@@ -2430,7 +2430,6 @@ private fun PlaylistsView(
                 Surface(
                     shape = RoundedCornerShape(24.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 16.dp)
@@ -2449,7 +2448,6 @@ private fun PlaylistsView(
                                 modifier = Modifier
                                     .size(80.dp)
                                     .clip(CircleShape)
-                                    .border(2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), CircleShape)
                                     .clickable { onOpenProfileEdit() }
                                     .testTag("my_profile_avatar")
                             ) {
@@ -2515,9 +2513,9 @@ private fun PlaylistsView(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            OutlinedButton(
+                            FilledTonalButton(
                                 onClick = onOpenProfileEdit,
-                                shape = RoundedCornerShape(20.dp),
+                                shapes = ButtonDefaults.shapes(),
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                                 modifier = Modifier
                                     .heightIn(min = 34.dp)
@@ -2873,7 +2871,6 @@ private fun PlaylistsView(
                                 scaleX = scale
                                 scaleY = scale
                             }
-                            .shadow(elevationDp, RoundedCornerShape(14.dp))
                             .pointerInput(playlist.id) {
                                 detectDragGesturesAfterLongPress(
                                     onDragStart = {
@@ -2975,11 +2972,6 @@ private fun PlaylistsView(
                             }
                             .testTag("my_playlist_card_${playlist.id}"),
                         shape = RoundedCornerShape(14.dp),
-                        border = when {
-                            isDraggingThis -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-                            isSelectedThis -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.85f))
-                            else -> null
-                        },
                         colors = CardDefaults.cardColors(
                             containerColor = animateColorAsState(
                                 targetValue = when {
@@ -3673,7 +3665,6 @@ private fun MiniPlayerBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .offset { IntOffset(animatedOffsetX.roundToInt(), 0) }
-                .shadow(elevation = 8.dp, shape = capsuleShape, clip = false)
                 .clip(capsuleShape)
                 .drawBehind {
                     // 未播放部分色彩：封面取色的背景色
@@ -3691,11 +3682,6 @@ private fun MiniPlayerBar(
                         )
                     }
                 }
-                .border(
-                    width = 0.5.dp,
-                    color = coverScheme.outlineVariant.copy(alpha = 0.45f),
-                    shape = capsuleShape
-                )
                 .pointerInput(hasMedia, onSkipNext, onSkipPrevious) {
                     detectHorizontalDragGestures(
                         onDragStart = {

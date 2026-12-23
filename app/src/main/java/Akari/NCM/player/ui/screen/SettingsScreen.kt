@@ -402,7 +402,6 @@ fun SettingsScreen(
                                     }
                                     SettingsCategoryRow(
                                         category = SettingsCategory.ACCOUNT,
-                                        subtitle = accountSubtitle,
                                         icon = Icons.Rounded.AccountCircle,
                                         avatarUrl = if (isLoggedIn) userProfile?.avatarUrl else null,
                                         avatarFallbackChar = if (isLoggedIn) (userProfile?.nickname?.firstOrNull() ?: 'U') else null,
@@ -418,7 +417,6 @@ fun SettingsScreen(
                                 }
                                 SettingsCategoryRow(
                                     category = SettingsCategory.PLAYBACK,
-                                    subtitle = "$playbackQualitySummary · 音量均衡${if (volumeNormalizationEnabled) "已开" else "已关"} · 淡入淡出${if (playbackFadeEnabled) "已开" else "已关"}",
                                     icon = Icons.Rounded.PlayCircle,
                                     onClick = { selectedCategory = SettingsCategory.PLAYBACK }
                                 )
@@ -427,7 +425,6 @@ fun SettingsScreen(
 
                                 SettingsCategoryRow(
                                     category = SettingsCategory.APPEARANCE,
-                                    subtitle = "$themeModeDesc · ${colorVariant.label} · ${selectedFontInfo?.displayName ?: "系统默认"}",
                                     icon = Icons.Rounded.Palette,
                                     onClick = { selectedCategory = SettingsCategory.APPEARANCE }
                                 )
@@ -439,11 +436,6 @@ fun SettingsScreen(
                             SettingsGroupCard {
                                 SettingsCategoryRow(
                                     category = SettingsCategory.LOCAL_MUSIC,
-                                    subtitle = if (folderDirsList.isEmpty()) {
-                                        "添加本地文件夹 · 扫描与元数据匹配"
-                                    } else {
-                                        "已添加 ${folderDirsList.size} 个文件夹 · 扫描与元数据匹配"
-                                    },
                                     icon = Icons.Rounded.FolderOpen,
                                     onClick = { selectedCategory = SettingsCategory.LOCAL_MUSIC }
                                 )
@@ -452,7 +444,6 @@ fun SettingsScreen(
 
                                 SettingsCategoryRow(
                                     category = SettingsCategory.DOWNLOAD,
-                                    subtitle = "${effectiveDownloadQuality.label} · 收藏自动下载${if (autoDownloadOnFavorite) "已开" else "已关"}",
                                     icon = Icons.Rounded.Download,
                                     onClick = { selectedCategory = SettingsCategory.DOWNLOAD }
                                 )
@@ -461,11 +452,6 @@ fun SettingsScreen(
 
                                 SettingsCategoryRow(
                                     category = SettingsCategory.LIVE_ISLAND,
-                                    subtitle = if (liveIslandEnabled) {
-                                        "实时播放控制窗已开启 · 灵动岛与上岛测试"
-                                    } else {
-                                        "实时播放控制窗已关闭 · 灵动岛与上岛测试"
-                                    },
                                     icon = Icons.Rounded.NotificationsActive,
                                     onClick = { selectedCategory = SettingsCategory.LIVE_ISLAND }
                                 )
@@ -477,7 +463,7 @@ fun SettingsScreen(
                             SettingsGroupCard {
                                 SettingsCategoryRow(
                                     category = SettingsCategory.UPDATE,
-                                    subtitle = "$currentVersion · ${updateChannel.label} · 关于 AmePlayer",
+                                    subtitle = currentVersion,
                                     icon = Icons.Rounded.SystemUpdate,
                                     onClick = { selectedCategory = SettingsCategory.UPDATE }
                                 )
@@ -489,7 +475,6 @@ fun SettingsScreen(
                             SettingsGroupCard {
                                 SettingsCategoryRow(
                                     category = SettingsCategory.DEBUG,
-                                    subtitle = "运行日志 (${currentLogLevel.label}) · 歌曲匹配列表${if (showMatchStatus) "已开" else "已关"}",
                                     icon = Icons.Rounded.BugReport,
                                     iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
                                     iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -678,12 +663,6 @@ fun SettingsScreen(
                                                                 style = MaterialTheme.typography.titleMedium,
                                                                 fontWeight = FontWeight.Bold
                                                             )
-                                                            Spacer(modifier = Modifier.height(2.dp))
-                                                            Text(
-                                                                "登录后解锁无损/VIP音质及个人歌单",
-                                                                style = MaterialTheme.typography.bodySmall,
-                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                            )
                                                         }
                                                         Spacer(modifier = Modifier.width(12.dp))
                                                         Button(
@@ -731,16 +710,6 @@ fun SettingsScreen(
                                                         color = MaterialTheme.colorScheme.onSurface,
                                                         fontWeight = FontWeight.Medium
                                                     )
-                                                    Spacer(modifier = Modifier.height(2.dp))
-                                                    Text(
-                                                        text = if (networkQualityIsolation) {
-                                                            "已开启 · Wi-Fi 与移动数据分别使用独立默认播放音质（默认下载音质不受影响）"
-                                                        } else {
-                                                            "已关闭 · Wi-Fi 与移动数据共用同一默认播放音质"
-                                                        },
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
                                                 }
                                                 Spacer(modifier = Modifier.width(12.dp))
                                                 Switch(
@@ -786,7 +755,7 @@ fun SettingsScreen(
                                                 if (!isolated) {
                                                     SettingItem(
                                                         title = "在线播放音质",
-                                                        subtitle = "${effectiveQuality.label} · ${userVipTier.label} (${effectiveQuality.description})",
+                                                        subtitle = effectiveQuality.label,
                                                         onClick = { showQualityDialog = true },
                                                         modifier = Modifier.testTag("setting_playback_quality")
                                                     )
@@ -794,7 +763,7 @@ fun SettingsScreen(
                                                     Column(modifier = Modifier.fillMaxWidth()) {
                                                         SettingItem(
                                                             title = "Wi-Fi 默认播放音质",
-                                                            subtitle = "${effectiveWifiQuality.label} · ${userVipTier.label} (${effectiveWifiQuality.description})",
+                                                            subtitle = effectiveWifiQuality.label,
                                                             onClick = { showWifiQualityDialog = true },
                                                             modifier = Modifier.testTag("setting_wifi_playback_quality")
                                                         )
@@ -803,7 +772,7 @@ fun SettingsScreen(
 
                                                         SettingItem(
                                                             title = "移动数据默认播放音质",
-                                                            subtitle = "${effectiveCellularQuality.label} · ${userVipTier.label} (${effectiveCellularQuality.description})",
+                                                            subtitle = effectiveCellularQuality.label,
                                                             onClick = { showCellularQualityDialog = true },
                                                             modifier = Modifier.testTag("setting_cellular_playback_quality")
                                                         )
@@ -821,7 +790,7 @@ fun SettingsScreen(
                                             }
                                             SettingItem(
                                                 title = "特殊音质回退起点",
-                                                subtitle = "回退至 ${specialQualityFallback.label} · 链路: $specialFallbackChainPreview",
+                                                subtitle = specialQualityFallback.label,
                                                 onClick = { showSpecialFallbackDialog = true },
                                                 modifier = Modifier.testTag("setting_special_quality_fallback")
                                             )
@@ -842,25 +811,6 @@ fun SettingsScreen(
                                                         style = MaterialTheme.typography.bodyLarge,
                                                         color = MaterialTheme.colorScheme.onSurface,
                                                         fontWeight = FontWeight.Medium
-                                                    )
-                                                    Spacer(modifier = Modifier.height(2.dp))
-                                                    val targetDesc = when (targetLoudnessLufs) {
-                                                        -11.0f -> "响亮 (-11.0 LUFS)"
-                                                        -16.0f -> "柔和 (-16.0 LUFS)"
-                                                        -23.0f -> "广电参考 (-23.0 LUFS)"
-                                                        else -> "标准 (-14.0 LUFS)"
-                                                    }
-                                                    val negTag = if (loudnessNegativeGainOnly) " · 仅降不升" else ""
-                                                    val prefetchTag = if (loudnessPrefetchCount == 0) {
-                                                        " · 预加载已禁用"
-                                                    } else {
-                                                        " · 预加载 ${loudnessPrefetchCount} 首"
-                                                    }
-                                                    Text(
-                                                        text = if (volumeNormalizationEnabled) "已启用 · $targetDesc$negTag$prefetchTag · -1.0 dBTP 限幅"
-                                                        else "云端元数据 + 11×3s 稀疏抽样 + 实时前瞻 AGC 三级响度均衡，自动拉平曲目音量差异",
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
                                                 }
                                                 Spacer(modifier = Modifier.width(12.dp))
@@ -925,12 +875,6 @@ fun SettingsScreen(
                                                             }
                                                         }
 
-                                                        Text(
-                                                            text = "在所选目标响度的基础上微调输出音量，缓解系统音量调节跨度偏大带来的听感不适。",
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                        )
-
                                                         Row(
                                                             modifier = Modifier.fillMaxWidth(),
                                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -949,9 +893,6 @@ fun SettingsScreen(
                                                                     } else {
                                                                         MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f)
                                                                     },
-                                                                    border = if (selected) {
-                                                                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
-                                                                    } else null,
                                                                     modifier = Modifier
                                                                         .weight(1f)
                                                                         .clip(RoundedCornerShape(12.dp))
@@ -1185,16 +1126,6 @@ fun SettingsScreen(
                                                             }
                                                         }
 
-                                                        Text(
-                                                            text = if (loudnessPrefetchCount == 0) {
-                                                                "已禁用后台响度预加载，仅在播放到对应曲目时按需获取或扫描响度，节省后台流量与电量。"
-                                                            } else {
-                                                                "在后台提前获取并计算队列中未来最多 ${loudnessPrefetchCount} 首曲目的响度与均值基准（范围 0–20 首，0 为禁用），提升切歌瞬间的音量平稳度。"
-                                                            },
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                        )
-
                                                         Row(
                                                             modifier = Modifier.fillMaxWidth(),
                                                             verticalAlignment = Alignment.CenterVertically,
@@ -1288,13 +1219,6 @@ fun SettingsScreen(
                                                         color = MaterialTheme.colorScheme.onSurface,
                                                         fontWeight = FontWeight.Medium
                                                     )
-                                                    Spacer(modifier = Modifier.height(2.dp))
-                                                    Text(
-                                                        text = if (playbackFadeEnabled) "已启用 · 播放、暂停与切歌时平滑过渡音量，消除突兀爆音"
-                                                        else "已关闭 · 播放与暂停立即响应，不做音量渐变",
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
                                                 }
                                                 Spacer(modifier = Modifier.width(12.dp))
                                                 Switch(
@@ -1320,16 +1244,6 @@ fun SettingsScreen(
                                                         style = MaterialTheme.typography.bodyLarge,
                                                         color = MaterialTheme.colorScheme.onSurface,
                                                         fontWeight = FontWeight.Medium
-                                                    )
-                                                    Spacer(modifier = Modifier.height(2.dp))
-                                                    Text(
-                                                        text = if (shuffleQueueUseOriginalOrder) {
-                                                            "已开启 · 随机播放时播放列表保持原始歌单顺序，点击其他曲目时将重新生成随机序列"
-                                                        } else {
-                                                            "已关闭 · 随机播放时播放列表展示实际播放顺序"
-                                                        },
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
                                                 }
                                                 Spacer(modifier = Modifier.width(12.dp))
@@ -1357,16 +1271,6 @@ fun SettingsScreen(
                                                         color = MaterialTheme.colorScheme.onSurface,
                                                         fontWeight = FontWeight.Medium
                                                     )
-                                                    Spacer(modifier = Modifier.height(2.dp))
-                                                    Text(
-                                                        text = if (neteaseScrobbleEnabled) {
-                                                            "已开启 · 通过网易云桌面端 NCBL 加密日志上报有效收听时长，并同步设备名称"
-                                                        } else {
-                                                            "已关闭 · 仅本地播放，不向网易云上报听歌记录与足迹"
-                                                        },
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
                                                 }
                                                 Spacer(modifier = Modifier.width(12.dp))
                                                 Switch(
@@ -1392,16 +1296,6 @@ fun SettingsScreen(
                                                         style = MaterialTheme.typography.bodyLarge,
                                                         color = MaterialTheme.colorScheme.onSurface,
                                                         fontWeight = FontWeight.Medium
-                                                    )
-                                                    Spacer(modifier = Modifier.height(2.dp))
-                                                    Text(
-                                                        text = if (keepPlayingOnTaskRemoved) {
-                                                            "已开启 · 正在播放时从近期任务划掉仍保持前台服务运行，可在系统「正在活动的应用」中彻底停止"
-                                                        } else {
-                                                            "已关闭 · 从近期任务划除应用时立即暂停并退出播放服务"
-                                                        },
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
                                                 }
                                                 Spacer(modifier = Modifier.width(12.dp))
@@ -1460,13 +1354,6 @@ fun SettingsScreen(
                                                         style = MaterialTheme.typography.bodyLarge,
                                                         color = MaterialTheme.colorScheme.onSurface,
                                                         fontWeight = FontWeight.Medium
-                                                    )
-                                                    Spacer(modifier = Modifier.height(2.dp))
-                                                    Text(
-                                                        if (isMonet) "非播放页使用系统壁纸取色，播放页基于歌曲封面取色"
-                                                        else "非播放页使用自定义颜色，播放页基于歌曲封面取色",
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
                                                 }
                                                 Spacer(modifier = Modifier.width(12.dp))
@@ -1540,13 +1427,6 @@ fun SettingsScreen(
                                                         color = MaterialTheme.colorScheme.onSurface,
                                                         fontWeight = FontWeight.Medium
                                                     )
-                                                    Spacer(modifier = Modifier.height(2.dp))
-                                                    Text(
-                                                        if (useMaterialBg) "已开启 · APP 背景使用 Material 取色的背景色显示"
-                                                        else "已关闭 · APP 背景色显示为纯黑或纯白色，跟随浅色/深色模式",
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
                                                 }
                                                 Spacer(modifier = Modifier.width(12.dp))
                                                 Switch(
@@ -1573,13 +1453,6 @@ fun SettingsScreen(
                                                         color = MaterialTheme.colorScheme.onSurface,
                                                         fontWeight = FontWeight.Medium
                                                     )
-                                                    Spacer(modifier = Modifier.height(2.dp))
-                                                    Text(
-                                                        if (playerBlurCoverBg) "已开启 · 播放界面以模糊处理后的歌曲封面作为背景"
-                                                        else "已关闭 · 播放界面使用应用背景色（取色背景或纯黑/纯白）",
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
                                                 }
                                                 Spacer(modifier = Modifier.width(12.dp))
                                                 Switch(
@@ -1600,13 +1473,11 @@ fun SettingsScreen(
                                         SettingsGroupCard {
                                             SettingItem(
                                                 title = "添加本地文件夹",
-                                                subtitle = "选择目录并自动匹配网络元数据",
                                                 onClick = { folderPickerLauncher.launch(null) }
                                             )
                                             SettingsInnerDivider()
                                             SettingItem(
                                                 title = "重新扫描本地文件",
-                                                subtitle = "更新本地增删变动，重新匹配网易云信息",
                                                 onClick = {
                                                     scope.launch {
                                                         Toast.makeText(context, "正在重新扫描...", Toast.LENGTH_SHORT).show()
@@ -1618,7 +1489,7 @@ fun SettingsScreen(
                                             SettingsInnerDivider()
                                             SettingItem(
                                                 title = "管理已添加的文件夹",
-                                                subtitle = "点击查看或移除",
+                                                subtitle = if (folderDirsList.isNotEmpty()) "${folderDirsList.size} 个文件夹" else null,
                                                 onClick = { showFoldersDialog = true }
                                             )
                                         }
@@ -1633,7 +1504,7 @@ fun SettingsScreen(
                                         SettingsGroupCard {
                                             SettingItem(
                                                 title = "默认下载音质",
-                                                subtitle = "${effectiveDownloadQuality.label} · ${userVipTier.label}（应用于收藏自动下载及手动下载默认预选）",
+                                                subtitle = effectiveDownloadQuality.label,
                                                 onClick = { showDownloadQualityDialog = true },
                                                 modifier = Modifier.testTag("setting_download_quality")
                                             )
@@ -1670,16 +1541,6 @@ fun SettingsScreen(
                                                         color = MaterialTheme.colorScheme.onSurface,
                                                         fontWeight = FontWeight.Medium
                                                     )
-                                                    Spacer(modifier = Modifier.height(2.dp))
-                                                    Text(
-                                                        text = if (autoDownloadOnFavorite) {
-                                                            "已开启 · 仅负责收藏歌单（我喜欢的音乐）自动按「${effectiveDownloadQuality.label}」下载，其他歌单需在歌单菜单中单独开启"
-                                                        } else {
-                                                            "已关闭 · 仅控制收藏歌单的自动下载，其他歌单需在各自歌单内另行开启"
-                                                        },
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
                                                 }
                                                 Spacer(modifier = Modifier.width(12.dp))
                                                 Switch(
@@ -1712,16 +1573,6 @@ fun SettingsScreen(
                                                         style = MaterialTheme.typography.bodyLarge,
                                                         color = MaterialTheme.colorScheme.onSurface,
                                                         fontWeight = FontWeight.Medium
-                                                    )
-                                                    Spacer(modifier = Modifier.height(2.dp))
-                                                    Text(
-                                                        text = if (autoDownloadWifiOnly) {
-                                                            "已开启 · 仅在 Wi-Fi 网络下执行自动下载（歌单内手动下载不受此限制）"
-                                                        } else {
-                                                            "已关闭 · 移动数据与 Wi-Fi 网络下均允许自动下载"
-                                                        },
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
                                                 }
                                                 Spacer(modifier = Modifier.width(12.dp))
@@ -1813,12 +1664,6 @@ fun SettingsScreen(
                                                         color = MaterialTheme.colorScheme.onSurface,
                                                         fontWeight = FontWeight.Medium
                                                     )
-                                                    Spacer(modifier = Modifier.height(2.dp))
-                                                    Text(
-                                                        text = "通过标准 MediaSession 实时同步高清专辑封面、播放进度条与上一首/暂停/下一首快捷控制（适配澎湃焦点岛、流体云、原子岛等）",
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
                                                 }
                                                 Spacer(modifier = Modifier.width(12.dp))
                                                 Switch(
@@ -1845,21 +1690,14 @@ fun SettingsScreen(
                                                         color = MaterialTheme.colorScheme.onSurface,
                                                         fontWeight = FontWeight.Medium
                                                     )
-                                                    Spacer(modifier = Modifier.height(2.dp))
-                                                    val subtitleText = if (android.os.Build.VERSION.SDK_INT >= 36 && !canPostPromoted) {
-                                                        "未开启实况通知权限，点击前往系统设置开启「实况通知 / 流体云」开关"
-                                                    } else {
-                                                        "模拟离开前台退至后台状态，触发一条实况通知以检测灵动岛/流体云/原子岛效果"
+                                                    if (android.os.Build.VERSION.SDK_INT >= 36 && !canPostPromoted) {
+                                                        Spacer(modifier = Modifier.height(2.dp))
+                                                        Text(
+                                                            text = "未开启实况通知权限",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.error
+                                                        )
                                                     }
-                                                    Text(
-                                                        text = subtitleText,
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = if (android.os.Build.VERSION.SDK_INT >= 36 && !canPostPromoted) {
-                                                            MaterialTheme.colorScheme.error
-                                                        } else {
-                                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                                        }
-                                                    )
                                                 }
                                                 Spacer(modifier = Modifier.width(12.dp))
                                                 FilledTonalButton(
@@ -1902,7 +1740,7 @@ fun SettingsScreen(
                                                     )
                                                     Spacer(modifier = Modifier.height(2.dp))
                                                     Text(
-                                                        text = "当前通道: ${updateChannel.label}",
+                                                        text = updateChannel.label,
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
@@ -1934,12 +1772,6 @@ fun SettingsScreen(
                                                         style = MaterialTheme.typography.bodyLarge,
                                                         color = MaterialTheme.colorScheme.onSurface,
                                                         fontWeight = FontWeight.Medium
-                                                    )
-                                                    Spacer(modifier = Modifier.height(2.dp))
-                                                    Text(
-                                                        text = "应用启动时主动检测新版本，发现更新时弹窗提示",
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
                                                 }
                                                 Spacer(modifier = Modifier.width(12.dp))
@@ -2069,7 +1901,7 @@ fun SettingsScreen(
                                                     )
                                                     Spacer(modifier = Modifier.height(2.dp))
                                                     Text(
-                                                        text = "等级: $levelLabel · 上限: ${maxFileSizeKb} KB（点击进入独立页面查看与导出）",
+                                                        text = "$levelLabel · ${maxFileSizeKb} KB",
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
@@ -2101,12 +1933,6 @@ fun SettingsScreen(
                                                         style = MaterialTheme.typography.bodyLarge,
                                                         color = MaterialTheme.colorScheme.onSurface,
                                                         fontWeight = FontWeight.Medium
-                                                    )
-                                                    Spacer(modifier = Modifier.height(2.dp))
-                                                    Text(
-                                                        text = "开启后在歌单详情页快速过滤已匹配/未匹配本地源的歌曲",
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
                                                 }
                                                 Spacer(modifier = Modifier.width(12.dp))
@@ -2197,8 +2023,6 @@ fun SettingsScreen(
                             shape = RoundedCornerShape(16.dp),
                             color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
                             else MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = if (isSelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-                            else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("color_variant_${variant.key}")
@@ -3077,7 +2901,7 @@ fun SettingsScreen(
 @Composable
 private fun SettingsCategoryRow(
     category: SettingsCategory,
-    subtitle: String,
+    subtitle: String? = null,
     icon: ImageVector,
     iconContainerColor: Color = MaterialTheme.colorScheme.primaryContainer,
     iconTint: Color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -3149,14 +2973,16 @@ private fun SettingsCategoryRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                if (!subtitle.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             Spacer(modifier = Modifier.width(12.dp))
             Icon(
@@ -3210,7 +3036,7 @@ private fun SettingsInnerDivider() {
 @Composable
 private fun SettingItem(
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -3232,12 +3058,14 @@ private fun SettingItem(
                     color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.Medium
                 )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (!subtitle.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
             Spacer(modifier = Modifier.width(12.dp))
             Icon(
@@ -3376,13 +3204,6 @@ private fun ColorPickerRow(
                     .size(36.dp)
                     .clip(CircleShape)
                     .background(color)
-                    .then(
-                        if (isSelected) {
-                            Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
-                        } else {
-                            Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
-                        }
-                    )
                     .clickable { onColorSelected(color) },
                 contentAlignment = Alignment.Center
             ) {
@@ -3408,7 +3229,6 @@ private fun ColorPickerRow(
                         )
                     )
                 )
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
                 .clickable { onCustomClick() },
             contentAlignment = Alignment.Center
         ) {
@@ -3755,7 +3575,7 @@ private fun FontSelectionDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedButton(
+                FilledTonalButton(
                     onClick = { fontPickerLauncher.launch(arrayOf("*/*")) },
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier

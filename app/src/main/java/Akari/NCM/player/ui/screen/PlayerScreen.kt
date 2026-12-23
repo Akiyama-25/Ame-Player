@@ -908,8 +908,6 @@ private fun PlayerMainContentView(
                                 Surface(
                                     shape = RoundedCornerShape(16.dp),
                                     color = palette.cardSurfaceColor.copy(alpha = 0.96f),
-                                    border = BorderStroke(1.dp, palette.cardOutlineColor.copy(alpha = 0.45f)),
-                                    shadowElevation = 8.dp,
                                     modifier = Modifier
                                         .widthIn(min = 160.dp, max = 260.dp)
                                         .testTag("player_artist_selector_box")
@@ -1050,7 +1048,6 @@ private fun PlayerMainContentView(
                     onClick = { playerController.skipToPrevious() },
                     shape = RoundedCornerShape(22.dp),
                     color = palette.secondaryButtonContainer,
-                    border = BorderStroke(1.dp, palette.cardOutlineColor.copy(alpha = 0.35f)),
                     modifier = Modifier.size(width = 64.dp, height = 54.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -1067,7 +1064,6 @@ private fun PlayerMainContentView(
                     onClick = { playerController.togglePlayPause() },
                     shape = RoundedCornerShape(playCorner),
                     color = palette.primaryButtonContainer,
-                    shadowElevation = 8.dp,
                     modifier = Modifier.size(width = 88.dp, height = 68.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -1084,7 +1080,6 @@ private fun PlayerMainContentView(
                     onClick = { playerController.skipToNext() },
                     shape = RoundedCornerShape(22.dp),
                     color = palette.secondaryButtonContainer,
-                    border = BorderStroke(1.dp, palette.cardOutlineColor.copy(alpha = 0.35f)),
                     modifier = Modifier.size(width = 64.dp, height = 54.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -1273,7 +1268,6 @@ private fun PlayerMainContentView(
                                 Box(
                                     modifier = Modifier
                                         .size(maxCoverSize)
-                                        .shadow(16.dp, RoundedCornerShape(24.dp))
                                         .clip(RoundedCornerShape(24.dp))
                                 ) {
                                     if (coverUrl != null) {
@@ -1446,7 +1440,6 @@ private fun PlayerMainContentView(
                                 Box(
                                     modifier = Modifier
                                         .size(maxCoverSize)
-                                        .shadow(24.dp, RoundedCornerShape(24.dp))
                                         .clip(RoundedCornerShape(24.dp))
                                 ) {
                                     if (coverUrl != null) {
@@ -1795,7 +1788,6 @@ private fun PlayerMainContentView(
                         IntOffset(coverX.roundToInt(), coverY.roundToInt())
                     }
                     .size(with(density) { coverW.toDp() })
-                    .shadow(shadowDp, RoundedCornerShape(cornerDp))
                     .clip(RoundedCornerShape(cornerDp))
                     .background(palette.secondaryButtonContainer)
                     .then(
@@ -1880,7 +1872,6 @@ private fun PlayerProgressBarSection(
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = palette.sliderActiveColor,
-                    shadowElevation = 4.dp,
                     modifier = Modifier.size(width = 18.dp, height = 22.dp)
                 ) {}
             },
@@ -1920,7 +1911,6 @@ private fun PlayerProgressBarSection(
                     Surface(
                         shape = RoundedCornerShape(6.dp),
                         color = palette.secondaryButtonContainer.copy(alpha = 0.65f),
-                        border = BorderStroke(0.5.dp, palette.cardOutlineColor.copy(alpha = 0.35f)),
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
                             .then(
@@ -2656,7 +2646,6 @@ private fun SaltFullLyricsView(
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = palette.cardSurfaceColor.copy(alpha = 0.92f),
-                border = BorderStroke(1.dp, palette.cardOutlineColor.copy(alpha = 0.35f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 8.dp)
@@ -2992,12 +2981,6 @@ private fun QuickFunctionsCards(
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text("模糊歌曲封面背景", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = cardText)
-                Text(
-                    if (blurCoverBg) "已开启 · 使用高斯模糊歌曲封面作为播放页背景"
-                    else "已关闭 · 使用当前应用背景色（取色背景或纯黑/纯白）",
-                    fontSize = 12.sp,
-                    color = cardSubText
-                )
             }
             Switch(
                 checked = blurCoverBg,
@@ -3034,7 +3017,6 @@ private fun QuickFunctionsCards(
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text("播放状态", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = cardText)
-                    Text("查看实际比特率、采样率、位深、响度与通道信息", fontSize = 12.sp, color = cardSubText)
                 }
                 Icon(
                     imageVector = Icons.Rounded.ExpandMore,
@@ -3166,14 +3148,15 @@ private fun QuickFunctionsCards(
                     }
                     val uacTag = if (!uacVersion.isNullOrBlank() && uacVersion != "未连接") " ($uacVersion)" else ""
                     val subText = when {
-                        isUac3Unsupported -> "检测到 UAC 3.0 设备，暂不支持独占模式（已使用系统通道）"
+                        isUac3Unsupported -> "UAC 3.0 暂不支持独占"
                         isUsbExclusiveActive -> "已独占绑定: $usbDeviceName$uacTag"
                         isUsbPendingPermission -> "待授权: 请确认 USB 权限以启用独占 ($usbDeviceName$uacTag)"
-                        isUsbExclusive -> "开关已开启 · 等待 USB DAC 声卡接入"
-                        hasDevice -> "已检测到: $usbDeviceName$uacTag (点击展开配置)"
-                        else -> "绕过系统混音与重采样，直连 USB DAC 实现无损源码输出"
+                        hasDevice -> "$usbDeviceName$uacTag"
+                        else -> null
                     }
-                    Text(subText, fontSize = 12.sp, color = cardSubText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (subText != null) {
+                        Text(subText, fontSize = 12.sp, color = cardSubText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
                 Spacer(Modifier.width(6.dp))
                 Icon(
@@ -3294,7 +3277,6 @@ private fun QuickFunctionsCards(
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text("添加到歌单", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = cardText)
-                    Text("将当前歌曲添加至自定义本地或云端歌单", fontSize = 12.sp, color = cardSubText)
                 }
                 Icon(
                     imageVector = Icons.Rounded.ExpandMore,
@@ -3400,19 +3382,20 @@ private fun QuickFunctionsCards(
                     val subtitleText = when {
                         isDownloading && taskState != null && taskState.totalBytes > 0L -> {
                             val pct = (taskState.progress * 100f).roundToInt()
-                            "正在下载 (${taskState.targetQuality.label}) · $pct%"
+                            "${taskState.targetQuality.label} · $pct%"
                         }
-                        isDownloading -> "正在解析并下载音频..."
-                        isDownloaded -> "已保存到本地，点击可选择其他音质重新下载"
-                        else -> "选择目标音质并保存音频到本地"
+                        isDownloading -> "正在下载..."
+                        else -> null
                     }
-                    Text(
-                        text = subtitleText,
-                        fontSize = 12.sp,
-                        color = cardSubText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    if (subtitleText != null) {
+                        Text(
+                            text = subtitleText,
+                            fontSize = 12.sp,
+                            color = cardSubText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
@@ -3461,17 +3444,14 @@ private fun UsbExclusiveSubMenuContent(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("启用 USB 硬件独占", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = cardText)
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        when {
-                            isPendingPermission -> "待授权 · 尚未获得 USB 访问权限，独占尚未生效"
-                            isExclusiveActive -> "已启用 · 已绕过系统混音直连 USB DAC，自动旁路音量均衡 DSP"
-                            hasDevice -> "直接接管 USB DAC 输出通道，绕过系统混音与重采样；开启后自动旁路音量均衡"
-                            else -> "连接 USB DAC 或小尾巴后，可绕过 Android 系统重采样实现无损源码直通"
-                        },
-                        fontSize = 12.sp,
-                        color = cardSubText
-                    )
+                    if (isPendingPermission) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            "待授权 · 尚未获得 USB 访问权限，独占尚未生效",
+                            fontSize = 12.sp,
+                            color = cardSubText
+                        )
+                    }
                 }
                 Spacer(Modifier.width(8.dp))
                 Switch(
@@ -3529,17 +3509,14 @@ private fun UsbExclusiveSubMenuContent(
             UsbAttenuationMatchMode.GLOBAL -> usbDefaultAttenuationDb
             else -> activeDeviceKey?.let { usbDeviceAttenuationMap[it] } ?: usbDefaultAttenuationDb
         }
-        val sliderTargetLabel = when {
-            usbAttenuationMatchMode == UsbAttenuationMatchMode.GLOBAL ->
-                "全局默认衰减"
-            activeDeviceKey != null -> {
-                val uidSuffix = deviceDetails
-                    ?.takeIf { it.vendorId != 0 || it.productId != 0 }
-                    ?.let { " (${it.formattedVidPid})" }
-                    .orEmpty()
-                "当前设备: ${currentUsbName ?: activeDeviceKey}$uidSuffix"
-            }
-            else -> "未连接 USB 设备（调整默认回退衰减）"
+        val sliderTargetLabel = if (usbAttenuationMatchMode != UsbAttenuationMatchMode.GLOBAL && activeDeviceKey != null) {
+            val uidSuffix = deviceDetails
+                ?.takeIf { it.vendorId != 0 || it.productId != 0 }
+                ?.let { " (${it.formattedVidPid})" }
+                .orEmpty()
+            "${currentUsbName ?: activeDeviceKey}$uidSuffix"
+        } else {
+            null
         }
 
         Surface(
@@ -3568,16 +3545,6 @@ private fun UsbExclusiveSubMenuContent(
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = cardText
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = if (usbPreAttenuationEnabled) {
-                                "已开启 · ${usbAttenuationMatchMode.label} (${String.format("%.1f dB", activeDb)})，USB 独占与标准模式均生效"
-                            } else {
-                                "已关闭 · 按原始电平输出，避免高推力 USB 小尾巴低音量档位偏大"
-                            },
-                            fontSize = 12.sp,
-                            color = cardSubText
                         )
                     }
                     Spacer(Modifier.width(8.dp))
@@ -3630,15 +3597,19 @@ private fun UsbExclusiveSubMenuContent(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = sliderTargetLabel,
-                                fontSize = 12.sp,
-                                color = cardSubText,
-                                modifier = Modifier.weight(1f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(Modifier.width(8.dp))
+                            if (sliderTargetLabel != null) {
+                                Text(
+                                    text = sliderTargetLabel,
+                                    fontSize = 12.sp,
+                                    color = cardSubText,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.width(8.dp))
+                            } else {
+                                Spacer(Modifier.weight(1f))
+                            }
                             Text(
                                 text = String.format("%.1f dB", activeDb),
                                 fontSize = 13.sp,

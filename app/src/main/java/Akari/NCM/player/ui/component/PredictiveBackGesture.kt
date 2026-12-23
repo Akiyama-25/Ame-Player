@@ -258,7 +258,7 @@ fun Modifier.predictiveBackForeground(
     val cornerRadius = (28f * cornerFraction).dp
     shape = RoundedCornerShape(cornerRadius)
     clip = cornerFraction > 0.01f
-    shadowElevation = (20f * eased).dp.toPx()
+    shadowElevation = 0f
 
     val horizontalDirection = if (state.swipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
     val maxHorizontalShiftPx = (size.width * 0.06f).coerceAtMost(28.dp.toPx())

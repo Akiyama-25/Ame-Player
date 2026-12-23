@@ -290,9 +290,9 @@ fun ImageCropDialog(
                             Image(
                                 bitmap = imageBitmap,
                                 contentDescription = null,
-                                contentScale = ContentScale.FillBounds,
+                                contentScale = ContentScale.Fit,
                                 modifier = Modifier
-                                    .size(width = imgWidthDp, height = imgHeightDp)
+                                    .requiredSize(width = imgWidthDp, height = imgHeightDp)
                                     .graphicsLayer {
                                         scaleX = scale
                                         scaleY = scale
