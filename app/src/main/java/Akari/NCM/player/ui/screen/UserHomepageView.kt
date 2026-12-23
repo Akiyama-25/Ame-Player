@@ -37,10 +37,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -257,6 +260,13 @@ internal fun DiscoverBlocksHomepage(
                 isMedium -> 14.dp
                 else -> 12.dp
             }
+            val density = LocalDensity.current
+            val textMeasurer = rememberTextMeasurer()
+            val baseTextStyle = LocalTextStyle.current
+            val creativeCardWidthPx = with(density) { creativeCardWidth.roundToPx().coerceAtLeast(1) }
+            val creativeTitleStyle = remember(baseTextStyle, creativeTitleSize, creativeLineHeight) {
+                baseTextStyle.copy(fontSize = creativeTitleSize, lineHeight = creativeLineHeight)
+            }
 
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -368,6 +378,21 @@ internal fun DiscoverBlocksHomepage(
                     items = blocks,
                     key = { it.blockCode.ifBlank { it.title } }
                 ) { block ->
+                    val blockMaxTitleLines = remember(
+                        block.creatives,
+                        creativeCardWidthPx,
+                        creativeTitleStyle,
+                        textMeasurer
+                    ) {
+                        block.creatives.maxOfOrNull { creative ->
+                            if (creative.title.isEmpty()) 1
+                            else textMeasurer.measure(
+                                text = creative.title,
+                                style = creativeTitleStyle,
+                                constraints = Constraints(maxWidth = creativeCardWidthPx)
+                            ).lineCount
+                        }?.coerceAtLeast(1) ?: 1
+                    }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -395,6 +420,7 @@ internal fun DiscoverBlocksHomepage(
                                     cornerRadius = creativeCornerRadius,
                                     titleSize = creativeTitleSize,
                                     lineHeight = creativeLineHeight,
+                                    minTitleLines = blockMaxTitleLines,
                                     onClick = {
                                         when (creative.resolveLoadType()) {
                                             PlaylistLoadType.SONG_RADIO -> {
@@ -686,10 +712,7 @@ internal fun PlaylistGridItem(
         Text(
             text = playlist.name,
             fontSize = titleFontSize,
-            minLines = 2,
-            maxLines = 2,
             lineHeight = titleLineHeight,
-            overflow = TextOverflow.Ellipsis,
             color = MaterialTheme.colorScheme.onSurface
         )
     }
@@ -885,6 +908,7 @@ internal fun BlockCreativeCard(
     cornerRadius: Dp = 8.dp,
     titleSize: TextUnit = 12.sp,
     lineHeight: TextUnit = 16.sp,
+    minTitleLines: Int = 1,
     onClick: () -> Unit
 ) {
     Column(
@@ -909,10 +933,8 @@ internal fun BlockCreativeCard(
         Text(
             text = creative.title,
             fontSize = titleSize,
-            minLines = 2,
-            maxLines = 2,
-            lineHeight = lineHeight,
-            overflow = TextOverflow.Ellipsis
+            minLines = minTitleLines,
+            lineHeight = lineHeight
         )
     }
 }

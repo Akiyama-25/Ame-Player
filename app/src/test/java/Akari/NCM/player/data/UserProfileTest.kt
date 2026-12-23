@@ -68,7 +68,11 @@ class UserProfileTest {
             "雨音_Ame-Player",
             "a".repeat(24),
             "雨".repeat(24),
-            "中A_b-C文dE_f-G"
+            "中A_b-C文dE_f-G",
+            "Akiyama25",
+            "Ame25",
+            "用户123",
+            "12345"
         )
         for (nickname in validCases) {
             assertTrue("Expected valid nickname: $nickname", UserProfileValidator.isValidNickname(nickname))
@@ -90,9 +94,6 @@ class UserProfileTest {
             "Ame User",         // contains space
             " Akari",           // leading space
             "Akari ",           // trailing space
-            "Ame25",            // contains digits
-            "用户123",           // contains digits
-            "12345",            // only digits
             "Akari@NCM",        // contains @
             "Ame.Player",       // contains dot
             "雨音~",             // contains tilde

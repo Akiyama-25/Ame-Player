@@ -521,8 +521,8 @@ private fun UserProfileEditContent(
                             val hintText = when {
                                 nicknameBlocksSave -> nicknameValidation.errorMessage ?: "昵称格式不符合要求"
                                 !nicknameChanged && !nicknameValidation.isValid ->
-                                    "当前昵称保持不变；如需修改，仅支持 2-24 位中文、字母、\"-\" 和 \"_\""
-                                else -> "支持 2-24 位中文、英文字母、\"-\" 和 \"_\""
+                                    "当前昵称保持不变；如需修改，仅支持 2-24 位中文、字母、数字、\"-\" 和 \"_\""
+                                else -> "支持 2-24 位中文、英文字母、数字、\"-\" 和 \"_\""
                             }
                             Text(text = hintText)
                         },

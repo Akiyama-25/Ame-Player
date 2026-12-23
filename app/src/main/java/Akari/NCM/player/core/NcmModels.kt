@@ -78,8 +78,8 @@ object UserProfileValidator {
     const val MIN_NICKNAME_LENGTH = 2
     const val MAX_NICKNAME_LENGTH = 24
     const val MAX_SIGNATURE_LENGTH = 300
-    val NICKNAME_REGEX = Regex("^[\\u4E00-\\u9FFFa-zA-Z_-]{2,24}$")
-    private val ALLOWED_CHARS_REGEX = Regex("^[\\u4E00-\\u9FFFa-zA-Z_-]+$")
+    val NICKNAME_REGEX = Regex("^[\\u4E00-\\u9FFFa-zA-Z0-9_-]{2,24}$")
+    private val ALLOWED_CHARS_REGEX = Regex("^[\\u4E00-\\u9FFFa-zA-Z0-9_-]+$")
 
     fun isValidNickname(nickname: String): Boolean = NICKNAME_REGEX.matches(nickname)
 
@@ -94,7 +94,7 @@ object UserProfileValidator {
             return NicknameValidationResult(false, "昵称不能超过 $MAX_NICKNAME_LENGTH 个字符")
         }
         if (!ALLOWED_CHARS_REGEX.matches(nickname)) {
-            return NicknameValidationResult(false, "昵称仅支持中文、英文字母、\"-\" 和 \"_\"")
+            return NicknameValidationResult(false, "昵称仅支持中文、英文字母、数字、\"-\" 和 \"_\"")
         }
         return NicknameValidationResult(true, null)
     }
