@@ -11,11 +11,19 @@ import Akari.NCM.player.player.AmePlayerEngine
 import Akari.NCM.player.ui.component.AddSongsToPlaylistDialog
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -423,8 +431,8 @@ fun OnlinePlaylistDetailView(
     val renderInPlaylistSearch: @Composable () -> Unit = {
         AnimatedVisibility(
             visible = isPlaylistSearchActive,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut()
+            enter = expandVertically(tween(260, easing = FastOutSlowInEasing)) + fadeIn(tween(220)),
+            exit = shrinkVertically(tween(220, easing = FastOutSlowInEasing)) + fadeOut(tween(180))
         ) {
             OutlinedTextField(
                 value = inPlaylistSearchQuery,
@@ -517,7 +525,24 @@ fun OnlinePlaylistDetailView(
                 .wrapContentWidth(Alignment.CenterHorizontally)
                 .widthIn(max = 840.dp)
         ) {
-        if (target.isArtist && artistTab == 1) {
+        AnimatedContent(
+            targetState = if (target.isArtist) artistTab else 0,
+            transitionSpec = {
+                val direction = if (targetState > initialState) 1 else -1
+                (slideInHorizontally(
+                    animationSpec = tween(300, easing = FastOutSlowInEasing),
+                    initialOffsetX = { fullWidth -> direction * fullWidth / 5 }
+                ) + fadeIn(tween(260))) togetherWith (
+                    slideOutHorizontally(
+                        animationSpec = tween(260, easing = FastOutSlowInEasing),
+                        targetOffsetX = { fullWidth -> -direction * fullWidth / 5 }
+                    ) + fadeOut(tween(200))
+                )
+            },
+            label = "ArtistDetailTabTransition",
+            modifier = Modifier.fillMaxSize()
+        ) { activeArtistTab ->
+        if (target.isArtist && activeArtistTab == 1) {
             // 歌手专辑标签页
             if (isAlbumsLoading || albumsError != null || artistAlbums.isEmpty()) {
                 Column(modifier = Modifier.fillMaxSize().padding(top = statusBarTop)) {
@@ -697,30 +722,53 @@ fun OnlinePlaylistDetailView(
                     }
                     item(key = "in_playlist_search") { renderInPlaylistSearch() }
                     item(key = "action_row") {
-                        if (isMultiSelectMode) {
-                            TrackMultiSelectActionBar(
-                                selectedCount = selectedSongIds.size,
-                                totalCount = displayedSongs.size,
-                                onExit = {
-                                    isMultiSelectMode = false
-                                    selectedSongIds = emptySet()
-                                },
-                                onToggleSelectAll = {
-                                    val allDisplayedIds = displayedSongs.map { it.second.id }.toSet()
-                                    selectedSongIds = if (allDisplayedIds.isNotEmpty() && selectedSongIds.containsAll(allDisplayedIds)) {
-                                        emptySet()
-                                    } else {
-                                        allDisplayedIds
+                        val multiSelectEasing = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+                        AnimatedContent(
+                            targetState = isMultiSelectMode,
+                            transitionSpec = {
+                                val enterOffset = if (targetState) { w: Int -> w / 4 } else { w: Int -> -w / 4 }
+                                val exitOffset = if (targetState) { w: Int -> -w / 4 } else { w: Int -> w / 4 }
+                                (slideInHorizontally(
+                                    animationSpec = tween(320, easing = multiSelectEasing),
+                                    initialOffsetX = enterOffset
+                                ) + fadeIn(tween(280, easing = multiSelectEasing))).togetherWith(
+                                    slideOutHorizontally(
+                                        animationSpec = tween(280, easing = multiSelectEasing),
+                                        targetOffsetX = exitOffset
+                                    ) + fadeOut(tween(220, easing = multiSelectEasing))
+                                ).using(
+                                    SizeTransform(clip = false) { _, _ ->
+                                        tween(320, easing = multiSelectEasing)
                                     }
-                                },
-                                onAddToPlaylist = {
-                                    if (selectedSongIds.isNotEmpty()) {
-                                        showBatchAddDialog = true
+                                )
+                            },
+                            label = "OnlinePlaylistMultiSelectActionBar"
+                        ) { inMultiSelect ->
+                            if (inMultiSelect) {
+                                TrackMultiSelectActionBar(
+                                    selectedCount = selectedSongIds.size,
+                                    totalCount = displayedSongs.size,
+                                    onExit = {
+                                        isMultiSelectMode = false
+                                        selectedSongIds = emptySet()
+                                    },
+                                    onToggleSelectAll = {
+                                        val allDisplayedIds = displayedSongs.map { it.second.id }.toSet()
+                                        selectedSongIds = if (allDisplayedIds.isNotEmpty() && selectedSongIds.containsAll(allDisplayedIds)) {
+                                            emptySet()
+                                        } else {
+                                            allDisplayedIds
+                                        }
+                                    },
+                                    onAddToPlaylist = {
+                                        if (selectedSongIds.isNotEmpty()) {
+                                            showBatchAddDialog = true
+                                        }
                                     }
-                                }
-                            )
-                        } else {
-                            renderActionRow()
+                                )
+                            } else {
+                                renderActionRow()
+                            }
                         }
                     }
                     items(displayedSongs, key = { "${it.first}_${it.second.id}" }) { (_, onlineMedia, isMatched) ->
@@ -772,6 +820,7 @@ fun OnlinePlaylistDetailView(
                     }
                 }
             }
+        }
         }
         }
     }

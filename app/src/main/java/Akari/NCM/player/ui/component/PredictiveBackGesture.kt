@@ -34,6 +34,9 @@ import kotlin.coroutines.coroutineContext
  */
 val PredictiveBackEasing = CubicBezierEasing(0.1f, 0.1f, 0f, 1f)
 
+/** 预见性返回手势提交后的收尾动画时长 */
+const val PREDICTIVE_BACK_COMMIT_DURATION_MS = 350
+
 /**
  * 封装 AOSP 预见性返回手势的实时状态，支持跨页面与页内组件的跟手缩放、圆角形变与边缘位移。
  */
@@ -105,7 +108,7 @@ class PredictiveBackState {
                         initialValue = 0f,
                         targetValue = 1f,
                         animationSpec = tween(
-                            durationMillis = 240,
+                            durationMillis = PREDICTIVE_BACK_COMMIT_DURATION_MS,
                             easing = PredictiveBackEasing
                         )
                     ) { value, _ ->

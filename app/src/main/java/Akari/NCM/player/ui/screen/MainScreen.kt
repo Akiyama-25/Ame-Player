@@ -981,8 +981,8 @@ fun MainScreen(
                                                                 item(key = "local_in_playlist_search") {
                                                                     androidx.compose.animation.AnimatedVisibility(
                                                                         visible = isPlaylistSearchActive,
-                                                                        enter = expandVertically() + fadeIn(),
-                                                                        exit = shrinkVertically() + fadeOut()
+                                                                        enter = expandVertically(tween(260, easing = FastOutSlowInEasing)) + fadeIn(tween(220)),
+                                                                        exit = shrinkVertically(tween(220, easing = FastOutSlowInEasing)) + fadeOut(tween(180))
                                                                     ) {
                                                                         OutlinedTextField(
                                                                             value = inPlaylistSearchQuery,
@@ -1013,7 +1013,29 @@ fun MainScreen(
 
                                                                 // Multi-select Action Bar OR Play All Action Row
                                                                 item(key = "local_action_row") {
-                                                                    if (isTrackMultiSelectMode) {
+                                                                    val trackMultiSelectEasing = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+                                                                    AnimatedContent(
+                                                                        targetState = isTrackMultiSelectMode,
+                                                                        transitionSpec = {
+                                                                            val enterOffset = if (targetState) { w: Int -> w / 4 } else { w: Int -> -w / 4 }
+                                                                            val exitOffset = if (targetState) { w: Int -> -w / 4 } else { w: Int -> w / 4 }
+                                                                            (slideInHorizontally(
+                                                                                animationSpec = tween(320, easing = trackMultiSelectEasing),
+                                                                                initialOffsetX = enterOffset
+                                                                            ) + fadeIn(tween(280, easing = trackMultiSelectEasing))).togetherWith(
+                                                                                slideOutHorizontally(
+                                                                                    animationSpec = tween(280, easing = trackMultiSelectEasing),
+                                                                                    targetOffsetX = exitOffset
+                                                                                ) + fadeOut(tween(220, easing = trackMultiSelectEasing))
+                                                                            ).using(
+                                                                                SizeTransform(clip = false) { _, _ ->
+                                                                                    tween(320, easing = trackMultiSelectEasing)
+                                                                                }
+                                                                            )
+                                                                        },
+                                                                        label = "LocalPlaylistMultiSelectActionBar"
+                                                                    ) { inTrackMultiSelect ->
+                                                                    if (inTrackMultiSelect) {
                                                                         TrackMultiSelectActionBar(
                                                                             selectedCount = selectedTrackKeys.size,
                                                                             totalCount = displayedSongs.size,
@@ -1133,6 +1155,9 @@ fun MainScreen(
                                                                                 }
                                                                             }
                                                                         }
+                                                                    } else {
+                                                                        Spacer(modifier = Modifier.height(0.dp))
+                                                                    }
                                                                     }
                                                                 }
 
@@ -1284,8 +1309,8 @@ fun MainScreen(
                             // 常驻悬浮底部播放状态栏（无外圈背景遮罩，直接悬浮于主页面内容上方）
                             androidx.compose.animation.AnimatedVisibility(
                                 visible = !showPlayerScreen && !showSearchScreen,
-                                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-                                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+                                enter = slideInVertically(initialOffsetY = { it }, animationSpec = tween(300, easing = FastOutSlowInEasing)) + fadeIn(tween(240)),
+                                exit = slideOutVertically(targetOffsetY = { it }, animationSpec = tween(240, easing = FastOutSlowInEasing)) + fadeOut(tween(200)),
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .then(
@@ -1377,8 +1402,8 @@ fun MainScreen(
         // 搜索页悬浮迷你播放条（位于 SearchScreen 上方，低于 PlayerScreen / SettingsScreen / PlayQueueDrawer）
         AnimatedVisibility(
             visible = showSearchScreen && !showPlayerScreen && !showSettingsScreen && !showLogScreen && !showWebLoginScreen && !isSearchInputInProgress,
-            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+            enter = slideInVertically(initialOffsetY = { it }, animationSpec = tween(300, easing = FastOutSlowInEasing)) + fadeIn(tween(240)),
+            exit = slideOutVertically(targetOffsetY = { it }, animationSpec = tween(240, easing = FastOutSlowInEasing)) + fadeOut(tween(200)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .windowInsetsPadding(WindowInsets.navigationBars)
@@ -2900,13 +2925,19 @@ fun SongItem(
         Modifier.clickable(onClick = onClick)
     }
 
+    val itemContainerColor by animateColorAsState(
+        targetValue = if (isMultiSelectMode && isSelected) {
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.42f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        animationSpec = tween(260, easing = FastOutSlowInEasing),
+        label = "SongItemContainerColor"
+    )
+
     ListItem(
         colors = ListItemDefaults.colors(
-            containerColor = if (isMultiSelectMode && isSelected) {
-                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.42f)
-            } else {
-                MaterialTheme.colorScheme.surface
-            }
+            containerColor = itemContainerColor
         ),
         headlineContent = {
             Text(
@@ -2942,7 +2973,11 @@ fun SongItem(
         },
         leadingContent = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (isMultiSelectMode) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = isMultiSelectMode,
+                    enter = fadeIn(tween(240)) + expandHorizontally(tween(260, easing = FastOutSlowInEasing)),
+                    exit = fadeOut(tween(180)) + shrinkHorizontally(tween(220, easing = FastOutSlowInEasing))
+                ) {
                     Checkbox(
                         checked = isSelected,
                         onCheckedChange = { onClick() },
@@ -3036,8 +3071,12 @@ fun SongItem(
                     Spacer(modifier = Modifier.width(4.dp))
                 }
 
-                if (!isMultiSelectMode && onActionClick != null) {
-                    IconButton(onClick = onActionClick) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = !isMultiSelectMode && onActionClick != null,
+                    enter = fadeIn(tween(240)) + expandHorizontally(tween(260, easing = FastOutSlowInEasing)),
+                    exit = fadeOut(tween(180)) + shrinkHorizontally(tween(220, easing = FastOutSlowInEasing))
+                ) {
+                    IconButton(onClick = { onActionClick?.invoke() }) {
                         Icon(
                             Icons.Rounded.MoreVert,
                             contentDescription = "歌曲操作",

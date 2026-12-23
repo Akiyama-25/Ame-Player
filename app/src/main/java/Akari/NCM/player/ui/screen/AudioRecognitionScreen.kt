@@ -41,8 +41,12 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -849,6 +853,14 @@ fun AudioRecognitionScreen(
             item(key = "recognition_workspace") {
                 AnimatedContent(
                     targetState = selectedSource,
+                    transitionSpec = {
+                        (fadeIn(tween(280, easing = FastOutSlowInEasing)) togetherWith
+                            fadeOut(tween(220, easing = FastOutSlowInEasing))).using(
+                            SizeTransform(clip = false) { _, _ ->
+                                tween(280, easing = FastOutSlowInEasing)
+                            }
+                        )
+                    },
                     label = "recognition_source_content"
                 ) { source ->
                     when (source) {
@@ -1219,7 +1231,11 @@ private fun LiveCaptureCard(
             Spacer(modifier = Modifier.height(16.dp))
 
             // 实时音柱可视化
-            AnimatedVisibility(visible = isRecognizing, enter = fadeIn(), exit = fadeOut()) {
+            AnimatedVisibility(
+                visible = isRecognizing,
+                enter = fadeIn(tween(260, easing = FastOutSlowInEasing)) + expandVertically(tween(260, easing = FastOutSlowInEasing)),
+                exit = fadeOut(tween(200, easing = FastOutSlowInEasing)) + shrinkVertically(tween(200, easing = FastOutSlowInEasing))
+            ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp),

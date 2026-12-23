@@ -10,6 +10,12 @@ import Akari.NCM.player.core.OnlinePlaylistTarget
 import Akari.NCM.player.core.PlayableMedia
 import Akari.NCM.player.core.PlaylistLoadType
 import Akari.NCM.player.data.UserSessionManager
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -71,17 +77,25 @@ fun UserHomepageView(
 ) {
     val mode by sessionManager.homepageModeState.collectAsState()
     
-    when (mode) {
-        HomepageMode.APP_LIKE -> DiscoverBlocksHomepage(
-            ncmApi = ncmApi,
-            sessionManager = sessionManager,
-            refreshTrigger = refreshTrigger,
-            onPlaylistClick = onPlaylistClick,
-            onDailyRecommendClick = onDailyRecommendClick,
-            onInfinitePlayClick = onInfinitePlayClick
-        )
-        HomepageMode.DAILY_ONLY -> DailyOnlyHomepage(ncmApi, sessionManager, refreshTrigger, onPlaylistClick)
-        HomepageMode.HIGH_QUALITY_ONLY -> HighQualityOnlyHomepage(ncmApi, refreshTrigger, onPlaylistClick)
+    AnimatedContent(
+        targetState = mode,
+        transitionSpec = {
+            fadeIn(animationSpec = tween(300)) togetherWith fadeOut(animationSpec = tween(300))
+        },
+        label = "HomepageModeTransition"
+    ) { currentMode ->
+        when (currentMode) {
+            HomepageMode.APP_LIKE -> DiscoverBlocksHomepage(
+                ncmApi = ncmApi,
+                sessionManager = sessionManager,
+                refreshTrigger = refreshTrigger,
+                onPlaylistClick = onPlaylistClick,
+                onDailyRecommendClick = onDailyRecommendClick,
+                onInfinitePlayClick = onInfinitePlayClick
+            )
+            HomepageMode.DAILY_ONLY -> DailyOnlyHomepage(ncmApi, sessionManager, refreshTrigger, onPlaylistClick)
+            HomepageMode.HIGH_QUALITY_ONLY -> HighQualityOnlyHomepage(ncmApi, refreshTrigger, onPlaylistClick)
+        }
     }
 }
 
@@ -159,7 +173,12 @@ internal fun DiscoverBlocksHomepage(
         isLoading = false
     }
 
-    if (isLoading) {
+    Crossfade(
+        targetState = isLoading,
+        animationSpec = tween(300),
+        label = "DiscoverHomepageLoadingTransition"
+    ) { loading ->
+    if (loading) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator()
         }
@@ -450,6 +469,7 @@ internal fun DiscoverBlocksHomepage(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -472,12 +492,18 @@ internal fun DailyOnlyHomepage(ncmApi: NcmApi, sessionManager: UserSessionManage
         isLoading = false
     }
 
-    if (isLoading) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
+    Crossfade(
+        targetState = isLoading,
+        animationSpec = tween(300),
+        label = "DailyHomepageLoadingTransition"
+    ) { loading ->
+        if (loading) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        } else {
+            PlaylistGrid(playlists, onPlaylistClick)
         }
-    } else {
-        PlaylistGrid(playlists, onPlaylistClick)
     }
 }
 
@@ -492,12 +518,18 @@ internal fun HighQualityOnlyHomepage(ncmApi: NcmApi, refreshTrigger: Int = 0, on
         isLoading = false
     }
 
-    if (isLoading) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
+    Crossfade(
+        targetState = isLoading,
+        animationSpec = tween(300),
+        label = "HighQualityHomepageLoadingTransition"
+    ) { loading ->
+        if (loading) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        } else {
+            PlaylistGrid(playlists, onPlaylistClick)
         }
-    } else {
-        PlaylistGrid(playlists, onPlaylistClick)
     }
 }
 
