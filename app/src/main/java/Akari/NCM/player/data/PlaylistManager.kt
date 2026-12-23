@@ -1014,7 +1014,11 @@ init {
         return updatedItem
     }
 
-    fun reorderSongsInPlaylist(playlistId: String, orderedSongs: List<PlayableMediaDTO>): CustomPlaylist? {
+    fun reorderSongsInPlaylist(
+        playlistId: String,
+        orderedSongs: List<PlayableMediaDTO>,
+        persistAsync: Boolean = false
+    ): CustomPlaylist? {
         var updatedItem: CustomPlaylist? = null
         _playlists.value = _playlists.value.map { playlist ->
             if (playlist.id == playlistId) {
@@ -1024,7 +1028,7 @@ init {
             } else playlist
         }
         if (updatedItem != null) {
-            savePlaylists()
+            savePlaylists(rebuildLocalCache = false, asyncDiskWrite = persistAsync)
         }
         return updatedItem
     }
