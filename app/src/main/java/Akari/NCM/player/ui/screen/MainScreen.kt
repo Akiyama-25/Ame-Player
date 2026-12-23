@@ -1461,11 +1461,6 @@ fun MainScreen(
                                                                         val trackItemModifier = if (canDragReorderTracks) {
                                                                             Modifier
                                                                                 .zIndex(if (isDraggingThis) 10f else 0f)
-                                                                                .graphicsLayer {
-                                                                                    translationY = if (isDraggingThis) draggedTrackOffsetY else 0f
-                                                                                    scaleX = dragScale
-                                                                                    scaleY = dragScale
-                                                                                }
                                                                                 .pointerInput(trackKey, true) {
                                                                                     detectDragGesturesAfterLongPress(
                                                                                         onDragStart = {
@@ -1501,6 +1496,11 @@ fun MainScreen(
                                                                                             }
                                                                                         }
                                                                                     )
+                                                                                }
+                                                                                .graphicsLayer {
+                                                                                    translationY = if (isDraggingThis) draggedTrackOffsetY else 0f
+                                                                                    scaleX = dragScale
+                                                                                    scaleY = dragScale
                                                                                 }
                                                                                 .testTag("playlist_track_item_${media.id}")
                                                                         } else {
@@ -3147,14 +3147,6 @@ private fun PlaylistsView(
                             .fillMaxWidth()
                             .padding(vertical = 6.dp)
                             .zIndex(if (isDraggingThis) 10f else 0f)
-                            .graphicsLayer {
-                                val slideProgress = categorySlideProgress.value
-                                translationX = if (isDraggingThis) 0f else slideProgress * 56.dp.toPx()
-                                translationY = if (isDraggingThis) dragOffsetY else 0f
-                                alpha = if (isDraggingThis) 1f else (1f - kotlin.math.abs(slideProgress) * 0.65f).coerceIn(0f, 1f)
-                                scaleX = scale
-                                scaleY = scale
-                            }
                             .pointerInput(playlist.id) {
                                 detectDragGesturesAfterLongPress(
                                     onDragStart = {
@@ -3206,6 +3198,14 @@ private fun PlaylistsView(
                                         }
                                     }
                                 )
+                            }
+                            .graphicsLayer {
+                                val slideProgress = categorySlideProgress.value
+                                translationX = if (isDraggingThis) 0f else slideProgress * 56.dp.toPx()
+                                translationY = if (isDraggingThis) dragOffsetY else 0f
+                                alpha = if (isDraggingThis) 1f else (1f - kotlin.math.abs(slideProgress) * 0.65f).coerceIn(0f, 1f)
+                                scaleX = scale
+                                scaleY = scale
                             }
                             .clickable {
                                 if (isPlaylistManageMode) {
