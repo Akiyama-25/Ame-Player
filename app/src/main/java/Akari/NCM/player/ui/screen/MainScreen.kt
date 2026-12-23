@@ -15,6 +15,7 @@ import Akari.NCM.player.data.DownloadStatus
 import Akari.NCM.player.data.LyricsManager
 import Akari.NCM.player.data.LocalFolderManager
 import Akari.NCM.player.data.NcmFileScanner
+import Akari.NCM.player.data.PlayableMediaDTO
 import Akari.NCM.player.data.PlaylistCategory
 import Akari.NCM.player.data.PlaylistManager
 import Akari.NCM.player.data.PlaylistSortMode
@@ -129,6 +130,7 @@ import coil.request.ImageRequest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -856,21 +858,171 @@ fun MainScreen(
                                                     var inPlaylistSearchQuery by remember(currentPlaylist.id) { mutableStateOf("") }
                                                     var isPlaylistSearchActive by remember(currentPlaylist.id) { mutableStateOf(false) }
 
-                                                    // 本地/云端同步歌单曲目长按多选状态
+                                                    // 本地/云端同步歌单曲目长按多选与拖拽排序状态
                                                     var isTrackMultiSelectMode by remember(currentPlaylist.id) { mutableStateOf(false) }
                                                     var selectedTrackKeys by remember(currentPlaylist.id) { mutableStateOf<Set<String>>(emptySet()) }
                                                     var showBatchAddTracksDialog by remember(currentPlaylist.id) { mutableStateOf(false) }
+                                                    var workingTracks by remember(currentPlaylist.id) {
+                                                        mutableStateOf(buildReorderableTrackEntries(currentPlaylist.songs))
+                                                    }
+                                                    var draggedTrackKey by remember(currentPlaylist.id) { mutableStateOf<String?>(null) }
+                                                    var draggedTrackOffsetY by remember(currentPlaylist.id) { mutableFloatStateOf(0f) }
+                                                    var isTrackDragVisualActive by remember(currentPlaylist.id) { mutableStateOf(false) }
+                                                    var suppressNextTrackClick by remember(currentPlaylist.id) { mutableStateOf(false) }
+                                                    val trackHaptic = LocalHapticFeedback.current
+                                                    val trackDragDensity = LocalDensity.current
+                                                    val trackDragSlopPx = with(trackDragDensity) { 6.dp.toPx() }
+                                                    val trackAutoScrollEdgePx = with(trackDragDensity) { 88.dp.toPx() }
+                                                    val trackAutoScrollMinSpeedPx = with(trackDragDensity) { 260.dp.toPx() }
+                                                    val trackAutoScrollMaxSpeedPx = with(trackDragDensity) { 900.dp.toPx() }
 
-                                                    BackHandler(enabled = isTrackMultiSelectMode) {
-                                                        isTrackMultiSelectMode = false
-                                                        selectedTrackKeys = emptySet()
+                                                    fun trySwapDraggedTrack(activeKey: String) {
+                                                        val currentIdx = workingTracks.indexOfFirst { it.stableKey == activeKey }
+                                                        val visibleItems = localPlaylistListState.layoutInfo.visibleItemsInfo
+                                                        val draggedInfo = visibleItems.firstOrNull { it.key == activeKey }
+                                                        if (currentIdx < 0 || draggedInfo == null) return
+
+                                                        val draggedCenterY = draggedInfo.offset + draggedTrackOffsetY + draggedInfo.size / 2f
+                                                        var swapped = false
+
+                                                        if (currentIdx < workingTracks.lastIndex) {
+                                                            val nextKey = workingTracks[currentIdx + 1].stableKey
+                                                            val nextInfo = visibleItems.firstOrNull { it.key == nextKey }
+                                                            if (nextInfo != null && draggedCenterY > nextInfo.offset + nextInfo.size / 2f) {
+                                                                workingTracks = moveListItem(workingTracks, currentIdx, currentIdx + 1)
+                                                                draggedTrackOffsetY -= (nextInfo.offset - draggedInfo.offset)
+                                                                trackHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                swapped = true
+                                                            }
+                                                        }
+                                                        if (!swapped && currentIdx > 0) {
+                                                            val prevKey = workingTracks[currentIdx - 1].stableKey
+                                                            val prevInfo = visibleItems.firstOrNull { it.key == prevKey }
+                                                            if (prevInfo != null && draggedCenterY < prevInfo.offset + prevInfo.size / 2f) {
+                                                                workingTracks = moveListItem(workingTracks, currentIdx, currentIdx - 1)
+                                                                draggedTrackOffsetY += (draggedInfo.offset - prevInfo.offset)
+                                                                trackHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            }
+                                                        }
                                                     }
 
-                                                    val songMatchTriples = remember(currentPlaylist.songs, inPlaylistSearchQuery, customPlaylists) {
-                                                        val allTriples = currentPlaylist.songs.mapIndexed { index, songDto ->
-                                                            val media = songDto.toPlayableMedia()
+                                                    LaunchedEffect(draggedTrackKey, isTrackDragVisualActive) {
+                                                        val activeKey = draggedTrackKey ?: return@LaunchedEffect
+                                                        if (!isTrackDragVisualActive) return@LaunchedEffect
+                                                        var lastFrameNanos = 0L
+                                                        while (isActive && draggedTrackKey == activeKey && isTrackDragVisualActive) {
+                                                            val frameTimeNanos = withFrameNanos { it }
+                                                            val dtSeconds = if (lastFrameNanos == 0L) {
+                                                                0.016f
+                                                            } else {
+                                                                ((frameTimeNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0.004f, 0.05f)
+                                                            }
+                                                            lastFrameNanos = frameTimeNanos
+
+                                                            val layoutInfo = localPlaylistListState.layoutInfo
+                                                            val draggedInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == activeKey }
+                                                            if (draggedInfo != null) {
+                                                                val speedPxPerSec = computeDragAutoScrollSpeed(
+                                                                    itemTop = draggedInfo.offset + draggedTrackOffsetY,
+                                                                    itemBottom = draggedInfo.offset + draggedTrackOffsetY + draggedInfo.size,
+                                                                    viewportStart = layoutInfo.viewportStartOffset,
+                                                                    viewportEnd = layoutInfo.viewportEndOffset,
+                                                                    beforeContentPadding = layoutInfo.beforeContentPadding,
+                                                                    afterContentPadding = layoutInfo.afterContentPadding,
+                                                                    edgeThresholdPx = trackAutoScrollEdgePx,
+                                                                    minSpeedPxPerSec = trackAutoScrollMinSpeedPx,
+                                                                    maxSpeedPxPerSec = trackAutoScrollMaxSpeedPx
+                                                                )
+                                                                if (speedPxPerSec != 0f) {
+                                                                    val consumed = localPlaylistListState.scrollBy(speedPxPerSec * dtSeconds)
+                                                                    if (consumed != 0f) {
+                                                                        draggedTrackOffsetY += consumed
+                                                                        trySwapDraggedTrack(activeKey)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+
+                                                    LaunchedEffect(currentPlaylist.id, currentPlaylist.songs) {
+                                                        if (draggedTrackKey == null && workingTracks.map { it.song } != currentPlaylist.songs) {
+                                                            val rebuilt = buildReorderableTrackEntries(currentPlaylist.songs)
+                                                            workingTracks = rebuilt
+                                                            val validKeys = rebuilt.map { it.stableKey }.toSet()
+                                                            if (selectedTrackKeys.any { it !in validKeys }) {
+                                                                selectedTrackKeys = selectedTrackKeys.intersect(validKeys)
+                                                            }
+                                                        }
+                                                    }
+
+                                                    val canDragReorderTracks = remember(
+                                                        currentPlaylist,
+                                                        hasApi,
+                                                        isLoggedIn,
+                                                        inPlaylistSearchQuery,
+                                                        showMatchStatusPreference,
+                                                        matchFilterMode
+                                                    ) {
+                                                        canReorderPlaylistTracks(
+                                                            playlist = currentPlaylist,
+                                                            hasApi = hasApi,
+                                                            isLoggedIn = isLoggedIn,
+                                                            inPlaylistSearchQuery = inPlaylistSearchQuery,
+                                                            showMatchStatusPreference = showMatchStatusPreference,
+                                                            matchFilterMode = matchFilterMode
+                                                        )
+                                                    }
+
+                                                    val latestCommitReorderedTracks by rememberUpdatedState(newValue = {
+                                                        val reorderedSongs = workingTracks.map { it.song }
+                                                        val orderChanged = reorderedSongs != currentPlaylist.songs
+                                                        draggedTrackKey = null
+                                                        draggedTrackOffsetY = 0f
+                                                        isTrackDragVisualActive = false
+                                                        if (orderChanged) {
+                                                            val updated = playlistManager.reorderSongsInPlaylist(
+                                                                playlistId = currentPlaylist.id,
+                                                                orderedSongs = reorderedSongs,
+                                                                persistAsync = true
+                                                            )
+                                                            if (updated != null) {
+                                                                val cloudId = updated.ncmPlaylistId
+                                                                if (updated.isCloudPlaylist && cloudId != null && cloudId > 0L && hasApi && isLoggedIn) {
+                                                                    val trackIds = updated.songs.mapNotNull { it.id.toLongOrNull() }
+                                                                    scope.launch {
+                                                                        val orderResult = withContext(Dispatchers.IO) {
+                                                                            ncmApi.updatePlaylistTrackOrder(cloudId, trackIds)
+                                                                        }
+                                                                        Toast.makeText(
+                                                                            context,
+                                                                            if (orderResult.isSuccess) "歌单排序已保存并同步云端" else "本地排序已保存（云端同步失败）",
+                                                                            Toast.LENGTH_SHORT
+                                                                        ).show()
+                                                                    }
+                                                                } else {
+                                                                    Toast.makeText(context, "歌单排序已保存", Toast.LENGTH_SHORT).show()
+                                                                }
+                                                            }
+                                                        }
+                                                    })
+
+                                                    val exitTrackMultiSelect = {
+                                                        isTrackMultiSelectMode = false
+                                                        selectedTrackKeys = emptySet()
+                                                        draggedTrackKey = null
+                                                        draggedTrackOffsetY = 0f
+                                                        isTrackDragVisualActive = false
+                                                    }
+
+                                                    BackHandler(enabled = isTrackMultiSelectMode) {
+                                                        exitTrackMultiSelect()
+                                                    }
+
+                                                    val songMatchTriples = remember(workingTracks, inPlaylistSearchQuery, customPlaylists) {
+                                                        val allTriples = workingTracks.map { entry ->
+                                                            val media = entry.song.toPlayableMedia()
                                                             val localMatch = if (media is PlayableMedia.Online) playlistManager.findLocalMatch(media) else null
-                                                            Triple(index, songDto, localMatch != null)
+                                                            Triple(entry, entry.song, localMatch != null)
                                                         }
                                                         if (inPlaylistSearchQuery.isBlank()) {
                                                             allTriples
@@ -942,8 +1094,7 @@ fun MainScreen(
                                                                     ) {
                                                                         IconButton(onClick = {
                                                                             if (isTrackMultiSelectMode) {
-                                                                                isTrackMultiSelectMode = false
-                                                                                selectedTrackKeys = emptySet()
+                                                                                exitTrackMultiSelect()
                                                                             } else {
                                                                                 selectedPlaylistForDetail = null
                                                                             }
@@ -1124,11 +1275,10 @@ fun MainScreen(
                                                                             selectedCount = selectedTrackKeys.size,
                                                                             totalCount = displayedSongs.size,
                                                                             onExit = {
-                                                                                isTrackMultiSelectMode = false
-                                                                                selectedTrackKeys = emptySet()
+                                                                                exitTrackMultiSelect()
                                                                             },
                                                                             onToggleSelectAll = {
-                                                                                val allDisplayedKeys = displayedSongs.map { "${it.first}_${it.second.id}" }.toSet()
+                                                                                val allDisplayedKeys = displayedSongs.map { it.first.stableKey }.toSet()
                                                                                 selectedTrackKeys = if (allDisplayedKeys.isNotEmpty() && selectedTrackKeys.containsAll(allDisplayedKeys)) {
                                                                                     emptySet()
                                                                                 } else {
@@ -1297,10 +1447,73 @@ fun MainScreen(
                                                                         }
                                                                     }
                                                                 } else {
-                                                                    items(displayedSongs, key = { "${it.first}_${it.second.id}" }) { (origIndex, songDto, isMatched) ->
+                                                                    items(displayedSongs, key = { it.first.stableKey }) { (entry, songDto, isMatched) ->
                                                                         val media = songDto.toPlayableMedia()
-                                                                        val trackKey = "${origIndex}_${songDto.id}"
+                                                                        val trackKey = entry.stableKey
                                                                         val isTrackSelected = trackKey in selectedTrackKeys
+                                                                        val isDraggingThis = draggedTrackKey == trackKey && isTrackDragVisualActive
+                                                                        val dragScale by animateFloatAsState(
+                                                                            targetValue = if (isDraggingThis) 1.02f else 1f,
+                                                                            label = "TrackDragScale"
+                                                                        )
+                                                                        val trackItemModifier = if (canDragReorderTracks) {
+                                                                            Modifier
+                                                                                .zIndex(if (isDraggingThis) 10f else 0f)
+                                                                                .pointerInput(trackKey, true) {
+                                                                                    detectDragGesturesAfterLongPress(
+                                                                                        onDragStart = {
+                                                                                            trackHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                                            suppressNextTrackClick = true
+                                                                                            val alreadyInMultiSelect = isTrackMultiSelectMode
+                                                                                            if (!alreadyInMultiSelect) {
+                                                                                                isTrackMultiSelectMode = true
+                                                                                                selectedTrackKeys = selectedTrackKeys + trackKey
+                                                                                            }
+                                                                                            draggedTrackKey = trackKey
+                                                                                            draggedTrackOffsetY = 0f
+                                                                                            isTrackDragVisualActive = alreadyInMultiSelect
+                                                                                        },
+                                                                                        onDrag = { change, dragAmount ->
+                                                                                            change.consume()
+                                                                                            if (draggedTrackKey != trackKey) return@detectDragGesturesAfterLongPress
+                                                                                            draggedTrackOffsetY += dragAmount.y
+                                                                                            if (!isTrackDragVisualActive && kotlin.math.abs(draggedTrackOffsetY) > trackDragSlopPx) {
+                                                                                                isTrackDragVisualActive = true
+                                                                                            }
+                                                                                            if (!isTrackDragVisualActive) return@detectDragGesturesAfterLongPress
+
+                                                                                            trySwapDraggedTrack(trackKey)
+                                                                                        },
+                                                                                        onDragEnd = {
+                                                                                            if (draggedTrackKey == trackKey) {
+                                                                                                latestCommitReorderedTracks()
+                                                                                            }
+                                                                                            scope.launch {
+                                                                                                withFrameNanos { }
+                                                                                                suppressNextTrackClick = false
+                                                                                            }
+                                                                                        },
+                                                                                        onDragCancel = {
+                                                                                            if (draggedTrackKey == trackKey) {
+                                                                                                latestCommitReorderedTracks()
+                                                                                            }
+                                                                                            scope.launch {
+                                                                                                withFrameNanos { }
+                                                                                                suppressNextTrackClick = false
+                                                                                            }
+                                                                                        }
+                                                                                    )
+                                                                                }
+                                                                                .graphicsLayer {
+                                                                                    translationY = if (isDraggingThis) draggedTrackOffsetY else 0f
+                                                                                    scaleX = dragScale
+                                                                                    scaleY = dragScale
+                                                                                }
+                                                                                .testTag("playlist_track_item_${media.id}")
+                                                                        } else {
+                                                                            Modifier.testTag("playlist_track_item_${media.id}")
+                                                                        }
+
                                                                         SongItem(
                                                                             media = media,
                                                                             isCurrentTrack = currentMedia?.id == media.id,
@@ -1308,11 +1521,19 @@ fun MainScreen(
                                                                             isLocalMatch = isMatched,
                                                                             isMultiSelectMode = isTrackMultiSelectMode,
                                                                             isSelected = isTrackSelected,
-                                                                            onLongClick = {
-                                                                                isTrackMultiSelectMode = true
-                                                                                selectedTrackKeys = selectedTrackKeys + trackKey
+                                                                            onLongClick = if (canDragReorderTracks) {
+                                                                                null
+                                                                            } else {
+                                                                                {
+                                                                                    isTrackMultiSelectMode = true
+                                                                                    selectedTrackKeys = selectedTrackKeys + trackKey
+                                                                                }
                                                                             },
                                                                             onClick = {
+                                                                                if (suppressNextTrackClick) {
+                                                                                    suppressNextTrackClick = false
+                                                                                    return@SongItem
+                                                                                }
                                                                                 if (isTrackMultiSelectMode) {
                                                                                     selectedTrackKeys = if (isTrackSelected) {
                                                                                         selectedTrackKeys - trackKey
@@ -1348,7 +1569,10 @@ fun MainScreen(
                                                                                         }
                                                                                     }
                                                                                 }
-                                                                            }
+                                                                            },
+                                                                            canDragReorder = canDragReorderTracks,
+                                                                            isDragging = isDraggingThis,
+                                                                            modifier = trackItemModifier
                                                                         )
                                                                     }
                                                                 }
@@ -1357,9 +1581,9 @@ fun MainScreen(
                                                     }
 
                                                     if (showBatchAddTracksDialog) {
-                                                        val selectedMedias = remember(currentPlaylist.songs, selectedTrackKeys) {
-                                                            currentPlaylist.songs.mapIndexedNotNull { idx, dto ->
-                                                                if ("${idx}_${dto.id}" in selectedTrackKeys) dto.toPlayableMedia() else null
+                                                        val selectedMedias = remember(workingTracks, selectedTrackKeys) {
+                                                            workingTracks.mapNotNull { entry ->
+                                                                if (entry.stableKey in selectedTrackKeys) entry.song.toPlayableMedia() else null
                                                             }
                                                         }
                                                         if (selectedMedias.isNotEmpty()) {
@@ -2345,6 +2569,78 @@ private fun PlaylistsView(
     var workingOrder by remember { mutableStateOf(categoryPlaylists) }
     var draggedPlaylistId by remember { mutableStateOf<String?>(null) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    var suppressNextPlaylistClick by remember { mutableStateOf(false) }
+    val playlistDragDensity = LocalDensity.current
+    val playlistAutoScrollEdgePx = with(playlistDragDensity) { 88.dp.toPx() }
+    val playlistAutoScrollMinSpeedPx = with(playlistDragDensity) { 260.dp.toPx() }
+    val playlistAutoScrollMaxSpeedPx = with(playlistDragDensity) { 900.dp.toPx() }
+
+    fun trySwapDraggedPlaylist(activeId: String) {
+        val currentIdx = workingOrder.indexOfFirst { it.id == activeId }
+        val visibleItems = listState.layoutInfo.visibleItemsInfo
+        val draggedInfo = visibleItems.firstOrNull { it.key == "playlist_$activeId" }
+        if (currentIdx < 0 || draggedInfo == null) return
+
+        val draggedCenterY = draggedInfo.offset + dragOffsetY + draggedInfo.size / 2f
+        var swapped = false
+
+        if (currentIdx < workingOrder.lastIndex) {
+            val nextId = workingOrder[currentIdx + 1].id
+            val nextInfo = visibleItems.firstOrNull { it.key == "playlist_$nextId" }
+            if (nextInfo != null && draggedCenterY > nextInfo.offset + nextInfo.size / 2f) {
+                workingOrder = moveListItem(workingOrder, currentIdx, currentIdx + 1)
+                dragOffsetY -= (nextInfo.offset - draggedInfo.offset)
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                swapped = true
+            }
+        }
+        if (!swapped && currentIdx > 0) {
+            val prevId = workingOrder[currentIdx - 1].id
+            val prevInfo = visibleItems.firstOrNull { it.key == "playlist_$prevId" }
+            if (prevInfo != null && draggedCenterY < prevInfo.offset + prevInfo.size / 2f) {
+                workingOrder = moveListItem(workingOrder, currentIdx, currentIdx - 1)
+                dragOffsetY += (draggedInfo.offset - prevInfo.offset)
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+        }
+    }
+
+    LaunchedEffect(draggedPlaylistId) {
+        val activeId = draggedPlaylistId ?: return@LaunchedEffect
+        var lastFrameNanos = 0L
+        while (isActive && draggedPlaylistId == activeId) {
+            val frameTimeNanos = withFrameNanos { it }
+            val dtSeconds = if (lastFrameNanos == 0L) {
+                0.016f
+            } else {
+                ((frameTimeNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0.004f, 0.05f)
+            }
+            lastFrameNanos = frameTimeNanos
+
+            val layoutInfo = listState.layoutInfo
+            val draggedInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == "playlist_$activeId" }
+            if (draggedInfo != null) {
+                val speedPxPerSec = computeDragAutoScrollSpeed(
+                    itemTop = draggedInfo.offset + dragOffsetY,
+                    itemBottom = draggedInfo.offset + dragOffsetY + draggedInfo.size,
+                    viewportStart = layoutInfo.viewportStartOffset,
+                    viewportEnd = layoutInfo.viewportEndOffset,
+                    beforeContentPadding = layoutInfo.beforeContentPadding,
+                    afterContentPadding = layoutInfo.afterContentPadding,
+                    edgeThresholdPx = playlistAutoScrollEdgePx,
+                    minSpeedPxPerSec = playlistAutoScrollMinSpeedPx,
+                    maxSpeedPxPerSec = playlistAutoScrollMaxSpeedPx
+                )
+                if (speedPxPerSec != 0f) {
+                    val consumed = listState.scrollBy(speedPxPerSec * dtSeconds)
+                    if (consumed != 0f) {
+                        dragOffsetY += consumed
+                        trySwapDraggedPlaylist(activeId)
+                    }
+                }
+            }
+        }
+    }
 
     // 仅在非拖动状态下同步当前分类歌单列表变更，避免拖动过程中打断实时顺序
     LaunchedEffect(categoryPlaylists, draggedPlaylistId) {
@@ -2863,18 +3159,11 @@ private fun PlaylistsView(
                             .fillMaxWidth()
                             .padding(vertical = 6.dp)
                             .zIndex(if (isDraggingThis) 10f else 0f)
-                            .graphicsLayer {
-                                val slideProgress = categorySlideProgress.value
-                                translationX = if (isDraggingThis) 0f else slideProgress * 56.dp.toPx()
-                                translationY = if (isDraggingThis) dragOffsetY else 0f
-                                alpha = if (isDraggingThis) 1f else (1f - kotlin.math.abs(slideProgress) * 0.65f).coerceIn(0f, 1f)
-                                scaleX = scale
-                                scaleY = scale
-                            }
                             .pointerInput(playlist.id) {
                                 detectDragGesturesAfterLongPress(
                                     onDragStart = {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        suppressNextPlaylistClick = true
                                         draggedPlaylistId = playlist.id
                                         dragOffsetY = 0f
                                     },
@@ -2883,47 +3172,7 @@ private fun PlaylistsView(
                                         if (draggedPlaylistId != playlist.id) return@detectDragGesturesAfterLongPress
                                         dragOffsetY += dragAmount.y
 
-                                        val currentIdx = workingOrder.indexOfFirst { it.id == playlist.id }
-                                        val visibleItems = listState.layoutInfo.visibleItemsInfo
-                                        val draggedInfo = visibleItems.firstOrNull { it.key == "playlist_${playlist.id}" }
-
-                                        if (currentIdx >= 0 && draggedInfo != null) {
-                                            val draggedCenterY = draggedInfo.offset + dragOffsetY + draggedInfo.size / 2f
-
-                                            if (currentIdx < workingOrder.lastIndex) {
-                                                val nextId = workingOrder[currentIdx + 1].id
-                                                val nextInfo = visibleItems.firstOrNull { it.key == "playlist_$nextId" }
-                                                if (nextInfo != null && draggedCenterY > nextInfo.offset + nextInfo.size / 2f) {
-                                                    val swapped = workingOrder.toMutableList()
-                                                    val moved = swapped.removeAt(currentIdx)
-                                                    swapped.add(currentIdx + 1, moved)
-                                                    workingOrder = swapped
-                                                    dragOffsetY -= (nextInfo.offset - draggedInfo.offset)
-                                                }
-                                            }
-                                            if (currentIdx > 0) {
-                                                val prevId = workingOrder[currentIdx - 1].id
-                                                val prevInfo = visibleItems.firstOrNull { it.key == "playlist_$prevId" }
-                                                if (prevInfo != null && draggedCenterY < prevInfo.offset + prevInfo.size / 2f) {
-                                                    val swapped = workingOrder.toMutableList()
-                                                    val moved = swapped.removeAt(currentIdx)
-                                                    swapped.add(currentIdx - 1, moved)
-                                                    workingOrder = swapped
-                                                    dragOffsetY += (draggedInfo.offset - prevInfo.offset)
-                                                }
-                                            }
-
-                                            // 接近列表边缘时柔和滚动
-                                            val topEdge = listState.layoutInfo.viewportStartOffset + 64f
-                                            val bottomEdge = listState.layoutInfo.viewportEndOffset - 64f
-                                            val currentTop = draggedInfo.offset + dragOffsetY
-                                            val currentBottom = currentTop + draggedInfo.size
-                                            if (currentTop < topEdge) {
-                                                scope.launch { listState.scrollBy(-18f) }
-                                            } else if (currentBottom > bottomEdge) {
-                                                scope.launch { listState.scrollBy(18f) }
-                                            }
-                                        }
+                                        trySwapDraggedPlaylist(playlist.id)
                                     },
                                     onDragEnd = {
                                         val finalIds = workingOrder.map { it.id }
@@ -2941,6 +3190,10 @@ private fun PlaylistsView(
                                         playlistManager.setPlaylistOrder(finalIds, persistAsync = true)
                                         if (cloudIdsToSync.size >= 2) {
                                             onSyncPlaylistOrder(cloudIdsToSync)
+                                        }
+                                        scope.launch {
+                                            withFrameNanos { }
+                                            suppressNextPlaylistClick = false
                                         }
                                     },
                                     onDragCancel = {
@@ -2960,10 +3213,26 @@ private fun PlaylistsView(
                                         if (cloudIdsToSync.size >= 2) {
                                             onSyncPlaylistOrder(cloudIdsToSync)
                                         }
+                                        scope.launch {
+                                            withFrameNanos { }
+                                            suppressNextPlaylistClick = false
+                                        }
                                     }
                                 )
                             }
+                            .graphicsLayer {
+                                val slideProgress = categorySlideProgress.value
+                                translationX = if (isDraggingThis) 0f else slideProgress * 56.dp.toPx()
+                                translationY = if (isDraggingThis) dragOffsetY else 0f
+                                alpha = if (isDraggingThis) 1f else (1f - kotlin.math.abs(slideProgress) * 0.65f).coerceIn(0f, 1f)
+                                scaleX = scale
+                                scaleY = scale
+                            }
                             .clickable {
+                                if (suppressNextPlaylistClick) {
+                                    suppressNextPlaylistClick = false
+                                    return@clickable
+                                }
                                 if (isPlaylistManageMode) {
                                     togglePlaylistSelect(playlist.id)
                                 } else {
@@ -3282,6 +3551,78 @@ private fun EmptyState(onOpenFiles: () -> Unit) {
     }
 }
 
+internal data class ReorderableTrackEntry(
+    val stableKey: String,
+    val song: PlayableMediaDTO
+)
+
+internal fun buildReorderableTrackEntries(songs: List<PlayableMediaDTO>): List<ReorderableTrackEntry> {
+    val occurrenceMap = HashMap<String, Int>(songs.size)
+    return songs.map { dto ->
+        val baseKey = "${dto.id}_${dto.uri.orEmpty()}"
+        val count = occurrenceMap.getOrDefault(baseKey, 0)
+        occurrenceMap[baseKey] = count + 1
+        ReorderableTrackEntry(
+            stableKey = "${baseKey}#$count",
+            song = dto
+        )
+    }
+}
+
+internal fun canReorderPlaylistTracks(
+    playlist: CustomPlaylist,
+    hasApi: Boolean,
+    isLoggedIn: Boolean,
+    inPlaylistSearchQuery: String,
+    showMatchStatusPreference: Boolean,
+    matchFilterMode: Int
+): Boolean {
+    if (playlist.isSystemLocalPlaylist || playlist.songs.size <= 1) return false
+    if (inPlaylistSearchQuery.isNotBlank()) return false
+    if (showMatchStatusPreference && matchFilterMode != 0) return false
+    val isCloudCreatedEditable = playlist.isCloudPlaylist &&
+        !playlist.isCloudAlbum &&
+        playlist.resolvedCategory == PlaylistCategory.CREATED
+    val isLocalCustomEditable = !playlist.isCloudPlaylist && !playlist.isCloudAlbum
+    return (isCloudCreatedEditable && hasApi && isLoggedIn) || isLocalCustomEditable
+}
+
+internal fun <T> moveListItem(items: List<T>, fromIndex: Int, toIndex: Int): List<T> {
+    if (fromIndex !in items.indices || toIndex !in items.indices || fromIndex == toIndex) return items
+    val mutable = items.toMutableList()
+    val moved = mutable.removeAt(fromIndex)
+    mutable.add(toIndex, moved)
+    return mutable
+}
+
+internal fun computeDragAutoScrollSpeed(
+    itemTop: Float,
+    itemBottom: Float,
+    viewportStart: Int,
+    viewportEnd: Int,
+    beforeContentPadding: Int,
+    afterContentPadding: Int,
+    edgeThresholdPx: Float,
+    minSpeedPxPerSec: Float,
+    maxSpeedPxPerSec: Float
+): Float {
+    if (edgeThresholdPx <= 0f) return 0f
+    val topTrigger = viewportStart + beforeContentPadding + edgeThresholdPx
+    val bottomTrigger = viewportEnd - afterContentPadding - edgeThresholdPx
+    if (bottomTrigger <= topTrigger) return 0f
+    return when {
+        itemBottom > bottomTrigger -> {
+            val overshoot = ((itemBottom - bottomTrigger) / edgeThresholdPx).coerceIn(0f, 1.5f)
+            minSpeedPxPerSec + (maxSpeedPxPerSec - minSpeedPxPerSec) * overshoot
+        }
+        itemTop < topTrigger -> {
+            val overshoot = ((topTrigger - itemTop) / edgeThresholdPx).coerceIn(0f, 1.5f)
+            -(minSpeedPxPerSec + (maxSpeedPxPerSec - minSpeedPxPerSec) * overshoot)
+        }
+        else -> 0f
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SongItem(
@@ -3294,11 +3635,14 @@ fun SongItem(
     isSelected: Boolean = false,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
-    onActionClick: (() -> Unit)? = null
+    onActionClick: (() -> Unit)? = null,
+    canDragReorder: Boolean = false,
+    isDragging: Boolean = false,
+    modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
     val itemModifier = if (onLongClick != null) {
-        Modifier.combinedClickable(
+        modifier.combinedClickable(
             onClick = onClick,
             onLongClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -3306,14 +3650,14 @@ fun SongItem(
             }
         )
     } else {
-        Modifier.clickable(onClick = onClick)
+        modifier.clickable(onClick = onClick)
     }
 
     val itemContainerColor by animateColorAsState(
-        targetValue = if (isMultiSelectMode && isSelected) {
-            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.42f)
-        } else {
-            MaterialTheme.colorScheme.surface
+        targetValue = when {
+            isDragging -> MaterialTheme.colorScheme.surfaceContainerHighest
+            isMultiSelectMode && isSelected -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.42f)
+            else -> MaterialTheme.colorScheme.surface
         },
         animationSpec = tween(260, easing = FastOutSlowInEasing),
         label = "SongItemContainerColor"
@@ -3453,6 +3797,26 @@ fun SongItem(
                         modifier = Modifier.height(24.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
+                }
+
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = isMultiSelectMode && canDragReorder,
+                    enter = fadeIn(tween(240)) + expandHorizontally(tween(260, easing = FastOutSlowInEasing)),
+                    exit = fadeOut(tween(180)) + shrinkHorizontally(tween(220, easing = FastOutSlowInEasing))
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DragHandle,
+                        contentDescription = "长按拖动排序",
+                        tint = if (isDragging) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                        },
+                        modifier = Modifier
+                            .padding(horizontal = 8.dp)
+                            .size(22.dp)
+                            .testTag("song_drag_handle_${media.id}")
+                    )
                 }
 
                 androidx.compose.animation.AnimatedVisibility(
