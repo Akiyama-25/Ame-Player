@@ -295,6 +295,8 @@ class PlaylistTrackMultiSelectReorderTest {
         composeTestRule.onNodeWithTag("playlist_track_item_1001").performTouchInput {
             down(center)
             advanceEventTime(viewConfiguration.longPressTimeoutMillis + 120L)
+            move()
+            advanceEventTime(32L)
             repeat(8) {
                 moveBy(Offset(0f, 36f))
                 advanceEventTime(32L)
