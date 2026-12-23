@@ -16,6 +16,7 @@ import Akari.NCM.player.ui.screen.MainScreen
 import Akari.NCM.player.ui.screen.buildReorderableTrackEntries
 import Akari.NCM.player.ui.screen.canReorderPlaylistTracks
 import Akari.NCM.player.ui.screen.computeDragAutoScrollSpeed
+import Akari.NCM.player.ui.screen.computeDraggedItemTranslationY
 import Akari.NCM.player.ui.screen.moveListItem
 import android.content.Context
 import androidx.compose.ui.geometry.Offset
@@ -188,6 +189,24 @@ class PlaylistTrackMultiSelectReorderTest {
             maxSpeedPxPerSec = 900f
         )
         assertEquals(0f, tinyViewportSpeed, 0.01f)
+    }
+
+    @Test
+    fun computeDraggedItemTranslationY_tracksFingerWithoutDriftAcrossSwapsAndScrolls() {
+        // Item starts at offset 200; finger grabs 60px below item top (pointerY = 260)
+        assertEquals(0f, computeDraggedItemTranslationY(pointerYInList = 260f, grabOffsetInItem = 60f, currentItemOffset = 200), 0.01f)
+
+        // Finger moves down 250px -> pointerY = 510; item swaps down to offset 380
+        // Visual top must stay 380 + translationY == 450 (200 + 250)
+        val afterSwap = computeDraggedItemTranslationY(pointerYInList = 510f, grabOffsetInItem = 60f, currentItemOffset = 380)
+        assertEquals(70f, afterSwap, 0.01f)
+        assertEquals(450f, 380f + afterSwap, 0.01f)
+
+        // LazyColumn auto-scrolls down 50px -> item offset shifts to 330 while finger stays at 510
+        // Visual top must STILL be 450 with zero drift
+        val afterScroll = computeDraggedItemTranslationY(pointerYInList = 510f, grabOffsetInItem = 60f, currentItemOffset = 330)
+        assertEquals(120f, afterScroll, 0.01f)
+        assertEquals(450f, 330f + afterScroll, 0.01f)
     }
 
     @Test
