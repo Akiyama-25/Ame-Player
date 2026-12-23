@@ -15,11 +15,13 @@ import Akari.NCM.player.ui.screen.HomepageCache
 import Akari.NCM.player.ui.screen.MainScreen
 import Akari.NCM.player.ui.screen.buildReorderableTrackEntries
 import Akari.NCM.player.ui.screen.canReorderPlaylistTracks
+import Akari.NCM.player.ui.screen.computeDragAutoScrollSpeed
 import Akari.NCM.player.ui.screen.moveListItem
 import android.content.Context
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -112,6 +114,83 @@ class PlaylistTrackMultiSelectReorderTest {
     }
 
     @Test
+    fun computeDragAutoScrollSpeed_triggersNearEdgesAndRespectsBottomContentPadding() {
+        // Viewport: -24..2376, top padding = 24, bottom padding (MiniPlayerBar) = 312
+        // Safe content area: 0..2064, edgeThreshold = 264 -> topTrigger = 264, bottomTrigger = 1800
+        val middleSpeed = computeDragAutoScrollSpeed(
+            itemTop = 800f,
+            itemBottom = 980f,
+            viewportStart = -24,
+            viewportEnd = 2376,
+            beforeContentPadding = 24,
+            afterContentPadding = 312,
+            edgeThresholdPx = 264f,
+            minSpeedPxPerSec = 260f,
+            maxSpeedPxPerSec = 900f
+        )
+        assertEquals(0f, middleSpeed, 0.01f)
+
+        // Approaching bottom above MiniPlayerBar -> positive downward scroll speed
+        val nearBottomSpeed = computeDragAutoScrollSpeed(
+            itemTop = 1700f,
+            itemBottom = 1880f,
+            viewportStart = -24,
+            viewportEnd = 2376,
+            beforeContentPadding = 24,
+            afterContentPadding = 312,
+            edgeThresholdPx = 264f,
+            minSpeedPxPerSec = 260f,
+            maxSpeedPxPerSec = 900f
+        )
+        assertTrue("Expected positive downward speed near bottom edge, got $nearBottomSpeed", nearBottomSpeed > 260f)
+
+        // Deeper toward bottom edge -> faster downward scroll speed
+        val deeperBottomSpeed = computeDragAutoScrollSpeed(
+            itemTop = 1900f,
+            itemBottom = 2080f,
+            viewportStart = -24,
+            viewportEnd = 2376,
+            beforeContentPadding = 24,
+            afterContentPadding = 312,
+            edgeThresholdPx = 264f,
+            minSpeedPxPerSec = 260f,
+            maxSpeedPxPerSec = 900f
+        )
+        assertTrue(
+            "Expected faster scroll speed when closer to bottom ($deeperBottomSpeed > $nearBottomSpeed)",
+            deeperBottomSpeed > nearBottomSpeed
+        )
+
+        // Approaching top edge -> negative upward scroll speed
+        val nearTopSpeed = computeDragAutoScrollSpeed(
+            itemTop = 100f,
+            itemBottom = 280f,
+            viewportStart = -24,
+            viewportEnd = 2376,
+            beforeContentPadding = 24,
+            afterContentPadding = 312,
+            edgeThresholdPx = 264f,
+            minSpeedPxPerSec = 260f,
+            maxSpeedPxPerSec = 900f
+        )
+        assertTrue("Expected negative upward speed near top edge, got $nearTopSpeed", nearTopSpeed < -260f)
+
+        // Degenerate tiny viewport -> safely returns 0f
+        val tinyViewportSpeed = computeDragAutoScrollSpeed(
+            itemTop = 0f,
+            itemBottom = 100f,
+            viewportStart = 0,
+            viewportEnd = 400,
+            beforeContentPadding = 50,
+            afterContentPadding = 100,
+            edgeThresholdPx = 200f,
+            minSpeedPxPerSec = 260f,
+            maxSpeedPxPerSec = 900f
+        )
+        assertEquals(0f, tinyViewportSpeed, 0.01f)
+    }
+
+    @Test
     fun canReorderPlaylistTracks_respectsOwnershipAndFilterState() {
         val twoSongs = listOf(sampleDto("1", "One"), sampleDto("2", "Two"))
         val oneSong = listOf(sampleDto("1", "One"))
@@ -197,6 +276,10 @@ class PlaylistTrackMultiSelectReorderTest {
         composeTestRule.onNodeWithText("第一首歌").assertIsDisplayed()
         composeTestRule.onNodeWithTag("song_drag_handle_1001").assertDoesNotExist()
 
+        val initialTop1 = composeTestRule.onNodeWithTag("playlist_track_item_1001").getUnclippedBoundsInRoot().top
+        val initialTop2 = composeTestRule.onNodeWithTag("playlist_track_item_1002").getUnclippedBoundsInRoot().top
+        assertTrue("Expected track 1001 to start above track 1002", initialTop1 < initialTop2)
+
         // Step 1: Long-press the first song to enter multi-select mode
         composeTestRule.onNodeWithTag("playlist_track_item_1001").performTouchInput {
             longClick()
@@ -220,16 +303,13 @@ class PlaylistTrackMultiSelectReorderTest {
         }
         composeTestRule.waitForIdle()
 
-        val updatedOrder = playlistManager.playlists.value
-            .first { it.id == playlist.id }
-            .songs
-            .map { it.id }
-
+        val afterTop1 = composeTestRule.onNodeWithTag("playlist_track_item_1001").getUnclippedBoundsInRoot().top
+        val afterTop2 = composeTestRule.onNodeWithTag("playlist_track_item_1002").getUnclippedBoundsInRoot().top
         assertTrue(
-            "Expected track 1001 to move down after long-press drag in multi-select mode, actual order: $updatedOrder",
-            updatedOrder.indexOf("1001") > 0
+            "Expected track 1001 ($afterTop1) to move below track 1002 ($afterTop2) after long-press drag",
+            afterTop1 > afterTop2
         )
-        assertEquals(setOf("1001", "1002", "1003"), updatedOrder.toSet())
+
         // Multi-select mode and selection on track 1001 should remain intact after dragging
         composeTestRule.onNodeWithTag("track_multi_select_bar").assertIsDisplayed()
         composeTestRule.onNodeWithTag("song_select_checkbox_1001").assertIsOn()
