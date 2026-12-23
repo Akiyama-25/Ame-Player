@@ -487,8 +487,9 @@ private fun UserProfileEditContent(
                     OutlinedTextField(
                         value = nicknameInput,
                         onValueChange = { next ->
-                            if (next.length <= UserProfileValidator.MAX_NICKNAME_LENGTH + 4) {
-                                nicknameInput = next
+                            val capped = next.take(UserProfileValidator.MAX_NICKNAME_LENGTH)
+                            if (capped != nicknameInput) {
+                                nicknameInput = capped
                                 hasLocalFormEdits = true
                                 errorMessage = null
                                 successMessage = null
@@ -521,10 +522,15 @@ private fun UserProfileEditContent(
                             val hintText = when {
                                 nicknameBlocksSave -> nicknameValidation.errorMessage ?: "昵称格式不符合要求"
                                 !nicknameChanged && !nicknameValidation.isValid ->
-                                    "当前昵称保持不变；如需修改，仅支持 2-24 位中文、字母、数字、\"-\" 和 \"_\""
-                                else -> "支持 2-24 位中文、英文字母、数字、\"-\" 和 \"_\""
+                                    "当前昵称保留；修改需 2-24 位中英文、数字、-、_"
+                                else -> "2-24 位中文、字母、数字、-、_"
                             }
-                            Text(text = hintText)
+                            Text(
+                                text = hintText,
+                                minLines = 1,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         },
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth()
