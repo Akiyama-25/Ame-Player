@@ -5,7 +5,10 @@ import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -555,5 +558,53 @@ class AppUpdateManagerTest {
         assertNull(errorRes)
         assertNull(AppUpdateManager.pendingStartupUpdate.value)
         assertEquals(2, invocations)
+    }
+
+    @Test
+    fun testSelectLatestReleaseWithAssetIgnoresReleasesWithoutMatchingApk() {
+        fun releaseObj(tag: String, draft: Boolean = false, vararg assetNames: String): JSONObject {
+            val assets = JSONArray()
+            assetNames.forEach { name ->
+                assets.put(
+                    JSONObject()
+                        .put("name", name)
+                        .put("browser_download_url", "https://example.com/$tag/$name")
+                        .put("size", 1024L)
+                )
+            }
+            return JSONObject()
+                .put("tag_name", tag)
+                .put("draft", draft)
+                .put("assets", assets)
+        }
+
+        // Latest release-0.9 has no APK yet (empty assets) -> ignored, falls back to release-0.8
+        val emptyLatest = JSONArray()
+            .put(releaseObj("release-0.9"))
+            .put(releaseObj("release-0.8", false, "SHA256SUMS.txt", "Ame-Player-release-0.8-signed.apk"))
+        val selectedFallback = AppUpdateManager.selectLatestReleaseWithAsset(emptyLatest, AppPackageVariant.STANDARD)
+        assertNotNull(selectedFallback)
+        assertEquals("release-0.8", selectedFallback!!.first.getString("tag_name"))
+        assertEquals("Ame-Player-release-0.8-signed.apk", selectedFallback.second.getString("name"))
+
+        // Latest release only has checksums or another variant's APK -> ignored for non-matching variant, selected for matching variant
+        val partialAssets = JSONArray()
+            .put(releaseObj("release-0.9.1", true, "Ame-Player-release-0.9.1-Apple_Music-signed.apk"))
+            .put(releaseObj("release-0.9", false, "SHA256SUMS.txt", "Ame-Player-release-0.9-signed.apk"))
+            .put(releaseObj("release-0.8", false, "Ame-Player-release-0.8-Apple_Music-signed.apk"))
+        val selectedStandard = AppUpdateManager.selectLatestReleaseWithAsset(partialAssets, AppPackageVariant.STANDARD)
+        assertNotNull(selectedStandard)
+        assertEquals("release-0.9", selectedStandard!!.first.getString("tag_name"))
+
+        val selectedApple = AppUpdateManager.selectLatestReleaseWithAsset(partialAssets, AppPackageVariant.APPLE_MUSIC)
+        assertNotNull(selectedApple)
+        assertEquals("release-0.8", selectedApple!!.first.getString("tag_name"))
+        assertEquals("Ame-Player-release-0.8-Apple_Music-signed.apk", selectedApple.second.getString("name"))
+
+        // When no release contains a matching APK, returns null
+        val noMatchingApk = JSONArray()
+            .put(releaseObj("release-0.9"))
+            .put(releaseObj("release-0.8", false, "SHA256SUMS.txt"))
+        assertNull(AppUpdateManager.selectLatestReleaseWithAsset(noMatchingApk, AppPackageVariant.STANDARD))
     }
 }

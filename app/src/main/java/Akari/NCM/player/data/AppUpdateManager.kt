@@ -485,6 +485,27 @@ object AppUpdateManager {
         }.getOrElse { "" to 0L }
     }
 
+    internal fun selectLatestReleaseWithAsset(
+        releases: JSONArray,
+        variant: AppPackageVariant
+    ): Pair<JSONObject, JSONObject>? {
+        for (i in 0 until releases.length()) {
+            val rel = releases.optJSONObject(i) ?: continue
+            if (rel.optBoolean("draft", false)) continue
+            val assets = rel.optJSONArray("assets") ?: continue
+            for (j in 0 until assets.length()) {
+                val asset = assets.optJSONObject(j) ?: continue
+                val name = asset.optString("name", "")
+                if (variant.matchesReleaseAssetName(name)) {
+                    return rel to asset
+                }
+            }
+            val skippedTag = rel.optString("tag_name", "unknown")
+            AppLogger.i(TAG, "Ignoring release $skippedTag: no matching APK asset found for variant ${variant.displayName}")
+        }
+        return null
+    }
+
     private fun checkReleaseUpdate(variant: AppPackageVariant, currentVersion: String): UpdateCheckResult {
         val url = URL("https://api.github.com/repos/$GITHUB_REPO/releases")
         val conn = (url.openConnection() as HttpURLConnection).apply {
@@ -505,18 +526,8 @@ object AppUpdateManager {
             return UpdateCheckResult.UpToDate(UpdateChannel.RELEASE, variant, currentVersion)
         }
 
-        var latestRelease: JSONObject? = null
-        for (i in 0 until releases.length()) {
-            val rel = releases.getJSONObject(i)
-            if (!rel.optBoolean("draft", false)) {
-                latestRelease = rel
-                break
-            }
-        }
-
-        if (latestRelease == null) {
-            return UpdateCheckResult.UpToDate(UpdateChannel.RELEASE, variant, currentVersion)
-        }
+        val (latestRelease, matchingAsset) = selectLatestReleaseWithAsset(releases, variant)
+            ?: return UpdateCheckResult.UpToDate(UpdateChannel.RELEASE, variant, currentVersion)
 
         val tagName = latestRelease.getString("tag_name")
         val title = latestRelease.optString("name", tagName)
@@ -524,22 +535,6 @@ object AppUpdateManager {
         val publishedAt = latestRelease.optString("published_at", "")
         val htmlUrl = latestRelease.optString("html_url", "https://github.com/$GITHUB_REPO/releases")
         val targetCommitish = normalizeBranchName(latestRelease.optString("target_commitish", ""))
-        val assets = latestRelease.optJSONArray("assets") ?: JSONArray()
-
-        var matchingAsset: JSONObject? = null
-        for (i in 0 until assets.length()) {
-            val asset = assets.getJSONObject(i)
-            val name = asset.getString("name")
-            if (variant.matchesReleaseAssetName(name)) {
-                matchingAsset = asset
-                break
-            }
-        }
-
-        if (matchingAsset == null) {
-            AppLogger.w(TAG, "No matching APK asset found for variant ${variant.displayName} in release $tagName")
-            return UpdateCheckResult.Error("最新正式版本 ($tagName) 暂未找到针对包名「${variant.packageName}」的安装包")
-        }
 
         val (releaseCommitSha, releaseCommitTs) = fetchCommitInfoForRef(tagName)
         val effectiveReleaseTs = if (releaseCommitTs > 0L) releaseCommitTs else parseIsoTimestampSeconds(publishedAt)
