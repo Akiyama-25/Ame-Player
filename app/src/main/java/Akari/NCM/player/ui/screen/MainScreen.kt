@@ -304,7 +304,6 @@ fun MainScreen(
     val downloadedTracksList by audioDownloadManager.downloadedTracks.collectAsState()
     val autoDownloadOnFavoriteEnabled by sessionManager.autoDownloadOnFavoriteState.collectAsState()
     val autoDownloadWifiOnlyEnabled by sessionManager.autoDownloadWifiOnlyState.collectAsState()
-    val globalExcludedSongIds by sessionManager.autoDownloadExcludedSongIdsState.collectAsState()
     val showMatchStatusPreference by ThemePrefs.showMatchStatusFlow.collectAsState()
     var matchFilterMode by remember { mutableStateOf(0) } // 0: 全部, 1: 仅已匹配, 2: 仅未匹配
     LaunchedEffect(showMatchStatusPreference) {
@@ -1159,6 +1158,7 @@ fun MainScreen(
                                                                                     playerEngine.loadPlaylist(playableList, startIndex, detailPlaylistSourceType)
                                                                                     playerEngine.play()
                                                                                 },
+                                                                                shapes = ButtonDefaults.shapes(),
                                                                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
                                                                             ) {
                                                                                 Icon(Icons.Rounded.PlayArrow, contentDescription = null)
@@ -1170,6 +1170,7 @@ fun MainScreen(
                                                                                 Spacer(modifier = Modifier.width(8.dp))
                                                                                 FilledTonalButton(
                                                                                     onClick = { triggerManualPlaylistDownload(currentPlaylist) },
+                                                                                    shapes = ButtonDefaults.shapes(),
                                                                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                                                                     modifier = Modifier.testTag("btn_playlist_manual_download")
                                                                                 ) {
@@ -1205,6 +1206,7 @@ fun MainScreen(
                                                                                             }
                                                                                         }
                                                                                     },
+                                                                                    shapes = ButtonDefaults.shapes(),
                                                                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                                                                     modifier = Modifier.testTag("btn_locate_local_track")
                                                                                 ) {
@@ -1775,16 +1777,6 @@ fun MainScreen(
         val latestActionPlaylist = actionPlaylistContext?.let { ctx ->
             customPlaylists.find { it.id == ctx.id } ?: ctx
         }
-        val isExcludedFromAutoDl = remember(
-            downloadableMedia?.id,
-            latestActionPlaylist,
-            globalExcludedSongIds
-        ) {
-            downloadableMedia != null && audioDownloadManager.isSongExcludedFromAutoDownload(
-                songId = downloadableMedia.id,
-                playlist = latestActionPlaylist
-            )
-        }
         SongActionBottomSheet(
             media = targetActionMedia,
             currentPlaylist = latestActionPlaylist,
@@ -1793,8 +1785,6 @@ fun MainScreen(
             showDownloadAction = hasApi && downloadableMedia != null,
             isDownloaded = isAlreadyDownloaded,
             isDownloading = isCurrentlyDownloading,
-            showAutoDownloadExclusionAction = hasApi && !isLocalPlaylistAction && downloadableMedia != null,
-            isExcludedFromAutoDownload = isExcludedFromAutoDl,
             showEmbedMetadataAction = hasApi && localEmbedCandidate != null,
             hasEmbeddedMetadata = localEmbedCandidate?.hasEmbeddedNcmMetadata == true,
             onDismiss = {
@@ -1829,30 +1819,6 @@ fun MainScreen(
             },
             onDownloadClick = {
                 downloadableMedia?.let { pendingDownloadSong = it }
-            },
-            onToggleAutoDownloadExclusion = {
-                downloadableMedia?.let { dlMedia ->
-                    val nextExcluded = !isExcludedFromAutoDl
-                    if (latestActionPlaylist != null) {
-                        playlistManager.setSongAutoDownloadExcluded(latestActionPlaylist.id, dlMedia.id, nextExcluded)
-                        if (!nextExcluded) {
-                            // 若之前被全局排除也一并恢复
-                            sessionManager.setSongAutoDownloadExcluded(dlMedia.id, false)
-                            playlistManager.playlists.value.find { it.id == latestActionPlaylist.id }?.let { refreshed ->
-                                if (audioDownloadManager.isAutoDownloadEnabledForPlaylist(refreshed)) {
-                                    audioDownloadManager.autoDownloadPlaylist(refreshed, forceManual = false)
-                                }
-                            }
-                        }
-                    } else {
-                        sessionManager.setSongAutoDownloadExcluded(dlMedia.id, nextExcluded)
-                    }
-                    Toast.makeText(
-                        context,
-                        if (nextExcluded) "已关闭《${dlMedia.title}》的自动下载" else "已恢复《${dlMedia.title}》的自动下载",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
             },
             onEmbedMetadataClick = {
                 localEmbedCandidate?.let { mediaToEmbedMetadata = it }

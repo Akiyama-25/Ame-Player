@@ -14,6 +14,8 @@ import Akari.NCM.player.ui.theme.contrastRatio
 import Akari.NCM.player.ui.theme.extractSeedColorFromBitmap
 import android.content.Context
 import android.graphics.Bitmap
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -203,5 +205,17 @@ class ExpressiveThemeAndContrastTest {
         assertEquals("保留色相并显著提高彩度", ColorVariant.VIBRANT.description)
         assertEquals("旋转色相，产生更强个性", ColorVariant.EXPRESSIVE.description)
         assertEquals("纯黑白，最大限度削弱色彩", ColorVariant.MONOCHROME.description)
+    }
+
+    @Test
+    fun `AmePlayerTheme configures Material 3 Expressive MotionScheme`() {
+        var capturedMotionScheme: MotionScheme? = null
+        composeTestRule.setContent {
+            AmePlayerTheme {
+                capturedMotionScheme = MaterialTheme.motionScheme
+            }
+        }
+        composeTestRule.waitForIdle()
+        assertEquals(MotionScheme.expressive(), capturedMotionScheme)
     }
 }

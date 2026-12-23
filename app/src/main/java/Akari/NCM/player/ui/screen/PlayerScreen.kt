@@ -1864,8 +1864,10 @@ private fun PlayerProgressBarSection(
     }
 
     Column(modifier = Modifier.fillMaxWidth()) {
+        val progressSliderState = remember { SliderState(value = sliderProgress) }
+        progressSliderState.value = sliderProgress
         Slider(
-            value = sliderProgress,
+            state = progressSliderState,
             onValueChange = { pct ->
                 isDragging = true
                 dragPositionMs = (pct * durationMs).toLong()
