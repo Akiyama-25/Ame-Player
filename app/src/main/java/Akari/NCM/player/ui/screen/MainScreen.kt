@@ -866,7 +866,9 @@ fun MainScreen(
                                                         mutableStateOf(buildReorderableTrackEntries(currentPlaylist.songs))
                                                     }
                                                     var draggedTrackKey by remember(currentPlaylist.id) { mutableStateOf<String?>(null) }
-                                                    var draggedTrackOffsetY by remember(currentPlaylist.id) { mutableFloatStateOf(0f) }
+                                                    var draggedTrackPointerY by remember(currentPlaylist.id) { mutableFloatStateOf(0f) }
+                                                    var draggedTrackStartPointerY by remember(currentPlaylist.id) { mutableFloatStateOf(0f) }
+                                                    var draggedTrackGrabOffsetY by remember(currentPlaylist.id) { mutableFloatStateOf(0f) }
                                                     var isTrackDragVisualActive by remember(currentPlaylist.id) { mutableStateOf(false) }
                                                     var suppressNextTrackClick by remember(currentPlaylist.id) { mutableStateOf(false) }
                                                     val trackHaptic = LocalHapticFeedback.current
@@ -882,7 +884,8 @@ fun MainScreen(
                                                         val draggedInfo = visibleItems.firstOrNull { it.key == activeKey }
                                                         if (currentIdx < 0 || draggedInfo == null) return
 
-                                                        val draggedCenterY = draggedInfo.offset + draggedTrackOffsetY + draggedInfo.size / 2f
+                                                        val desiredTop = draggedTrackPointerY - draggedTrackGrabOffsetY
+                                                        val draggedCenterY = desiredTop + draggedInfo.size / 2f
                                                         var swapped = false
 
                                                         if (currentIdx < workingTracks.lastIndex) {
@@ -890,7 +893,6 @@ fun MainScreen(
                                                             val nextInfo = visibleItems.firstOrNull { it.key == nextKey }
                                                             if (nextInfo != null && draggedCenterY > nextInfo.offset + nextInfo.size / 2f) {
                                                                 workingTracks = moveListItem(workingTracks, currentIdx, currentIdx + 1)
-                                                                draggedTrackOffsetY -= (nextInfo.offset - draggedInfo.offset)
                                                                 trackHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                                 swapped = true
                                                             }
@@ -900,7 +902,6 @@ fun MainScreen(
                                                             val prevInfo = visibleItems.firstOrNull { it.key == prevKey }
                                                             if (prevInfo != null && draggedCenterY < prevInfo.offset + prevInfo.size / 2f) {
                                                                 workingTracks = moveListItem(workingTracks, currentIdx, currentIdx - 1)
-                                                                draggedTrackOffsetY += (draggedInfo.offset - prevInfo.offset)
                                                                 trackHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                             }
                                                         }
@@ -922,9 +923,10 @@ fun MainScreen(
                                                             val layoutInfo = localPlaylistListState.layoutInfo
                                                             val draggedInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == activeKey }
                                                             if (draggedInfo != null) {
+                                                                val desiredTop = draggedTrackPointerY - draggedTrackGrabOffsetY
                                                                 val speedPxPerSec = computeDragAutoScrollSpeed(
-                                                                    itemTop = draggedInfo.offset + draggedTrackOffsetY,
-                                                                    itemBottom = draggedInfo.offset + draggedTrackOffsetY + draggedInfo.size,
+                                                                    itemTop = desiredTop,
+                                                                    itemBottom = desiredTop + draggedInfo.size,
                                                                     viewportStart = layoutInfo.viewportStartOffset,
                                                                     viewportEnd = layoutInfo.viewportEndOffset,
                                                                     beforeContentPadding = layoutInfo.beforeContentPadding,
@@ -936,7 +938,6 @@ fun MainScreen(
                                                                 if (speedPxPerSec != 0f) {
                                                                     val consumed = localPlaylistListState.scrollBy(speedPxPerSec * dtSeconds)
                                                                     if (consumed != 0f) {
-                                                                        draggedTrackOffsetY += consumed
                                                                         trySwapDraggedTrack(activeKey)
                                                                     }
                                                                 }
@@ -977,7 +978,9 @@ fun MainScreen(
                                                         val reorderedSongs = workingTracks.map { it.song }
                                                         val orderChanged = reorderedSongs != currentPlaylist.songs
                                                         draggedTrackKey = null
-                                                        draggedTrackOffsetY = 0f
+                                                        draggedTrackPointerY = 0f
+                                                        draggedTrackStartPointerY = 0f
+                                                        draggedTrackGrabOffsetY = 0f
                                                         isTrackDragVisualActive = false
                                                         if (orderChanged) {
                                                             val updated = playlistManager.reorderSongsInPlaylist(
@@ -1010,7 +1013,9 @@ fun MainScreen(
                                                         isTrackMultiSelectMode = false
                                                         selectedTrackKeys = emptySet()
                                                         draggedTrackKey = null
-                                                        draggedTrackOffsetY = 0f
+                                                        draggedTrackPointerY = 0f
+                                                        draggedTrackStartPointerY = 0f
+                                                        draggedTrackGrabOffsetY = 0f
                                                         isTrackDragVisualActive = false
                                                     }
 
@@ -1079,7 +1084,73 @@ fun MainScreen(
                                                         ) {
                                                             LazyColumn(
                                                                 state = localPlaylistListState,
-                                                                modifier = Modifier.fillMaxSize(),
+                                                                userScrollEnabled = draggedTrackKey == null,
+                                                                modifier = Modifier
+                                                                    .fillMaxSize()
+                                                                    .then(
+                                                                        if (canDragReorderTracks) {
+                                                                            Modifier.pointerInput(currentPlaylist.id, true) {
+                                                                                detectDragGesturesAfterLongPress(
+                                                                                    onDragStart = { startOffset ->
+                                                                                        val layoutInfo = localPlaylistListState.layoutInfo
+                                                                                        val touchYInList = startOffset.y + layoutInfo.viewportStartOffset
+                                                                                        val hitInfo = layoutInfo.visibleItemsInfo.firstOrNull { info ->
+                                                                                            touchYInList >= info.offset && touchYInList <= info.offset + info.size
+                                                                                        }
+                                                                                        val hitKey = hitInfo?.key as? String
+                                                                                        val hitEntry = if (hitKey != null) {
+                                                                                            workingTracks.firstOrNull { it.stableKey == hitKey }
+                                                                                        } else null
+                                                                                        if (hitInfo != null && hitEntry != null) {
+                                                                                            trackHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                                            suppressNextTrackClick = true
+                                                                                            val alreadyInMultiSelect = isTrackMultiSelectMode
+                                                                                            if (!alreadyInMultiSelect) {
+                                                                                                isTrackMultiSelectMode = true
+                                                                                                selectedTrackKeys = selectedTrackKeys + hitEntry.stableKey
+                                                                                            }
+                                                                                            draggedTrackKey = hitEntry.stableKey
+                                                                                            draggedTrackPointerY = touchYInList
+                                                                                            draggedTrackStartPointerY = touchYInList
+                                                                                            draggedTrackGrabOffsetY = touchYInList - hitInfo.offset
+                                                                                            isTrackDragVisualActive = alreadyInMultiSelect
+                                                                                        }
+                                                                                    },
+                                                                                    onDrag = { change, _ ->
+                                                                                        val activeKey = draggedTrackKey ?: return@detectDragGesturesAfterLongPress
+                                                                                        change.consume()
+                                                                                        val touchYInList = change.position.y + localPlaylistListState.layoutInfo.viewportStartOffset
+                                                                                        draggedTrackPointerY = touchYInList
+                                                                                        if (!isTrackDragVisualActive && kotlin.math.abs(touchYInList - draggedTrackStartPointerY) > trackDragSlopPx) {
+                                                                                            isTrackDragVisualActive = true
+                                                                                        }
+                                                                                        if (!isTrackDragVisualActive) return@detectDragGesturesAfterLongPress
+                                                                                        trySwapDraggedTrack(activeKey)
+                                                                                    },
+                                                                                    onDragEnd = {
+                                                                                        if (draggedTrackKey != null) {
+                                                                                            latestCommitReorderedTracks()
+                                                                                        }
+                                                                                        scope.launch {
+                                                                                            withFrameNanos { }
+                                                                                            suppressNextTrackClick = false
+                                                                                        }
+                                                                                    },
+                                                                                    onDragCancel = {
+                                                                                        if (draggedTrackKey != null) {
+                                                                                            latestCommitReorderedTracks()
+                                                                                        }
+                                                                                        scope.launch {
+                                                                                            withFrameNanos { }
+                                                                                            suppressNextTrackClick = false
+                                                                                        }
+                                                                                    }
+                                                                                )
+                                                                            }
+                                                                        } else {
+                                                                            Modifier
+                                                                        }
+                                                                    ),
                                                                 contentPadding = PaddingValues(
                                                                     top = localDetailStatusBarTop,
                                                                     bottom = localDetailNavBarBottom + 96.dp
@@ -1459,53 +1530,18 @@ fun MainScreen(
                                                                         val trackItemModifier = if (canDragReorderTracks) {
                                                                             Modifier
                                                                                 .zIndex(if (isDraggingThis) 10f else 0f)
-                                                                                .pointerInput(trackKey, true) {
-                                                                                    detectDragGesturesAfterLongPress(
-                                                                                        onDragStart = {
-                                                                                            trackHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                                                            suppressNextTrackClick = true
-                                                                                            val alreadyInMultiSelect = isTrackMultiSelectMode
-                                                                                            if (!alreadyInMultiSelect) {
-                                                                                                isTrackMultiSelectMode = true
-                                                                                                selectedTrackKeys = selectedTrackKeys + trackKey
-                                                                                            }
-                                                                                            draggedTrackKey = trackKey
-                                                                                            draggedTrackOffsetY = 0f
-                                                                                            isTrackDragVisualActive = alreadyInMultiSelect
-                                                                                        },
-                                                                                        onDrag = { change, dragAmount ->
-                                                                                            change.consume()
-                                                                                            if (draggedTrackKey != trackKey) return@detectDragGesturesAfterLongPress
-                                                                                            draggedTrackOffsetY += dragAmount.y
-                                                                                            if (!isTrackDragVisualActive && kotlin.math.abs(draggedTrackOffsetY) > trackDragSlopPx) {
-                                                                                                isTrackDragVisualActive = true
-                                                                                            }
-                                                                                            if (!isTrackDragVisualActive) return@detectDragGesturesAfterLongPress
-
-                                                                                            trySwapDraggedTrack(trackKey)
-                                                                                        },
-                                                                                        onDragEnd = {
-                                                                                            if (draggedTrackKey == trackKey) {
-                                                                                                latestCommitReorderedTracks()
-                                                                                            }
-                                                                                            scope.launch {
-                                                                                                withFrameNanos { }
-                                                                                                suppressNextTrackClick = false
-                                                                                            }
-                                                                                        },
-                                                                                        onDragCancel = {
-                                                                                            if (draggedTrackKey == trackKey) {
-                                                                                                latestCommitReorderedTracks()
-                                                                                            }
-                                                                                            scope.launch {
-                                                                                                withFrameNanos { }
-                                                                                                suppressNextTrackClick = false
-                                                                                            }
-                                                                                        }
-                                                                                    )
-                                                                                }
                                                                                 .graphicsLayer {
-                                                                                    translationY = if (isDraggingThis) draggedTrackOffsetY else 0f
+                                                                                    translationY = if (isDraggingThis) {
+                                                                                        val draggedInfo = localPlaylistListState.layoutInfo.visibleItemsInfo
+                                                                                            .firstOrNull { it.key == trackKey }
+                                                                                        if (draggedInfo != null) {
+                                                                                            computeDraggedItemTranslationY(
+                                                                                                pointerYInList = draggedTrackPointerY,
+                                                                                                grabOffsetInItem = draggedTrackGrabOffsetY,
+                                                                                                currentItemOffset = draggedInfo.offset
+                                                                                            )
+                                                                                        } else 0f
+                                                                                    } else 0f
                                                                                     scaleX = dragScale
                                                                                     scaleY = dragScale
                                                                                 }
@@ -2568,7 +2604,8 @@ private fun PlaylistsView(
     }
     var workingOrder by remember { mutableStateOf(categoryPlaylists) }
     var draggedPlaylistId by remember { mutableStateOf<String?>(null) }
-    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    var draggedPlaylistPointerY by remember { mutableFloatStateOf(0f) }
+    var draggedPlaylistGrabOffsetY by remember { mutableFloatStateOf(0f) }
     var suppressNextPlaylistClick by remember { mutableStateOf(false) }
     val playlistDragDensity = LocalDensity.current
     val playlistAutoScrollEdgePx = with(playlistDragDensity) { 88.dp.toPx() }
@@ -2581,7 +2618,8 @@ private fun PlaylistsView(
         val draggedInfo = visibleItems.firstOrNull { it.key == "playlist_$activeId" }
         if (currentIdx < 0 || draggedInfo == null) return
 
-        val draggedCenterY = draggedInfo.offset + dragOffsetY + draggedInfo.size / 2f
+        val desiredTop = draggedPlaylistPointerY - draggedPlaylistGrabOffsetY
+        val draggedCenterY = desiredTop + draggedInfo.size / 2f
         var swapped = false
 
         if (currentIdx < workingOrder.lastIndex) {
@@ -2589,7 +2627,6 @@ private fun PlaylistsView(
             val nextInfo = visibleItems.firstOrNull { it.key == "playlist_$nextId" }
             if (nextInfo != null && draggedCenterY > nextInfo.offset + nextInfo.size / 2f) {
                 workingOrder = moveListItem(workingOrder, currentIdx, currentIdx + 1)
-                dragOffsetY -= (nextInfo.offset - draggedInfo.offset)
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 swapped = true
             }
@@ -2599,11 +2636,30 @@ private fun PlaylistsView(
             val prevInfo = visibleItems.firstOrNull { it.key == "playlist_$prevId" }
             if (prevInfo != null && draggedCenterY < prevInfo.offset + prevInfo.size / 2f) {
                 workingOrder = moveListItem(workingOrder, currentIdx, currentIdx - 1)
-                dragOffsetY += (draggedInfo.offset - prevInfo.offset)
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             }
         }
     }
+
+    val latestCommitPlaylistOrder by rememberUpdatedState(newValue = {
+        val finalIds = workingOrder.map { it.id }
+        val orderChanged = finalIds != categoryPlaylists.map { it.id }
+        val cloudIdsToSync = if (
+            orderChanged &&
+            (selectedCategory == PlaylistCategory.CREATED || selectedCategory == PlaylistCategory.SUBSCRIBED_PLAYLIST)
+        ) {
+            workingOrder.mapNotNull { it.ncmPlaylistId?.takeIf { id -> id > 0L } }
+        } else {
+            emptyList()
+        }
+        draggedPlaylistId = null
+        draggedPlaylistPointerY = 0f
+        draggedPlaylistGrabOffsetY = 0f
+        playlistManager.setPlaylistOrder(finalIds, persistAsync = true)
+        if (cloudIdsToSync.size >= 2) {
+            onSyncPlaylistOrder(cloudIdsToSync)
+        }
+    })
 
     LaunchedEffect(draggedPlaylistId) {
         val activeId = draggedPlaylistId ?: return@LaunchedEffect
@@ -2620,9 +2676,10 @@ private fun PlaylistsView(
             val layoutInfo = listState.layoutInfo
             val draggedInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == "playlist_$activeId" }
             if (draggedInfo != null) {
+                val desiredTop = draggedPlaylistPointerY - draggedPlaylistGrabOffsetY
                 val speedPxPerSec = computeDragAutoScrollSpeed(
-                    itemTop = draggedInfo.offset + dragOffsetY,
-                    itemBottom = draggedInfo.offset + dragOffsetY + draggedInfo.size,
+                    itemTop = desiredTop,
+                    itemBottom = desiredTop + draggedInfo.size,
                     viewportStart = layoutInfo.viewportStartOffset,
                     viewportEnd = layoutInfo.viewportEndOffset,
                     beforeContentPadding = layoutInfo.beforeContentPadding,
@@ -2634,7 +2691,6 @@ private fun PlaylistsView(
                 if (speedPxPerSec != 0f) {
                     val consumed = listState.scrollBy(speedPxPerSec * dtSeconds)
                     if (consumed != 0f) {
-                        dragOffsetY += consumed
                         trySwapDraggedPlaylist(activeId)
                     }
                 }
@@ -2716,9 +2772,58 @@ private fun PlaylistsView(
     ) {
         LazyColumn(
             state = listState,
+            userScrollEnabled = draggedPlaylistId == null,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 16.dp)
+                .pointerInput(selectedCategory) {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { startOffset ->
+                            val layoutInfo = listState.layoutInfo
+                            val touchYInList = startOffset.y + layoutInfo.viewportStartOffset
+                            val hitInfo = layoutInfo.visibleItemsInfo.firstOrNull { info ->
+                                touchYInList >= info.offset && touchYInList <= info.offset + info.size
+                            }
+                            val hitKey = hitInfo?.key as? String
+                            val hitPlaylist = if (hitKey != null && hitKey.startsWith("playlist_")) {
+                                val pid = hitKey.removePrefix("playlist_")
+                                workingOrder.firstOrNull { it.id == pid }
+                            } else null
+                            if (hitInfo != null && hitPlaylist != null) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                suppressNextPlaylistClick = true
+                                draggedPlaylistId = hitPlaylist.id
+                                draggedPlaylistPointerY = touchYInList
+                                draggedPlaylistGrabOffsetY = touchYInList - hitInfo.offset
+                            }
+                        },
+                        onDrag = { change, _ ->
+                            val activeId = draggedPlaylistId ?: return@detectDragGesturesAfterLongPress
+                            change.consume()
+                            val touchYInList = change.position.y + listState.layoutInfo.viewportStartOffset
+                            draggedPlaylistPointerY = touchYInList
+                            trySwapDraggedPlaylist(activeId)
+                        },
+                        onDragEnd = {
+                            if (draggedPlaylistId != null) {
+                                latestCommitPlaylistOrder()
+                            }
+                            scope.launch {
+                                withFrameNanos { }
+                                suppressNextPlaylistClick = false
+                            }
+                        },
+                        onDragCancel = {
+                            if (draggedPlaylistId != null) {
+                                latestCommitPlaylistOrder()
+                            }
+                            scope.launch {
+                                withFrameNanos { }
+                                suppressNextPlaylistClick = false
+                            }
+                        }
+                    )
+                },
             contentPadding = PaddingValues(top = 8.dp, bottom = 104.dp)
         ) {
             // ── 顶部个人信息区（参考 Spotify 个人页排版，保留本应用 Material3 设计语言） ──
@@ -3159,71 +3264,20 @@ private fun PlaylistsView(
                             .fillMaxWidth()
                             .padding(vertical = 6.dp)
                             .zIndex(if (isDraggingThis) 10f else 0f)
-                            .pointerInput(playlist.id) {
-                                detectDragGesturesAfterLongPress(
-                                    onDragStart = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        suppressNextPlaylistClick = true
-                                        draggedPlaylistId = playlist.id
-                                        dragOffsetY = 0f
-                                    },
-                                    onDrag = { change, dragAmount ->
-                                        change.consume()
-                                        if (draggedPlaylistId != playlist.id) return@detectDragGesturesAfterLongPress
-                                        dragOffsetY += dragAmount.y
-
-                                        trySwapDraggedPlaylist(playlist.id)
-                                    },
-                                    onDragEnd = {
-                                        val finalIds = workingOrder.map { it.id }
-                                        val orderChanged = finalIds != categoryPlaylists.map { it.id }
-                                        val cloudIdsToSync = if (
-                                            orderChanged &&
-                                            (selectedCategory == PlaylistCategory.CREATED || selectedCategory == PlaylistCategory.SUBSCRIBED_PLAYLIST)
-                                        ) {
-                                            workingOrder.mapNotNull { it.ncmPlaylistId?.takeIf { id -> id > 0L } }
-                                        } else {
-                                            emptyList()
-                                        }
-                                        draggedPlaylistId = null
-                                        dragOffsetY = 0f
-                                        playlistManager.setPlaylistOrder(finalIds, persistAsync = true)
-                                        if (cloudIdsToSync.size >= 2) {
-                                            onSyncPlaylistOrder(cloudIdsToSync)
-                                        }
-                                        scope.launch {
-                                            withFrameNanos { }
-                                            suppressNextPlaylistClick = false
-                                        }
-                                    },
-                                    onDragCancel = {
-                                        val finalIds = workingOrder.map { it.id }
-                                        val orderChanged = finalIds != categoryPlaylists.map { it.id }
-                                        val cloudIdsToSync = if (
-                                            orderChanged &&
-                                            (selectedCategory == PlaylistCategory.CREATED || selectedCategory == PlaylistCategory.SUBSCRIBED_PLAYLIST)
-                                        ) {
-                                            workingOrder.mapNotNull { it.ncmPlaylistId?.takeIf { id -> id > 0L } }
-                                        } else {
-                                            emptyList()
-                                        }
-                                        draggedPlaylistId = null
-                                        dragOffsetY = 0f
-                                        playlistManager.setPlaylistOrder(finalIds, persistAsync = true)
-                                        if (cloudIdsToSync.size >= 2) {
-                                            onSyncPlaylistOrder(cloudIdsToSync)
-                                        }
-                                        scope.launch {
-                                            withFrameNanos { }
-                                            suppressNextPlaylistClick = false
-                                        }
-                                    }
-                                )
-                            }
                             .graphicsLayer {
                                 val slideProgress = categorySlideProgress.value
                                 translationX = if (isDraggingThis) 0f else slideProgress * 56.dp.toPx()
-                                translationY = if (isDraggingThis) dragOffsetY else 0f
+                                translationY = if (isDraggingThis) {
+                                    val draggedInfo = listState.layoutInfo.visibleItemsInfo
+                                        .firstOrNull { it.key == "playlist_${playlist.id}" }
+                                    if (draggedInfo != null) {
+                                        computeDraggedItemTranslationY(
+                                            pointerYInList = draggedPlaylistPointerY,
+                                            grabOffsetInItem = draggedPlaylistGrabOffsetY,
+                                            currentItemOffset = draggedInfo.offset
+                                        )
+                                    } else 0f
+                                } else 0f
                                 alpha = if (isDraggingThis) 1f else (1f - kotlin.math.abs(slideProgress) * 0.65f).coerceIn(0f, 1f)
                                 scaleX = scale
                                 scaleY = scale
@@ -3622,6 +3676,12 @@ internal fun computeDragAutoScrollSpeed(
         else -> 0f
     }
 }
+
+internal fun computeDraggedItemTranslationY(
+    pointerYInList: Float,
+    grabOffsetInItem: Float,
+    currentItemOffset: Int
+): Float = (pointerYInList - grabOffsetInItem) - currentItemOffset
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
