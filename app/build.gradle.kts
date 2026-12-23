@@ -27,8 +27,8 @@ android {
         applicationId = customApplicationId ?: "Akari.NCM.player"
         minSdk = 26
         targetSdk = 37
-        versionCode = 8
-        versionName = "release-0.8"
+        versionCode = 9
+        versionName = "release-0.9"
 
         fun escapeBuildConfigString(value: String): String =
             value.replace("\\", "\\\\").replace("\"", "\\\"")
