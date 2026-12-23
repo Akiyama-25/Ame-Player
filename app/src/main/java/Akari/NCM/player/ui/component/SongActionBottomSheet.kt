@@ -11,6 +11,8 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -39,6 +41,8 @@ fun SongActionBottomSheet(
     showDownloadAction: Boolean = false,
     isDownloaded: Boolean = false,
     isDownloading: Boolean = false,
+    showAutoDownloadExclusionAction: Boolean = false,
+    isExcludedFromAutoDownload: Boolean = false,
     showEmbedMetadataAction: Boolean = false,
     hasEmbeddedMetadata: Boolean = false,
     onDismiss: () -> Unit,
@@ -46,6 +50,7 @@ fun SongActionBottomSheet(
     onToggleFavorite: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onDownloadClick: (() -> Unit)? = null,
+    onToggleAutoDownloadExclusion: (() -> Unit)? = null,
     onEmbedMetadataClick: (() -> Unit)? = null,
     onRemoveFromCurrentPlaylist: (() -> Unit)? = null
 ) {
@@ -63,6 +68,8 @@ fun SongActionBottomSheet(
             showDownloadAction = showDownloadAction,
             isDownloaded = isDownloaded,
             isDownloading = isDownloading,
+            showAutoDownloadExclusionAction = showAutoDownloadExclusionAction,
+            isExcludedFromAutoDownload = isExcludedFromAutoDownload,
             showEmbedMetadataAction = showEmbedMetadataAction,
             hasEmbeddedMetadata = hasEmbeddedMetadata,
             onDismiss = onDismiss,
@@ -70,6 +77,7 @@ fun SongActionBottomSheet(
             onToggleFavorite = onToggleFavorite,
             onAddToPlaylist = onAddToPlaylist,
             onDownloadClick = onDownloadClick,
+            onToggleAutoDownloadExclusion = onToggleAutoDownloadExclusion,
             onEmbedMetadataClick = onEmbedMetadataClick,
             onRemoveFromCurrentPlaylist = onRemoveFromCurrentPlaylist
         )
@@ -85,6 +93,8 @@ internal fun SongActionSheetContent(
     showDownloadAction: Boolean = false,
     isDownloaded: Boolean = false,
     isDownloading: Boolean = false,
+    showAutoDownloadExclusionAction: Boolean = false,
+    isExcludedFromAutoDownload: Boolean = false,
     showEmbedMetadataAction: Boolean = false,
     hasEmbeddedMetadata: Boolean = false,
     onDismiss: () -> Unit,
@@ -92,6 +102,7 @@ internal fun SongActionSheetContent(
     onToggleFavorite: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onDownloadClick: (() -> Unit)? = null,
+    onToggleAutoDownloadExclusion: (() -> Unit)? = null,
     onEmbedMetadataClick: (() -> Unit)? = null,
     onRemoveFromCurrentPlaylist: (() -> Unit)? = null
 ) {
@@ -199,6 +210,19 @@ internal fun SongActionSheetContent(
                 onClick = {
                     onDismiss()
                     onDownloadClick()
+                }
+            )
+        }
+
+        if (showAutoDownloadExclusionAction && onToggleAutoDownloadExclusion != null) {
+            SongActionItem(
+                icon = if (isExcludedFromAutoDownload) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
+                iconTint = if (isExcludedFromAutoDownload) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                title = if (isExcludedFromAutoDownload) "恢复此歌曲自动下载" else "关闭此歌曲自动下载",
+                modifier = Modifier.testTag("song_action_toggle_auto_download"),
+                onClick = {
+                    onDismiss()
+                    onToggleAutoDownloadExclusion()
                 }
             )
         }

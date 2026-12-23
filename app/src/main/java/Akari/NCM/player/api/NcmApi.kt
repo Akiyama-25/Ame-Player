@@ -2628,7 +2628,11 @@ class NcmApi @Inject constructor(
                             creatorName = creatorObj?.get("nickname")?.jsonPrimitive?.contentOrNull ?: "",
                             description = obj["description"]?.jsonPrimitive?.contentOrNull ?: "",
                             creatorUserId = creatorUid,
-                            subscribed = isSubscribed
+                            subscribed = isSubscribed,
+                            tags = obj["tags"]?.jsonArray?.mapNotNull { t ->
+                                t.jsonPrimitive.contentOrNull?.takeIf { s -> s.isNotBlank() }
+                            } ?: emptyList(),
+                            privacy = obj["privacy"]?.jsonPrimitive?.intOrNull ?: 0
                         )
                     }
                     all.addAll(page)
@@ -2676,7 +2680,11 @@ class NcmApi @Inject constructor(
                         creatorName = creatorObj?.get("nickname")?.jsonPrimitive?.contentOrNull ?: "",
                         description = obj["description"]?.jsonPrimitive?.contentOrNull ?: "",
                         creatorUserId = creatorUid,
-                        subscribed = isSubscribed
+                        subscribed = isSubscribed,
+                        tags = obj["tags"]?.jsonArray?.mapNotNull { t ->
+                            t.jsonPrimitive.contentOrNull?.takeIf { s -> s.isNotBlank() }
+                        } ?: emptyList(),
+                        privacy = obj["privacy"]?.jsonPrimitive?.intOrNull ?: 0
                     )
                 }
                 all.addAll(page)
@@ -3236,6 +3244,357 @@ data class NcmPlaylistDetailResult(
             if (e is kotlinx.coroutines.CancellationException) throw e
             AppLogger.e("AME_CLOUD_SYNC", "updatePlaylistTracks failed op=$op, pid=$playlistId, songId=$songId", e)
             false
+        }
+    }
+
+    /**
+     * 更新云端歌单信息（名称、简介、标签）。
+     */
+    suspend fun updatePlaylistInfo(
+        playlistId: Long,
+        name: String,
+        description: String,
+        tags: List<String>
+    ): Result<Unit> {
+        val trimmedName = name.trim()
+        if (trimmedName.isBlank()) {
+            return Result.failure(IllegalArgumentException("歌单名称不能为空"))
+        }
+        val safeDesc = description.take(1000)
+        val joinedTags = tags.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(3).joinToString(";")
+        if (sessionManager != null && !sessionManager.isLoggedIn()) {
+            return Result.failure(IllegalStateException("请先登录网易云账号"))
+        }
+
+        return try {
+            if (isDirectMode) {
+                val csrf = extractCsrfToken()
+                val namePayload = buildJsonObject {
+                    put("id", playlistId)
+                    put("name", trimmedName)
+                    put("csrf_token", csrf)
+                }.toString()
+                val (nameBody, _) = directClient.postWeapi(
+                    client,
+                    withCsrfQuery(NeteaseEndpoints.URL_WEAPI_PLAYLIST_UPDATE_NAME, csrf),
+                    namePayload
+                )
+                val nameJson = runCatching { Json.parseToJsonElement(nameBody).asJsonObjectOrNull }.getOrNull()
+                val nameCode = nameJson?.get("code")?.jsonPrimitive?.intOrNull ?: -1
+                if (nameCode != 200) {
+                    return Result.failure(
+                        IllegalStateException(extractApiErrorMessage(nameJson, "更新歌单名称失败"))
+                    )
+                }
+
+                val descPayload = buildJsonObject {
+                    put("id", playlistId)
+                    put("desc", safeDesc)
+                    put("csrf_token", csrf)
+                }.toString()
+                val (descBody, _) = directClient.postWeapi(
+                    client,
+                    withCsrfQuery(NeteaseEndpoints.URL_WEAPI_PLAYLIST_DESC_UPDATE, csrf),
+                    descPayload
+                )
+                val descJson = runCatching { Json.parseToJsonElement(descBody).asJsonObjectOrNull }.getOrNull()
+                val descCode = descJson?.get("code")?.jsonPrimitive?.intOrNull ?: -1
+                if (descCode != 200) {
+                    AppLogger.w("AME_CLOUD_SYNC", "Direct updatePlaylistInfo desc returned code=$descCode: $descBody")
+                }
+
+                val tagsPayload = buildJsonObject {
+                    put("id", playlistId)
+                    put("tags", joinedTags)
+                    put("csrf_token", csrf)
+                }.toString()
+                val (tagsBody, _) = directClient.postWeapi(
+                    client,
+                    withCsrfQuery(NeteaseEndpoints.URL_WEAPI_PLAYLIST_TAGS_UPDATE, csrf),
+                    tagsPayload
+                )
+                val tagsJson = runCatching { Json.parseToJsonElement(tagsBody).asJsonObjectOrNull }.getOrNull()
+                val tagsCode = tagsJson?.get("code")?.jsonPrimitive?.intOrNull ?: -1
+                if (tagsCode != 200) {
+                    AppLogger.w("AME_CLOUD_SYNC", "Direct updatePlaylistInfo tags returned code=$tagsCode: $tagsBody")
+                }
+
+                AppLogger.i("AME_CLOUD_SYNC", "Direct updatePlaylistInfo success: id=$playlistId, name=$trimmedName")
+                Result.success(Unit)
+            } else {
+                val response = client.get("$baseUrl/playlist/update") {
+                    parameter("id", playlistId)
+                    parameter("name", trimmedName)
+                    parameter("desc", safeDesc)
+                    parameter("tags", joinedTags)
+                    parameter("timestamp", System.currentTimeMillis())
+                }
+                val body = response.bodyAsText()
+                val json = runCatching { Json.parseToJsonElement(body).asJsonObjectOrNull }.getOrNull()
+                val code = json?.get("code")?.jsonPrimitive?.intOrNull ?: -1
+                if (code == 200) {
+                    Result.success(Unit)
+                } else {
+                    Result.failure(IllegalStateException(extractApiErrorMessage(json, "更新歌单信息失败")))
+                }
+            }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            AppLogger.e("AME_CLOUD_SYNC", "updatePlaylistInfo failed id=$playlistId: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * 上传并更换云端歌单封面（直连走 NOS 三步上传，代理走 /playlist/cover/update）。
+     */
+    suspend fun uploadPlaylistCover(
+        playlistId: Long,
+        imageBytes: ByteArray,
+        fileName: String = "playlist_cover.jpg"
+    ): Result<String> {
+        if (imageBytes.isEmpty()) {
+            return Result.failure(IllegalArgumentException("封面图片数据为空"))
+        }
+        if (sessionManager != null && !sessionManager.isLoggedIn()) {
+            return Result.failure(IllegalStateException("请先登录网易云账号"))
+        }
+
+        val safeFileName = fileName.ifBlank { "playlist_cover.jpg" }
+        return try {
+            if (isDirectMode) {
+                val csrf = extractCsrfToken()
+                val ext = safeFileName.substringAfterLast('.', "jpg").lowercase().ifBlank { "jpg" }
+
+                val allocPayload = buildJsonObject {
+                    put("bucket", NeteaseEndpoints.NOS_AVATAR_BUCKET)
+                    put("ext", ext)
+                    put("filename", safeFileName)
+                    put("local", false)
+                    put("nos_product", 0)
+                    put("type", "other")
+                    put("csrf_token", csrf)
+                }.toString()
+                val (allocBody, _) = directClient.postWeapi(
+                    client,
+                    withCsrfQuery(NeteaseEndpoints.URL_WEAPI_NOS_TOKEN_ALLOC, csrf),
+                    allocPayload
+                )
+                val allocJson = runCatching { Json.parseToJsonElement(allocBody).asJsonObjectOrNull }.getOrNull()
+                val (nosToken, objectKey, docId) = parseNosTokenAllocResponse(allocBody)
+                    ?: return Result.failure(
+                        IllegalStateException(extractApiErrorMessage(allocJson, "获取封面上传凭证失败"))
+                    )
+
+                val primaryNosUrl =
+                    "${NeteaseEndpoints.HOST_NOS_UPLOAD}/${NeteaseEndpoints.NOS_AVATAR_BUCKET}/$objectKey?offset=0&complete=true&version=1.0"
+                var uploadResp = client.post(primaryNosUrl) {
+                    header("x-nos-token", nosToken)
+                    setBody(ByteArrayContent(imageBytes, ContentType.Image.JPEG))
+                }
+                if (!uploadResp.status.isSuccess() && objectKey.contains("/")) {
+                    val encodedKey = objectKey.replace("/", "%2F")
+                    val fallbackNosUrl =
+                        "${NeteaseEndpoints.HOST_NOS_UPLOAD}/${NeteaseEndpoints.NOS_AVATAR_BUCKET}/$encodedKey?offset=0&complete=true&version=1.0"
+                    uploadResp = client.post(fallbackNosUrl) {
+                        header("x-nos-token", nosToken)
+                        setBody(ByteArrayContent(imageBytes, ContentType.Image.JPEG))
+                    }
+                }
+                if (!uploadResp.status.isSuccess()) {
+                    return Result.failure(
+                        IllegalStateException("封面上传至网易云存储失败 (HTTP ${uploadResp.status.value})")
+                    )
+                }
+
+                val bindPayload = buildJsonObject {
+                    put("id", playlistId)
+                    put("coverImgId", docId)
+                    put("csrf_token", csrf)
+                }.toString()
+                val (bindBody, _) = directClient.postWeapi(
+                    client,
+                    withCsrfQuery(NeteaseEndpoints.URL_WEAPI_PLAYLIST_COVER_UPDATE, csrf),
+                    bindPayload
+                )
+                val bindJson = runCatching { Json.parseToJsonElement(bindBody).asJsonObjectOrNull }.getOrNull()
+                val bindCode = bindJson?.get("code")?.jsonPrimitive?.intOrNull ?: -1
+                if (bindCode != 200) {
+                    return Result.failure(
+                        IllegalStateException(extractApiErrorMessage(bindJson, "绑定新歌单封面失败"))
+                    )
+                }
+                val newUrl = bindJson?.get("url")?.jsonPrimitive?.contentOrNull
+                    ?: bindJson?.get("data")?.asJsonObjectOrNull?.get("url")?.jsonPrimitive?.contentOrNull
+                    ?: ""
+                Result.success(newUrl)
+            } else {
+                val response = client.post("$baseUrl/playlist/cover/update") {
+                    parameter("id", playlistId)
+                    parameter("imgSize", 500)
+                    parameter("timestamp", System.currentTimeMillis())
+                    setBody(
+                        MultiPartFormDataContent(
+                            formData {
+                                append(
+                                    key = "imgFile",
+                                    value = imageBytes,
+                                    headers = Headers.build {
+                                        append(HttpHeaders.ContentType, ContentType.Image.JPEG.toString())
+                                        append(HttpHeaders.ContentDisposition, "filename=\"$safeFileName\"")
+                                    }
+                                )
+                            }
+                        )
+                    )
+                }
+                val body = response.bodyAsText()
+                val json = runCatching { Json.parseToJsonElement(body).asJsonObjectOrNull }.getOrNull()
+                val code = json?.get("code")?.jsonPrimitive?.intOrNull
+                    ?: json?.get("data")?.asJsonObjectOrNull?.get("code")?.jsonPrimitive?.intOrNull
+                    ?: -1
+                if (code != 200) {
+                    return Result.failure(
+                        IllegalStateException(extractApiErrorMessage(json, "上传歌单封面失败"))
+                    )
+                }
+                val url = json?.get("data")?.asJsonObjectOrNull?.get("url")?.jsonPrimitive?.contentOrNull
+                    ?: json?.get("url")?.jsonPrimitive?.contentOrNull
+                    ?: ""
+                Result.success(url)
+            }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            AppLogger.e("AME_CLOUD_SYNC", "uploadPlaylistCover failed id=$playlistId: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * 切换云端歌单隐私状态（privacy=10 为隐私，0 为公开）。
+     */
+    suspend fun updatePlaylistPrivacy(playlistId: Long, isPrivate: Boolean): Result<Boolean> {
+        if (sessionManager != null && !sessionManager.isLoggedIn()) {
+            return Result.failure(IllegalStateException("请先登录网易云账号"))
+        }
+        val privacyValue = if (isPrivate) 10 else 0
+        return try {
+            if (isDirectMode) {
+                val csrf = extractCsrfToken()
+                val payload = buildJsonObject {
+                    put("id", playlistId)
+                    put("privacy", privacyValue)
+                    put("csrf_token", csrf)
+                }.toString()
+                val eapiBody = runCatching {
+                    directClient.postEapi(
+                        client,
+                        NeteaseEndpoints.URL_EAPI_PLAYLIST_PRIVACY,
+                        NeteaseEndpoints.PATH_EAPI_PLAYLIST_PRIVACY,
+                        payload
+                    )
+                }.getOrNull()
+                val eapiJson = eapiBody?.let { runCatching { Json.parseToJsonElement(it).asJsonObjectOrNull }.getOrNull() }
+                if (eapiJson?.get("code")?.jsonPrimitive?.intOrNull == 200) {
+                    return Result.success(isPrivate)
+                }
+
+                val (weapiBody, _) = directClient.postWeapi(
+                    client,
+                    withCsrfQuery(NeteaseEndpoints.URL_WEAPI_PLAYLIST_PRIVACY, csrf),
+                    payload
+                )
+                val weapiJson = runCatching { Json.parseToJsonElement(weapiBody).asJsonObjectOrNull }.getOrNull()
+                val code = weapiJson?.get("code")?.jsonPrimitive?.intOrNull ?: -1
+                if (code == 200) {
+                    Result.success(isPrivate)
+                } else {
+                    Result.failure(IllegalStateException(extractApiErrorMessage(weapiJson, "切换隐私歌单状态失败")))
+                }
+            } else {
+                val response = client.get("$baseUrl/playlist/privacy") {
+                    parameter("id", playlistId)
+                    parameter("privacy", privacyValue)
+                    parameter("timestamp", System.currentTimeMillis())
+                }
+                val body = response.bodyAsText()
+                val json = runCatching { Json.parseToJsonElement(body).asJsonObjectOrNull }.getOrNull()
+                val code = json?.get("code")?.jsonPrimitive?.intOrNull ?: -1
+                if (code == 200) {
+                    Result.success(isPrivate)
+                } else {
+                    Result.failure(IllegalStateException(extractApiErrorMessage(json, "切换隐私歌单状态失败")))
+                }
+            }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            AppLogger.e("AME_CLOUD_SYNC", "updatePlaylistPrivacy failed id=$playlistId: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * 更新云端歌单内歌曲顺序。
+     */
+    suspend fun updatePlaylistTrackOrder(playlistId: Long, trackIds: List<Long>): Result<Unit> {
+        if (trackIds.isEmpty()) return Result.success(Unit)
+        if (sessionManager != null && !sessionManager.isLoggedIn()) {
+            return Result.failure(IllegalStateException("请先登录网易云账号"))
+        }
+        val idsJson = trackIds.joinToString(prefix = "[", postfix = "]")
+        return try {
+            if (isDirectMode) {
+                val csrf = extractCsrfToken()
+                val payload = buildJsonObject {
+                    put("pid", playlistId)
+                    put("trackIds", idsJson)
+                    put("op", "update")
+                    put("csrf_token", csrf)
+                }.toString()
+                val eapiBody = runCatching {
+                    directClient.postEapi(
+                        client,
+                        NeteaseEndpoints.URL_EAPI_SONG_ORDER_UPDATE,
+                        NeteaseEndpoints.PATH_EAPI_SONG_ORDER_UPDATE,
+                        payload
+                    )
+                }.getOrNull()
+                val eapiJson = eapiBody?.let { runCatching { Json.parseToJsonElement(it).asJsonObjectOrNull }.getOrNull() }
+                if (eapiJson?.get("code")?.jsonPrimitive?.intOrNull == 200) {
+                    return Result.success(Unit)
+                }
+
+                val (weapiBody, _) = directClient.postWeapi(
+                    client,
+                    withCsrfQuery(NeteaseEndpoints.URL_WEAPI_SONG_ORDER_UPDATE, csrf),
+                    payload
+                )
+                val weapiJson = runCatching { Json.parseToJsonElement(weapiBody).asJsonObjectOrNull }.getOrNull()
+                val code = weapiJson?.get("code")?.jsonPrimitive?.intOrNull ?: -1
+                if (code == 200) {
+                    Result.success(Unit)
+                } else {
+                    Result.failure(IllegalStateException(extractApiErrorMessage(weapiJson, "同步歌曲排序失败")))
+                }
+            } else {
+                val response = client.get("$baseUrl/song/order/update") {
+                    parameter("pid", playlistId)
+                    parameter("ids", idsJson)
+                    parameter("timestamp", System.currentTimeMillis())
+                }
+                val body = response.bodyAsText()
+                val json = runCatching { Json.parseToJsonElement(body).asJsonObjectOrNull }.getOrNull()
+                val code = json?.get("code")?.jsonPrimitive?.intOrNull ?: -1
+                if (code == 200) {
+                    Result.success(Unit)
+                } else {
+                    Result.failure(IllegalStateException(extractApiErrorMessage(json, "同步歌曲排序失败")))
+                }
+            }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            AppLogger.e("AME_CLOUD_SYNC", "updatePlaylistTrackOrder failed id=$playlistId: ${e.message}", e)
+            Result.failure(e)
         }
     }
 

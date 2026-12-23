@@ -33,6 +33,19 @@ internal object NeteaseEndpoints {
     const val URL_EAPI_PLAYLIST_CREATE = "$HOST_SERVICE/eapi/playlist/create"
     const val URL_WEAPI_PLAYLIST_CREATE = "$HOST_DEFAULT/weapi/playlist/create"
 
+    const val URL_WEAPI_PLAYLIST_UPDATE_NAME = "$HOST_DEFAULT/weapi/playlist/update/name"
+    const val URL_WEAPI_PLAYLIST_DESC_UPDATE = "$HOST_DEFAULT/weapi/playlist/desc/update"
+    const val URL_WEAPI_PLAYLIST_TAGS_UPDATE = "$HOST_DEFAULT/weapi/playlist/tags/update"
+    const val URL_WEAPI_PLAYLIST_COVER_UPDATE = "$HOST_DEFAULT/weapi/playlist/cover/update"
+
+    const val PATH_EAPI_PLAYLIST_PRIVACY = "/api/playlist/update/privacy"
+    const val URL_EAPI_PLAYLIST_PRIVACY = "$HOST_SERVICE/eapi/playlist/update/privacy"
+    const val URL_WEAPI_PLAYLIST_PRIVACY = "$HOST_DEFAULT/weapi/playlist/update/privacy"
+
+    const val PATH_EAPI_SONG_ORDER_UPDATE = "/api/song/order/update"
+    const val URL_EAPI_SONG_ORDER_UPDATE = "$HOST_SERVICE/eapi/song/order/update"
+    const val URL_WEAPI_SONG_ORDER_UPDATE = "$HOST_DEFAULT/weapi/song/order/update"
+
     const val PATH_EAPI_ALBUM_SUBLIST = "/api/album/sublist"
     const val URL_EAPI_ALBUM_SUBLIST = "$HOST_SERVICE/eapi/album/sublist"
 

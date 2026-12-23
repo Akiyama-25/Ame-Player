@@ -126,6 +126,14 @@ enum class PlaylistCategory(val displayLabel: String) {
     AME("Ame")
 }
 
+enum class PlaylistSortMode(val label: String) {
+    TITLE_ASC("按歌曲名 (A → Z)"),
+    TITLE_DESC("按歌曲名 (Z → A)"),
+    ARTIST_ASC("按歌手名 (A → Z)"),
+    ALBUM_ASC("按专辑名 (A → Z)"),
+    REVERSE("倒序排列")
+}
+
 @Serializable
 data class CustomPlaylist(
     val id: String,
@@ -136,7 +144,12 @@ data class CustomPlaylist(
     val coverImgUrl: String? = null,         // 云端歌单/专辑封面图
     val lastSyncedAt: Long = 0L,             // 上次同步时间戳
     val category: PlaylistCategory? = null,  // 歌单分类（null 时按历史数据自动推断）
-    val ncmAlbumId: Long? = null             // 若非空且 > 0，表示该条目为网易云收藏专辑
+    val ncmAlbumId: Long? = null,            // 若非空且 > 0，表示该条目为网易云收藏专辑
+    val description: String = "",            // 歌单简介（最多 1000 字）
+    val tags: List<String> = emptyList(),    // 歌单标签
+    val isPrivate: Boolean = false,          // 是否为隐私歌单
+    val autoDownloadEnabled: Boolean = false,// 非收藏歌单的独立自动下载开关
+    val excludedAutoDownloadSongIds: Set<String> = emptySet() // 该歌单内单独关闭自动下载的歌曲 ID
 ) {
     val isCloudAlbum: Boolean
         get() = (ncmAlbumId != null && ncmAlbumId > 0L) || category == PlaylistCategory.SUBSCRIBED_ALBUM
@@ -815,7 +828,10 @@ init {
                     val updated = existing.copy(
                         name = item.name.ifBlank { existing.name },
                         coverImgUrl = item.coverImgUrl.ifBlank { existing.coverImgUrl },
-                        category = cat
+                        category = cat,
+                        description = item.description.ifBlank { existing.description },
+                        tags = if (item.tags.isNotEmpty()) item.tags else existing.tags,
+                        isPrivate = item.privacy == 10
                     )
                     if (updated != existing) {
                         currentList[idx] = updated
@@ -828,7 +844,10 @@ init {
                             name = item.name.ifBlank { "未命名歌单" },
                             ncmPlaylistId = item.id,
                             coverImgUrl = item.coverImgUrl.ifBlank { null },
-                            category = cat
+                            category = cat,
+                            description = item.description,
+                            tags = item.tags,
+                            isPrivate = item.privacy == 10
                         )
                     )
                     listChanged = true
@@ -919,6 +938,14 @@ init {
         }
     }
 
+    fun isFavoriteCloudPlaylist(playlist: CustomPlaylist): Boolean {
+        val ncmId = playlist.ncmPlaylistId ?: return false
+        if (ncmId <= 0L || playlist.isCloudAlbum) return false
+        return (favoriteCloudPlaylistId != null && ncmId == favoriteCloudPlaylistId) ||
+            playlist.name.contains("喜欢的音乐") ||
+            playlist.name.contains("我喜欢的音乐")
+    }
+
     fun renamePlaylist(playlistId: String, newName: String) {
         _playlists.value = _playlists.value.map { playlist ->
             if (playlist.id == playlistId) {
@@ -926,6 +953,119 @@ init {
             } else playlist
         }
         savePlaylists()
+    }
+
+    fun updatePlaylistInfo(
+        playlistId: String,
+        name: String,
+        description: String,
+        tags: List<String>,
+        coverImgUrl: String? = null
+    ): CustomPlaylist? {
+        val trimmedName = name.trim()
+        if (trimmedName.isEmpty()) return null
+        val safeDesc = description.take(1000)
+        val safeTags = tags.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(3)
+        var updatedItem: CustomPlaylist? = null
+        _playlists.value = _playlists.value.map { playlist ->
+            if (playlist.id == playlistId) {
+                val next = playlist.copy(
+                    name = trimmedName,
+                    description = safeDesc,
+                    tags = safeTags,
+                    coverImgUrl = coverImgUrl ?: playlist.coverImgUrl
+                )
+                updatedItem = next
+                next
+            } else playlist
+        }
+        if (updatedItem != null) {
+            savePlaylists()
+        }
+        return updatedItem
+    }
+
+    fun setPlaylistPrivacy(playlistId: String, isPrivate: Boolean): CustomPlaylist? {
+        var updatedItem: CustomPlaylist? = null
+        _playlists.value = _playlists.value.map { playlist ->
+            if (playlist.id == playlistId) {
+                val next = playlist.copy(isPrivate = isPrivate)
+                updatedItem = next
+                next
+            } else playlist
+        }
+        if (updatedItem != null) {
+            savePlaylists()
+        }
+        return updatedItem
+    }
+
+    fun setPlaylistAutoDownload(playlistId: String, enabled: Boolean): CustomPlaylist? {
+        var updatedItem: CustomPlaylist? = null
+        _playlists.value = _playlists.value.map { playlist ->
+            if (playlist.id == playlistId) {
+                val next = playlist.copy(autoDownloadEnabled = enabled)
+                updatedItem = next
+                next
+            } else playlist
+        }
+        if (updatedItem != null) {
+            savePlaylists()
+        }
+        return updatedItem
+    }
+
+    fun setSongAutoDownloadExcluded(playlistId: String, songId: String, excluded: Boolean): CustomPlaylist? {
+        val normalized = songId.trim()
+        if (normalized.isEmpty()) return null
+        var updatedItem: CustomPlaylist? = null
+        _playlists.value = _playlists.value.map { playlist ->
+            if (playlist.id == playlistId) {
+                val nextExcluded = if (excluded) {
+                    playlist.excludedAutoDownloadSongIds + normalized
+                } else {
+                    playlist.excludedAutoDownloadSongIds - normalized
+                }
+                val next = playlist.copy(excludedAutoDownloadSongIds = nextExcluded)
+                updatedItem = next
+                next
+            } else playlist
+        }
+        if (updatedItem != null) {
+            savePlaylists()
+        }
+        return updatedItem
+    }
+
+    fun reorderSongsInPlaylist(playlistId: String, orderedSongs: List<PlayableMediaDTO>): CustomPlaylist? {
+        var updatedItem: CustomPlaylist? = null
+        _playlists.value = _playlists.value.map { playlist ->
+            if (playlist.id == playlistId) {
+                val next = playlist.copy(songs = orderedSongs)
+                updatedItem = next
+                next
+            } else playlist
+        }
+        if (updatedItem != null) {
+            savePlaylists()
+        }
+        return updatedItem
+    }
+
+    fun sortSongsInPlaylist(playlistId: String, sortMode: PlaylistSortMode): CustomPlaylist? {
+        val target = _playlists.value.firstOrNull { it.id == playlistId } ?: return null
+        val sorted = when (sortMode) {
+            PlaylistSortMode.TITLE_ASC -> target.songs.sortedBy { it.title.lowercase() }
+            PlaylistSortMode.TITLE_DESC -> target.songs.sortedByDescending { it.title.lowercase() }
+            PlaylistSortMode.ARTIST_ASC -> target.songs.sortedWith(
+                compareBy<PlayableMediaDTO> { it.artist.lowercase() }.thenBy { it.title.lowercase() }
+            )
+            PlaylistSortMode.ALBUM_ASC -> target.songs.sortedWith(
+                compareBy<PlayableMediaDTO> { it.album.lowercase() }.thenBy { it.title.lowercase() }
+            )
+            PlaylistSortMode.REVERSE -> target.songs.reversed()
+        }
+        return reorderSongsInPlaylist(playlistId, sorted)
     }
 
     fun deletePlaylist(playlistId: String) {

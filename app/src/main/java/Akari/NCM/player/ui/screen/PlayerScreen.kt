@@ -4056,7 +4056,6 @@ private fun AddToPlaylistSubMenuContent(
                         if (trimmed.isNotEmpty()) {
                             val created = playlistManager.createPlaylist(trimmed)
                             playlistManager.addSongToPlaylist(created.id, song)
-                            audioDownloadManager.maybeAutoDownloadOnFavorite(song)
                             lastAddedPlaylistName = created.name
                             newPlaylistName = ""
                             showInlineCreate = false
@@ -4109,7 +4108,11 @@ private fun AddToPlaylistSubMenuContent(
                             } else {
                                 playlistManager.addSongToPlaylist(playlist.id, song)
                             }
-                            audioDownloadManager.maybeAutoDownloadOnFavorite(song)
+                            playlistManager.playlists.value.find { it.id == playlist.id }?.let { updatedPlaylist ->
+                                if (audioDownloadManager.isAutoDownloadEnabledForPlaylist(updatedPlaylist)) {
+                                    audioDownloadManager.autoDownloadPlaylist(updatedPlaylist, forceManual = false)
+                                }
+                            }
                             lastAddedPlaylistName = playlist.name
                             Toast.makeText(context, "已添加到「${playlist.name}」", Toast.LENGTH_SHORT).show()
                         },

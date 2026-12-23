@@ -19,12 +19,16 @@ import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -112,7 +116,42 @@ enum class AutoDownloadTriggerResult {
     SKIPPED_NOT_WIFI,
     SKIPPED_LOCAL_ONLY,
     SKIPPED_ALREADY_DOWNLOADED,
-    SKIPPED_ALREADY_IN_PROGRESS
+    SKIPPED_ALREADY_IN_PROGRESS,
+    SKIPPED_EXCLUDED
+}
+
+data class PlaylistDownloadTriggerResult(
+    val enqueuedCount: Int = 0,
+    val skippedDownloaded: Int = 0,
+    val skippedExcluded: Int = 0,
+    val skippedInProgress: Int = 0,
+    val skippedNotWifi: Boolean = false,
+    val skippedDisabled: Boolean = false
+)
+
+data class DownloadQueueProgress(
+    val completedCount: Int = 0,
+    val totalCount: Int = 0,
+    val activeCount: Int = 0,
+    val failedCount: Int = 0,
+    val remainingSeconds: Long? = null,
+    val currentSongTitle: String? = null
+) {
+    val hasActiveTasks: Boolean
+        get() = activeCount > 0
+
+    val hasAnyTasks: Boolean
+        get() = activeCount > 0 || failedCount > 0
+
+    fun formatSummary(): String {
+        val etaPart = remainingSeconds?.let { sec ->
+            val clamped = sec.coerceAtLeast(0L)
+            val mins = clamped / 60L
+            val secs = clamped % 60L
+            "  余剩 %02d ：%02d".format(mins, secs)
+        } ?: "  余剩 -- ：--"
+        return "$completedCount / ${totalCount}首$etaPart"
+    }
 }
 
 class AudioDownloadManager(
@@ -139,8 +178,19 @@ class AudioDownloadManager(
     private val _activeTasks = MutableStateFlow<Map<String, DownloadTaskState>>(emptyMap())
     val activeTasks: StateFlow<Map<String, DownloadTaskState>> = _activeTasks.asStateFlow()
 
+    private val _queueProgress = MutableStateFlow(DownloadQueueProgress())
+    val queueProgress: StateFlow<DownloadQueueProgress> = _queueProgress.asStateFlow()
+
     private val _downloadedTracks = MutableStateFlow<List<DownloadedTrackRecord>>(emptyList())
     val downloadedTracks: StateFlow<List<DownloadedTrackRecord>> = _downloadedTracks.asStateFlow()
+
+    private val downloadSemaphore = Semaphore(2)
+    private val taskJobs = ConcurrentHashMap<String, Job>()
+    private val taskInputs = ConcurrentHashMap<String, Pair<PlayableMedia.Online, QualityLevel>>()
+    private val taskStartTimesMs = ConcurrentHashMap<String, Long>()
+    private val batchLock = Any()
+    private var batchCompletedCount: Int = 0
+    private var batchTotalDurationMs: Long = 0L
 
     init {
         loadRecords()
@@ -203,6 +253,16 @@ class AudioDownloadManager(
         if (isDownloading(song.id)) {
             return false
         }
+        synchronized(batchLock) {
+            val hasRunning = _activeTasks.value.values.any {
+                it.status == DownloadStatus.QUEUED || it.status == DownloadStatus.DOWNLOADING
+            }
+            if (!hasRunning) {
+                batchCompletedCount = 0
+                batchTotalDurationMs = 0L
+            }
+        }
+        taskInputs[song.id] = song to targetQuality
         updateTask(
             DownloadTaskState(
                 songId = song.id,
@@ -212,21 +272,201 @@ class AudioDownloadManager(
                 status = DownloadStatus.QUEUED
             )
         )
-        scope.launch {
-            val result = downloadSongBlocking(song, targetQuality)
+        syncDownloadedPlaylist(_downloadedTracks.value)
+        val job = scope.launch {
+            var elapsedMs = 1500L
+            val result = downloadSemaphore.withPermit {
+                val startMs = System.currentTimeMillis()
+                taskStartTimesMs[song.id] = startMs
+                try {
+                    downloadSongBlocking(song, targetQuality)
+                } finally {
+                    elapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1500L)
+                    taskStartTimesMs.remove(song.id)
+                }
+            }
+            if (result.isSuccess) {
+                synchronized(batchLock) {
+                    batchCompletedCount += 1
+                    batchTotalDurationMs += elapsedMs
+                }
+            }
+            taskJobs.remove(song.id)
+            refreshQueueProgress()
+            syncDownloadedPlaylist(_downloadedTracks.value)
             if (onComplete != null) {
                 withContext(Dispatchers.Main) {
                     onComplete(result)
                 }
             }
         }
+        taskJobs[song.id] = job
         return true
+    }
+
+    fun cancelTask(songId: String) {
+        taskJobs.remove(songId)?.cancel()
+        taskStartTimesMs.remove(songId)
+        taskInputs.remove(songId)
+        removeTask(songId)
+        syncDownloadedPlaylist(_downloadedTracks.value)
+    }
+
+    fun cancelAllTasks() {
+        val ids = taskJobs.keys.toList()
+        ids.forEach { id -> taskJobs.remove(id)?.cancel() }
+        taskStartTimesMs.clear()
+        taskInputs.clear()
+        _activeTasks.value = emptyMap()
+        synchronized(batchLock) {
+            batchCompletedCount = 0
+            batchTotalDurationMs = 0L
+        }
+        refreshQueueProgress()
+        syncDownloadedPlaylist(_downloadedTracks.value)
+    }
+
+    fun retryFailedTasks(): Int {
+        val failedIds = _activeTasks.value.values
+            .filter { it.status == DownloadStatus.FAILED }
+            .map { it.songId }
+        var retried = 0
+        failedIds.forEach { songId ->
+            val input = taskInputs[songId] ?: return@forEach
+            removeTask(songId)
+            if (enqueueDownload(input.first, input.second)) {
+                retried += 1
+            }
+        }
+        return retried
+    }
+
+    fun clearFailedTasks() {
+        val failedIds = _activeTasks.value.values
+            .filter { it.status == DownloadStatus.FAILED }
+            .map { it.songId }
+        failedIds.forEach { songId ->
+            taskInputs.remove(songId)
+            removeTask(songId)
+        }
+    }
+
+    fun isAutoDownloadEnabledForPlaylist(playlist: CustomPlaylist): Boolean {
+        if (playlist.isSystemLocalPlaylist) return false
+        return if (playlistManager.isFavoriteCloudPlaylist(playlist)) {
+            sessionManager.isAutoDownloadOnFavoriteEnabled()
+        } else {
+            playlist.autoDownloadEnabled
+        }
+    }
+
+    fun isSongExcludedFromAutoDownload(songId: String, playlist: CustomPlaylist? = null): Boolean {
+        if (sessionManager.isSongAutoDownloadExcluded(songId)) return true
+        return playlist?.excludedAutoDownloadSongIds?.contains(songId) == true
+    }
+
+    /**
+     * 歌单全量未下载歌曲自动下载 / 主动下载入口：
+     * - forceManual = false：遵循对应歌单自动下载开关（收藏歌单走设置开关，其他歌单走各自开关）与仅 Wi-Fi 限制
+     * - forceManual = true：用户点击歌单内独立“下载”按钮触发，不受自动下载开关与非 Wi-Fi 限制
+     */
+    fun autoDownloadPlaylist(
+        playlist: CustomPlaylist,
+        forceManual: Boolean = false
+    ): PlaylistDownloadTriggerResult {
+        if (playlist.isSystemLocalPlaylist) {
+            return PlaylistDownloadTriggerResult(skippedDisabled = true)
+        }
+        if (!forceManual && !isAutoDownloadEnabledForPlaylist(playlist)) {
+            return PlaylistDownloadTriggerResult(skippedDisabled = true)
+        }
+        if (!forceManual && sessionManager.isAutoDownloadWifiOnlyEnabled() && !isWifiConnected()) {
+            return PlaylistDownloadTriggerResult(skippedNotWifi = true)
+        }
+
+        val downloadQuality = sessionManager.getEffectiveDownloadQualityLevel()
+        var enqueued = 0
+        var skippedDownloaded = 0
+        var skippedExcluded = 0
+        var skippedInProgress = 0
+
+        for (dto in playlist.songs) {
+            val media = dto.toPlayableMedia()
+            val online = when (media) {
+                is PlayableMedia.Online -> media
+                is PlayableMedia.LocalNcm -> {
+                    val cloudId = dto.cloudSongId?.takeIf { it > 0L }?.toString()
+                        ?: media.id.toLongOrNull()?.takeIf { it > 0L }?.toString()
+                    if (cloudId != null && !isDownloaded(cloudId) && playlistManager.findLocalMatchRaw(
+                            PlayableMedia.Online(
+                                id = cloudId,
+                                title = media.title,
+                                artist = media.artist,
+                                album = media.album,
+                                coverUrl = media.coverUrl,
+                                durationMs = media.durationMs
+                            )
+                        ) == null
+                    ) {
+                        PlayableMedia.Online(
+                            id = cloudId,
+                            title = media.title,
+                            artist = media.artist,
+                            album = media.album,
+                            coverUrl = media.coverUrl,
+                            durationMs = media.durationMs
+                        )
+                    } else {
+                        skippedDownloaded += 1
+                        continue
+                    }
+                }
+            }
+
+            if (isDownloaded(online.id) || playlistManager.findLocalMatchRaw(online) != null) {
+                skippedDownloaded += 1
+                continue
+            }
+            if (!forceManual && isSongExcludedFromAutoDownload(online.id, playlist)) {
+                skippedExcluded += 1
+                continue
+            }
+            if (isDownloading(online.id)) {
+                skippedInProgress += 1
+                continue
+            }
+            if (enqueueDownload(online, downloadQuality)) {
+                enqueued += 1
+            }
+        }
+
+        AppLogger.i(
+            TAG,
+            "autoDownloadPlaylist('${playlist.name}', forceManual=$forceManual): enqueued=$enqueued, skippedDownloaded=$skippedDownloaded, skippedExcluded=$skippedExcluded, skippedInProgress=$skippedInProgress"
+        )
+        return PlaylistDownloadTriggerResult(
+            enqueuedCount = enqueued,
+            skippedDownloaded = skippedDownloaded,
+            skippedExcluded = skippedExcluded,
+            skippedInProgress = skippedInProgress
+        )
+    }
+
+    fun triggerAutoDownloadForEligiblePlaylists(): Int {
+        var totalEnqueued = 0
+        playlistManager.playlists.value.forEach { playlist ->
+            if (isAutoDownloadEnabledForPlaylist(playlist)) {
+                totalEnqueued += autoDownloadPlaylist(playlist, forceManual = false).enqueuedCount
+            }
+        }
+        return totalEnqueued
     }
 
     /**
      * 收藏自动下载入口：
-     * - 遵循“收藏自动下载”总开关（默认关闭）
+     * - 遵循“收藏自动下载”总开关（默认关闭），仅负责收藏歌单及红心收藏歌曲
      * - 遵循“仅在 Wi-Fi 下自动下载”开关（默认开启）
+     * - 尊重单曲排除列表
      * - 使用独立的“默认下载音质”设置，不修改在线播放音质
      */
     fun maybeAutoDownloadOnFavorite(
@@ -237,6 +477,9 @@ class AudioDownloadManager(
             return AutoDownloadTriggerResult.SKIPPED_DISABLED
         }
         val online = media as? PlayableMedia.Online ?: return AutoDownloadTriggerResult.SKIPPED_LOCAL_ONLY
+        if (isSongExcludedFromAutoDownload(online.id)) {
+            return AutoDownloadTriggerResult.SKIPPED_EXCLUDED
+        }
         if (isDownloaded(online.id)) {
             return AutoDownloadTriggerResult.SKIPPED_ALREADY_DOWNLOADED
         }
@@ -810,7 +1053,12 @@ class AudioDownloadManager(
     private fun syncDownloadedPlaylist(records: List<DownloadedTrackRecord>) {
         val existingPlaylist = playlistManager.playlists.value
             .firstOrNull { it.ncmPlaylistId == PlaylistManager.DOWNLOADED_PLAYLIST_ID }
-        if (records.isEmpty()) {
+        val hasActiveOrFailed = _activeTasks.value.values.any {
+            it.status == DownloadStatus.QUEUED ||
+                it.status == DownloadStatus.DOWNLOADING ||
+                it.status == DownloadStatus.FAILED
+        }
+        if (records.isEmpty() && !hasActiveOrFailed) {
             if (existingPlaylist != null) {
                 playlistManager.deletePlaylist(existingPlaylist.id)
             }
@@ -824,12 +1072,72 @@ class AudioDownloadManager(
         )
     }
 
+    private fun refreshQueueProgress() {
+        val tasks = _activeTasks.value.values
+        val downloading = tasks.filter { it.status == DownloadStatus.DOWNLOADING }
+        val queued = tasks.filter { it.status == DownloadStatus.QUEUED }
+        val failed = tasks.filter { it.status == DownloadStatus.FAILED }
+        val activeCount = downloading.size + queued.size
+
+        if (activeCount == 0 && failed.isEmpty()) {
+            synchronized(batchLock) {
+                batchCompletedCount = 0
+                batchTotalDurationMs = 0L
+            }
+            _queueProgress.value = DownloadQueueProgress()
+            return
+        }
+
+        val completedSnap: Int
+        val avgSecPerTrack: Double
+        synchronized(batchLock) {
+            completedSnap = batchCompletedCount
+            avgSecPerTrack = if (batchCompletedCount > 0) {
+                (batchTotalDurationMs.toDouble() / batchCompletedCount / 1000.0).coerceIn(2.0, 60.0)
+            } else {
+                6.0
+            }
+        }
+
+        val totalCount = (completedSnap + activeCount + failed.size).coerceAtLeast(activeCount)
+        val nowMs = System.currentTimeMillis()
+        val remainingSeconds: Long? = if (activeCount > 0) {
+            var estSec = 0.0
+            for (t in downloading) {
+                val startMs = taskStartTimesMs[t.songId]
+                val elapsedSec = if (startMs != null) ((nowMs - startMs) / 1000.0).coerceAtLeast(0.5) else 1.0
+                if (t.totalBytes > 0L && t.bytesDownloaded > 0L) {
+                    val speedBps = t.bytesDownloaded.toDouble() / elapsedSec
+                    val remBytes = (t.totalBytes - t.bytesDownloaded).coerceAtLeast(0L)
+                    estSec += (remBytes / speedBps).coerceIn(1.0, 180.0)
+                } else {
+                    estSec += avgSecPerTrack * (1.0 - t.progress).coerceIn(0.2, 1.0)
+                }
+            }
+            estSec += queued.size * avgSecPerTrack
+            kotlin.math.ceil(estSec).toLong().coerceAtLeast(1L)
+        } else {
+            null
+        }
+
+        _queueProgress.value = DownloadQueueProgress(
+            completedCount = completedSnap,
+            totalCount = totalCount,
+            activeCount = activeCount,
+            failedCount = failed.size,
+            remainingSeconds = remainingSeconds,
+            currentSongTitle = downloading.firstOrNull()?.title ?: queued.firstOrNull()?.title
+        )
+    }
+
     private fun updateTask(task: DownloadTaskState) {
         _activeTasks.value = _activeTasks.value + (task.songId to task)
+        refreshQueueProgress()
     }
 
     private fun removeTask(songId: String) {
         _activeTasks.value = _activeTasks.value - songId
+        refreshQueueProgress()
     }
 
     companion object {

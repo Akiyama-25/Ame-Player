@@ -1653,7 +1653,11 @@ fun SettingsScreen(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .clickable {
-                                                        sessionManager.setAutoDownloadOnFavoriteEnabled(!autoDownloadOnFavorite)
+                                                        val next = !autoDownloadOnFavorite
+                                                        sessionManager.setAutoDownloadOnFavoriteEnabled(next)
+                                                        if (next) {
+                                                            audioDownloadManager?.triggerAutoDownloadForEligiblePlaylists()
+                                                        }
                                                     }
                                                     .padding(horizontal = 18.dp, vertical = 12.dp)
                                                     .testTag("setting_auto_download_favorite"),
@@ -1661,7 +1665,7 @@ fun SettingsScreen(
                                             ) {
                                                 Column(modifier = Modifier.weight(1f)) {
                                                     Text(
-                                                        text = "收藏自动下载",
+                                                        text = "收藏歌单自动下载",
                                                         style = MaterialTheme.typography.bodyLarge,
                                                         color = MaterialTheme.colorScheme.onSurface,
                                                         fontWeight = FontWeight.Medium
@@ -1669,9 +1673,9 @@ fun SettingsScreen(
                                                     Spacer(modifier = Modifier.height(2.dp))
                                                     Text(
                                                         text = if (autoDownloadOnFavorite) {
-                                                            "已开启 · 收藏（喜欢或添加至歌单）时自动按「${effectiveDownloadQuality.label}」下载"
+                                                            "已开启 · 仅负责收藏歌单（我喜欢的音乐）自动按「${effectiveDownloadQuality.label}」下载，其他歌单需在歌单菜单中单独开启"
                                                         } else {
-                                                            "已关闭 · 收藏歌曲时不会自动下载，需手动触发下载"
+                                                            "已关闭 · 仅控制收藏歌单的自动下载，其他歌单需在各自歌单内另行开启"
                                                         },
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1680,7 +1684,12 @@ fun SettingsScreen(
                                                 Spacer(modifier = Modifier.width(12.dp))
                                                 Switch(
                                                     checked = autoDownloadOnFavorite,
-                                                    onCheckedChange = { sessionManager.setAutoDownloadOnFavoriteEnabled(it) },
+                                                    onCheckedChange = { enabled ->
+                                                        sessionManager.setAutoDownloadOnFavoriteEnabled(enabled)
+                                                        if (enabled) {
+                                                            audioDownloadManager?.triggerAutoDownloadForEligiblePlaylists()
+                                                        }
+                                                    },
                                                     modifier = Modifier.testTag("switch_auto_download_favorite")
                                                 )
                                             }
@@ -1707,9 +1716,9 @@ fun SettingsScreen(
                                                     Spacer(modifier = Modifier.height(2.dp))
                                                     Text(
                                                         text = if (autoDownloadWifiOnly) {
-                                                            "已开启 · 仅在 Wi-Fi 网络下执行收藏自动下载，避免消耗移动流量"
+                                                            "已开启 · 仅在 Wi-Fi 网络下执行自动下载（歌单内手动下载不受此限制）"
                                                         } else {
-                                                            "已关闭 · 移动数据与 Wi-Fi 网络下均允许收藏自动下载"
+                                                            "已关闭 · 移动数据与 Wi-Fi 网络下均允许自动下载"
                                                         },
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant

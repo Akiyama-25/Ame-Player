@@ -10,12 +10,14 @@ import Akari.NCM.player.data.AppUpdateManager
 import Akari.NCM.player.data.AudioDownloadManager
 import Akari.NCM.player.data.AutoDownloadTriggerResult
 import Akari.NCM.player.data.CustomPlaylist
+import Akari.NCM.player.data.DownloadQueueProgress
 import Akari.NCM.player.data.DownloadStatus
 import Akari.NCM.player.data.LyricsManager
 import Akari.NCM.player.data.LocalFolderManager
 import Akari.NCM.player.data.NcmFileScanner
 import Akari.NCM.player.data.PlaylistCategory
 import Akari.NCM.player.data.PlaylistManager
+import Akari.NCM.player.data.PlaylistSortMode
 import Akari.NCM.player.data.SearchHistoryManager
 import Akari.NCM.player.data.ThemePrefs
 import Akari.NCM.player.data.UserSessionManager
@@ -25,6 +27,11 @@ import Akari.NCM.player.ui.component.AdaptiveButtonSpec
 import Akari.NCM.player.ui.component.AddSongsToPlaylistDialog
 import Akari.NCM.player.ui.component.AddToPlaylistDialog
 import Akari.NCM.player.ui.component.DownloadQualitySelectionDialog
+import Akari.NCM.player.ui.component.DownloadQueuePinnedBanner
+import Akari.NCM.player.ui.component.DownloadQueueStatusSheet
+import Akari.NCM.player.ui.component.PlaylistInfoEditDialog
+import Akari.NCM.player.ui.component.PlaylistMenuBottomSheet
+import Akari.NCM.player.ui.component.PlaylistSortBottomSheet
 import Akari.NCM.player.ui.component.EmbedMetadataDialog
 import Akari.NCM.player.ui.component.ExpressiveButtonStyle
 import Akari.NCM.player.ui.component.PortraitPullDownDrawerOverlay
@@ -47,6 +54,8 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
+import java.io.File
+import java.io.FileOutputStream
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -173,6 +182,13 @@ fun MainScreen(
     var actionPlaylistContext by remember { mutableStateOf<CustomPlaylist?>(null) }
     var actionRemoveCallback by remember { mutableStateOf<(() -> Unit)?>(null) }
 
+    // 歌单管理与下载队列弹窗状态
+    var showPlaylistMenuSheet by remember { mutableStateOf(false) }
+    var showPlaylistEditDialog by remember { mutableStateOf(false) }
+    var isSavingPlaylistInfo by remember { mutableStateOf(false) }
+    var showPlaylistSortSheet by remember { mutableStateOf(false) }
+    var showDownloadQueueSheet by remember { mutableStateOf(false) }
+
     LaunchedEffect(openPlayerCount) {
         if (openPlayerCount > 0 && currentMedia != null) {
             showSettingsScreen = false
@@ -278,10 +294,17 @@ fun MainScreen(
                 runCatching { ncmApi.getUserProfile() }
             }
             playlistManager.syncAllCloudPlaylistsSilently(ncmApi, sessionManager)
+            audioDownloadManager.triggerAutoDownloadForEligiblePlaylists()
         }
     }
     val customPlaylists by playlistManager.playlists.collectAsState()
     val favoriteSongIds by playlistManager.favoriteSongIds.collectAsState()
+    val downloadQueueProgress by audioDownloadManager.queueProgress.collectAsState()
+    val activeDownloadTasksMap by audioDownloadManager.activeTasks.collectAsState()
+    val downloadedTracksList by audioDownloadManager.downloadedTracks.collectAsState()
+    val autoDownloadOnFavoriteEnabled by sessionManager.autoDownloadOnFavoriteState.collectAsState()
+    val autoDownloadWifiOnlyEnabled by sessionManager.autoDownloadWifiOnlyState.collectAsState()
+    val globalExcludedSongIds by sessionManager.autoDownloadExcludedSongIdsState.collectAsState()
     val showMatchStatusPreference by ThemePrefs.showMatchStatusFlow.collectAsState()
     var matchFilterMode by remember { mutableStateOf(0) } // 0: 全部, 1: 仅已匹配, 2: 仅未匹配
     LaunchedEffect(showMatchStatusPreference) {
@@ -306,6 +329,7 @@ fun MainScreen(
             scope.launch(Dispatchers.IO) {
                 try {
                     playlistManager.syncAllCloudPlaylistsSilently(ncmApi, sessionManager)
+                    audioDownloadManager.triggerAutoDownloadForEligiblePlaylists()
                     withContext(Dispatchers.Main) {
                         Toast.makeText(context, "云端歌单与专辑同步完成", Toast.LENGTH_SHORT).show()
                     }
@@ -334,6 +358,7 @@ fun MainScreen(
                     coverImgUrl = target.coverImgUrl,
                     songs = tracks
                 )
+                audioDownloadManager.autoDownloadPlaylist(updated, forceManual = false)
                 withContext(Dispatchers.Main) {
                     if (selectedPlaylistForDetail?.id == target.id) {
                         selectedPlaylistForDetail = updated
@@ -374,6 +399,7 @@ fun MainScreen(
                         category = target.resolvedCategory
                     )
                     playlistManager.syncCloudFavorites(ncmApi, sessionManager)
+                    audioDownloadManager.autoDownloadPlaylist(updated, forceManual = false)
                     withContext(Dispatchers.Main) {
                         if (selectedPlaylistForDetail?.id == target.id) {
                             selectedPlaylistForDetail = updated
@@ -382,6 +408,21 @@ fun MainScreen(
                     }
                 }
             }
+        }
+    }
+
+    val triggerManualPlaylistDownload: (CustomPlaylist) -> Unit = { target ->
+        if (!hasApi) {
+            Toast.makeText(context, "未配置 API，无法下载云端音频", Toast.LENGTH_SHORT).show()
+        } else {
+            val result = audioDownloadManager.autoDownloadPlaylist(target, forceManual = true)
+            val msg = when {
+                result.enqueuedCount > 0 -> "已开始下载 ${result.enqueuedCount} 首未下载歌曲"
+                result.skippedInProgress > 0 -> "未下载歌曲已在下载队列中"
+                result.skippedDownloaded > 0 -> "当前歌单歌曲均已下载"
+                else -> "当前歌单没有可下载的在线歌曲"
+            }
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -747,6 +788,7 @@ fun MainScreen(
                                                                 sessionManager = sessionManager,
                                                                 isLoggedIn = isLoggedIn,
                                                                 hasApi = hasApi,
+                                                                downloadQueueProgress = downloadQueueProgress,
                                                                 onSelectPlaylist = { selectedPlaylistForDetail = it },
                                                                 onReSyncPlaylist = reSyncPlaylist,
                                                                 onCreatePlaylist = { createAsCloudPlaylist = hasApi && isLoggedIn; createAsPrivateCloudPlaylist = false; showCreateDialog = true },
@@ -787,7 +829,7 @@ fun MainScreen(
                                             ) { currentDetail ->
                                                 if (currentDetail != null) {
                                                     // Playlist Detail View
-                                                    val currentPlaylist = currentDetail
+                                                    val currentPlaylist = customPlaylists.find { it.id == currentDetail.id } ?: currentDetail
                                                     val localPlaylistListState = rememberSaveable(currentPlaylist.id, saver = LazyListState.Saver) {
                                                         LazyListState()
                                                     }
@@ -853,7 +895,8 @@ fun MainScreen(
                                                     } else {
                                                         0.dp
                                                     }
-                                                    val localHeaderItemCount = 3
+                                                    val showPinnedDownloadBanner = currentPlaylist.ncmPlaylistId == PlaylistManager.DOWNLOADED_PLAYLIST_ID && downloadQueueProgress.hasAnyTasks
+                                                    val localHeaderItemCount = 3 + if (showPinnedDownloadBanner) 1 else 0
 
                                                     Box(
                                                         modifier = Modifier
@@ -948,6 +991,21 @@ fun MainScreen(
                                                                                         )
                                                                                     }
                                                                                 }
+                                                                                if (currentPlaylist.isPrivate) {
+                                                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                                                    Surface(
+                                                                                        shape = RoundedCornerShape(4.dp),
+                                                                                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.75f),
+                                                                                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                                                                                    ) {
+                                                                                        Text(
+                                                                                            text = "隐私",
+                                                                                            fontSize = 10.sp,
+                                                                                            fontWeight = FontWeight.Medium,
+                                                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                                                        )
+                                                                                    }
+                                                                                }
                                                                             }
                                                                         }
                                                                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -970,6 +1028,18 @@ fun MainScreen(
                                                                                         if (isPlaylistSearchActive) Icons.Rounded.SearchOff else Icons.Rounded.Search,
                                                                                         contentDescription = "歌单内搜索",
                                                                                         tint = if (isPlaylistSearchActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                            if (!currentPlaylist.isSystemLocalPlaylist) {
+                                                                                IconButton(
+                                                                                    onClick = { showPlaylistMenuSheet = true },
+                                                                                    modifier = Modifier.testTag("btn_playlist_more_menu")
+                                                                                ) {
+                                                                                    Icon(
+                                                                                        Icons.Rounded.MoreVert,
+                                                                                        contentDescription = "歌单更多操作",
+                                                                                        tint = MaterialTheme.colorScheme.onSurface
                                                                                     )
                                                                                 }
                                                                             }
@@ -1096,6 +1166,23 @@ fun MainScreen(
                                                                                 Text(if (inPlaylistSearchQuery.isNotBlank()) "播放筛选 (${displayedSongs.size})" else "全部播放 (${currentPlaylist.songs.size})")
                                                                             }
 
+                                                                            if (!currentPlaylist.isSystemLocalPlaylist && hasApi) {
+                                                                                Spacer(modifier = Modifier.width(8.dp))
+                                                                                FilledTonalButton(
+                                                                                    onClick = { triggerManualPlaylistDownload(currentPlaylist) },
+                                                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                                                    modifier = Modifier.testTag("btn_playlist_manual_download")
+                                                                                ) {
+                                                                                    Icon(
+                                                                                        imageVector = Icons.Rounded.Download,
+                                                                                        contentDescription = "下载未下载歌曲",
+                                                                                        modifier = Modifier.size(16.dp)
+                                                                                    )
+                                                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                                                    Text("下载", fontSize = 12.sp)
+                                                                                }
+                                                                            }
+
                                                                             if (isCurrentMediaInThisLocalPlaylist) {
                                                                                 Spacer(modifier = Modifier.width(8.dp))
                                                                                 FilledTonalButton(
@@ -1158,6 +1245,15 @@ fun MainScreen(
                                                                     } else {
                                                                         Spacer(modifier = Modifier.height(0.dp))
                                                                     }
+                                                                    }
+                                                                }
+
+                                                                if (showPinnedDownloadBanner) {
+                                                                    item(key = "downloaded_queue_pinned_banner") {
+                                                                        DownloadQueuePinnedBanner(
+                                                                            queueProgress = downloadQueueProgress,
+                                                                            onClick = { showDownloadQueueSheet = true }
+                                                                        )
                                                                     }
                                                                 }
 
@@ -1290,6 +1386,7 @@ fun MainScreen(
                                                                 sessionManager = sessionManager,
                                                                 isLoggedIn = isLoggedIn,
                                                                 hasApi = hasApi,
+                                                                downloadQueueProgress = downloadQueueProgress,
                                                                 onSelectPlaylist = { selectedPlaylistForDetail = it },
                                                                 onReSyncPlaylist = reSyncPlaylist,
                                                                 onCreatePlaylist = { createAsCloudPlaylist = hasApi && isLoggedIn; createAsPrivateCloudPlaylist = false; showCreateDialog = true },
@@ -1550,6 +1647,7 @@ fun MainScreen(
                         homepageRefreshTrigger++
                         scope.launch(Dispatchers.IO) {
                             playlistManager.syncAllCloudPlaylistsSilently(ncmApi, sessionManager)
+                            audioDownloadManager.triggerAutoDownloadForEligiblePlaylists()
                         }
                         Toast.makeText(context, "网易云账号登录成功！", Toast.LENGTH_SHORT).show()
                     },
@@ -1621,11 +1719,16 @@ fun MainScreen(
             ncmApi = ncmApi,
             onDismiss = { songToAddToPlaylist = null },
             onAdded = { playlistName ->
-                val autoResult = audioDownloadManager.maybeAutoDownloadOnFavorite(targetSongForPlaylist)
-                val toastMsg = when (autoResult) {
-                    AutoDownloadTriggerResult.STARTED -> "已添加至歌单: $playlistName，正在自动下载"
-                    AutoDownloadTriggerResult.SKIPPED_NOT_WIFI -> "已添加至歌单: $playlistName（当前非 Wi-Fi，已跳过自动下载）"
-                    else -> "已添加至歌单: $playlistName"
+                val targetPlaylist = playlistManager.playlists.value.find { it.name == playlistName }
+                val toastMsg = if (targetPlaylist != null && audioDownloadManager.isAutoDownloadEnabledForPlaylist(targetPlaylist)) {
+                    val batch = audioDownloadManager.autoDownloadPlaylist(targetPlaylist, forceManual = false)
+                    when {
+                        batch.enqueuedCount > 0 -> "已添加至歌单: $playlistName，正在自动下载"
+                        batch.skippedNotWifi -> "已添加至歌单: $playlistName（当前非 Wi-Fi，已跳过自动下载）"
+                        else -> "已添加至歌单: $playlistName"
+                    }
+                } else {
+                    "已添加至歌单: $playlistName"
                 }
                 Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
             }
@@ -1669,14 +1772,29 @@ fun MainScreen(
             status == DownloadStatus.QUEUED || status == DownloadStatus.DOWNLOADING
         }
         val localEmbedCandidate = (targetActionMedia as? PlayableMedia.LocalNcm)?.takeIf { !it.isNcm }
+        val latestActionPlaylist = actionPlaylistContext?.let { ctx ->
+            customPlaylists.find { it.id == ctx.id } ?: ctx
+        }
+        val isExcludedFromAutoDl = remember(
+            downloadableMedia?.id,
+            latestActionPlaylist,
+            globalExcludedSongIds
+        ) {
+            downloadableMedia != null && audioDownloadManager.isSongExcludedFromAutoDownload(
+                songId = downloadableMedia.id,
+                playlist = latestActionPlaylist
+            )
+        }
         SongActionBottomSheet(
             media = targetActionMedia,
-            currentPlaylist = actionPlaylistContext,
+            currentPlaylist = latestActionPlaylist,
             isFavorite = isFav,
             showFavoriteAction = hasApi && isLoggedIn && !isLocalPlaylistAction,
             showDownloadAction = hasApi && downloadableMedia != null,
             isDownloaded = isAlreadyDownloaded,
             isDownloading = isCurrentlyDownloading,
+            showAutoDownloadExclusionAction = hasApi && !isLocalPlaylistAction && downloadableMedia != null,
+            isExcludedFromAutoDownload = isExcludedFromAutoDl,
             showEmbedMetadataAction = hasApi && localEmbedCandidate != null,
             hasEmbeddedMetadata = localEmbedCandidate?.hasEmbeddedNcmMetadata == true,
             onDismiss = {
@@ -1711,6 +1829,30 @@ fun MainScreen(
             },
             onDownloadClick = {
                 downloadableMedia?.let { pendingDownloadSong = it }
+            },
+            onToggleAutoDownloadExclusion = {
+                downloadableMedia?.let { dlMedia ->
+                    val nextExcluded = !isExcludedFromAutoDl
+                    if (latestActionPlaylist != null) {
+                        playlistManager.setSongAutoDownloadExcluded(latestActionPlaylist.id, dlMedia.id, nextExcluded)
+                        if (!nextExcluded) {
+                            // 若之前被全局排除也一并恢复
+                            sessionManager.setSongAutoDownloadExcluded(dlMedia.id, false)
+                            playlistManager.playlists.value.find { it.id == latestActionPlaylist.id }?.let { refreshed ->
+                                if (audioDownloadManager.isAutoDownloadEnabledForPlaylist(refreshed)) {
+                                    audioDownloadManager.autoDownloadPlaylist(refreshed, forceManual = false)
+                                }
+                            }
+                        }
+                    } else {
+                        sessionManager.setSongAutoDownloadExcluded(dlMedia.id, nextExcluded)
+                    }
+                    Toast.makeText(
+                        context,
+                        if (nextExcluded) "已关闭《${dlMedia.title}》的自动下载" else "已恢复《${dlMedia.title}》的自动下载",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
             },
             onEmbedMetadataClick = {
                 localEmbedCandidate?.let { mediaToEmbedMetadata = it }
@@ -1886,6 +2028,229 @@ fun MainScreen(
         )
     }
 
+    val activeDetailPlaylist = selectedPlaylistForDetail?.let { sel ->
+        customPlaylists.find { it.id == sel.id } ?: sel
+    }
+
+    if (showPlaylistMenuSheet && activeDetailPlaylist != null && !activeDetailPlaylist.isSystemLocalPlaylist) {
+        val isFavPlaylist = playlistManager.isFavoriteCloudPlaylist(activeDetailPlaylist)
+        val isCloudCreatedEditable = activeDetailPlaylist.isCloudPlaylist &&
+            !activeDetailPlaylist.isCloudAlbum &&
+            activeDetailPlaylist.resolvedCategory == PlaylistCategory.CREATED
+        val isLocalCustomEditable = !activeDetailPlaylist.isCloudPlaylist && !activeDetailPlaylist.isCloudAlbum
+        val canEditInfo = (isCloudCreatedEditable && hasApi && isLoggedIn && !isFavPlaylist) || isLocalCustomEditable
+        val canTogglePrivacy = isCloudCreatedEditable && hasApi && isLoggedIn && !isFavPlaylist
+        val canSortTracks = (isCloudCreatedEditable && hasApi && isLoggedIn) || isLocalCustomEditable
+        val isAutoDlEnabled = audioDownloadManager.isAutoDownloadEnabledForPlaylist(activeDetailPlaylist)
+        val undownloadedCount = remember(activeDetailPlaylist.songs, downloadedTracksList) {
+            val downloadedIds = downloadedTracksList.map { it.songId }.toSet()
+            activeDetailPlaylist.songs.count { dto ->
+                val media = dto.toPlayableMedia()
+                val sid = if (media is PlayableMedia.Online) media.id else media.id.takeIf { it.toLongOrNull() != null }
+                sid != null && sid !in downloadedIds
+            }
+        }
+        PlaylistMenuBottomSheet(
+            playlist = activeDetailPlaylist,
+            isFavoritePlaylist = isFavPlaylist,
+            isAutoDownloadEnabled = isAutoDlEnabled,
+            isWifiOnlyAutoDownload = autoDownloadWifiOnlyEnabled,
+            canEditInfo = canEditInfo,
+            canTogglePrivacy = canTogglePrivacy,
+            canSortTracks = canSortTracks,
+            undownloadedCount = undownloadedCount,
+            onDismiss = { showPlaylistMenuSheet = false },
+            onToggleAutoDownload = { enabled ->
+                if (isFavPlaylist) {
+                    sessionManager.setAutoDownloadOnFavoriteEnabled(enabled)
+                } else {
+                    playlistManager.setPlaylistAutoDownload(activeDetailPlaylist.id, enabled)
+                }
+                if (enabled) {
+                    val refreshed = playlistManager.playlists.value.find { it.id == activeDetailPlaylist.id } ?: activeDetailPlaylist
+                    val batch = audioDownloadManager.autoDownloadPlaylist(refreshed, forceManual = false)
+                    val msg = when {
+                        batch.enqueuedCount > 0 -> "已开启自动下载，正在下载 ${batch.enqueuedCount} 首歌曲"
+                        batch.skippedNotWifi -> "已开启自动下载（当前非 Wi-Fi，连入 Wi-Fi 后将自动下载）"
+                        else -> "已开启此歌单自动下载"
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "已关闭此歌单自动下载", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDownloadAllClick = { triggerManualPlaylistDownload(activeDetailPlaylist) },
+            onEditInfoClick = { showPlaylistEditDialog = true },
+            onSortTracksClick = { showPlaylistSortSheet = true },
+            onTogglePrivacy = { nextPrivate ->
+                val cloudId = activeDetailPlaylist.ncmPlaylistId
+                if (cloudId != null && cloudId > 0L) {
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            ncmApi.updatePlaylistPrivacy(cloudId, nextPrivate)
+                        }
+                        if (result.isSuccess) {
+                            val updated = playlistManager.setPlaylistPrivacy(activeDetailPlaylist.id, nextPrivate)
+                            if (updated != null && selectedPlaylistForDetail?.id == updated.id) {
+                                selectedPlaylistForDetail = updated
+                            }
+                            Toast.makeText(
+                                context,
+                                if (nextPrivate) "已设为隐私歌单" else "已设为公开歌单",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        } else {
+                            Toast.makeText(context, "切换隐私状态失败，请稍后重试", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+        )
+    }
+
+    if (showPlaylistEditDialog && activeDetailPlaylist != null) {
+        PlaylistInfoEditDialog(
+            playlist = activeDetailPlaylist,
+            isSaving = isSavingPlaylistInfo,
+            onDismiss = {
+                if (!isSavingPlaylistInfo) showPlaylistEditDialog = false
+            },
+            onSave = { newName, newDesc, newTags, newCoverUri ->
+                isSavingPlaylistInfo = true
+                scope.launch {
+                    var finalCoverUrl = activeDetailPlaylist.coverImgUrl
+                    var remoteOk = true
+                    withContext(Dispatchers.IO) {
+                        val cloudId = activeDetailPlaylist.ncmPlaylistId
+                        if (activeDetailPlaylist.isCloudPlaylist && cloudId != null && cloudId > 0L) {
+                            if (newCoverUri != null) {
+                                val bytes = runCatching {
+                                    context.contentResolver.openInputStream(newCoverUri)?.use { it.readBytes() }
+                                }.getOrNull()
+                                if (bytes != null && bytes.isNotEmpty()) {
+                                    val uploadResult = ncmApi.uploadPlaylistCover(
+                                        playlistId = cloudId,
+                                        imageBytes = bytes,
+                                        fileName = "cover_${cloudId}.jpg"
+                                    )
+                                    val uploadedUrl = uploadResult.getOrNull()
+                                    if (uploadResult.isSuccess && !uploadedUrl.isNullOrBlank()) {
+                                        finalCoverUrl = uploadedUrl
+                                    } else {
+                                        remoteOk = false
+                                    }
+                                }
+                            }
+                            val infoResult = ncmApi.updatePlaylistInfo(
+                                playlistId = cloudId,
+                                name = newName,
+                                description = newDesc,
+                                tags = newTags
+                            )
+                            if (infoResult.isFailure) remoteOk = false
+                        } else if (newCoverUri != null) {
+                            val bytes = runCatching {
+                                context.contentResolver.openInputStream(newCoverUri)?.use { it.readBytes() }
+                            }.getOrNull()
+                            if (bytes != null && bytes.isNotEmpty()) {
+                                val coverDir = File(context.filesDir, "playlist_covers").apply { mkdirs() }
+                                val outFile = File(coverDir, "${activeDetailPlaylist.id}_${System.currentTimeMillis()}.jpg")
+                                runCatching {
+                                    FileOutputStream(outFile).use { it.write(bytes) }
+                                    finalCoverUrl = outFile.toURI().toString()
+                                }
+                            }
+                        }
+                    }
+                    isSavingPlaylistInfo = false
+                    if (remoteOk) {
+                        val updated = playlistManager.updatePlaylistInfo(
+                            playlistId = activeDetailPlaylist.id,
+                            name = newName,
+                            description = newDesc,
+                            tags = newTags,
+                            coverImgUrl = finalCoverUrl
+                        )
+                        if (updated != null && selectedPlaylistForDetail?.id == updated.id) {
+                            selectedPlaylistForDetail = updated
+                        }
+                        showPlaylistEditDialog = false
+                        Toast.makeText(context, "歌单信息已保存", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(context, "同步歌单信息到云端失败，请检查网络或登录状态", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        )
+    }
+
+    if (showPlaylistSortSheet && activeDetailPlaylist != null) {
+        PlaylistSortBottomSheet(
+            playlist = activeDetailPlaylist,
+            onDismiss = { showPlaylistSortSheet = false },
+            onApplyQuickSort = { mode ->
+                val updated = playlistManager.sortSongsInPlaylist(activeDetailPlaylist.id, mode)
+                if (updated != null) {
+                    if (selectedPlaylistForDetail?.id == updated.id) {
+                        selectedPlaylistForDetail = updated
+                    }
+                    val cloudId = updated.ncmPlaylistId
+                    if (updated.isCloudPlaylist && cloudId != null && cloudId > 0L) {
+                        val trackIds = updated.songs.mapNotNull { it.id.toLongOrNull() }
+                        scope.launch {
+                            val orderResult = withContext(Dispatchers.IO) {
+                                ncmApi.updatePlaylistTrackOrder(cloudId, trackIds)
+                            }
+                            Toast.makeText(
+                                context,
+                                if (orderResult.isSuccess) "已按「${mode.label}」排序并同步云端" else "本地已按「${mode.label}」排序（云端同步失败）",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    } else {
+                        Toast.makeText(context, "已按「${mode.label}」排序", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            onSaveCustomOrder = { reorderedSongs ->
+                val updated = playlistManager.reorderSongsInPlaylist(activeDetailPlaylist.id, reorderedSongs)
+                if (updated != null) {
+                    if (selectedPlaylistForDetail?.id == updated.id) {
+                        selectedPlaylistForDetail = updated
+                    }
+                    val cloudId = updated.ncmPlaylistId
+                    if (updated.isCloudPlaylist && cloudId != null && cloudId > 0L) {
+                        val trackIds = updated.songs.mapNotNull { it.id.toLongOrNull() }
+                        scope.launch {
+                            val orderResult = withContext(Dispatchers.IO) {
+                                ncmApi.updatePlaylistTrackOrder(cloudId, trackIds)
+                            }
+                            Toast.makeText(
+                                context,
+                                if (orderResult.isSuccess) "歌单排序已保存并同步云端" else "本地排序已保存（云端同步失败）",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    } else {
+                        Toast.makeText(context, "歌单排序已保存", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        )
+    }
+
+    if (showDownloadQueueSheet) {
+        DownloadQueueStatusSheet(
+            queueProgress = downloadQueueProgress,
+            tasks = activeDownloadTasksMap.values.toList(),
+            onDismiss = { showDownloadQueueSheet = false },
+            onCancelTask = { songId -> audioDownloadManager.cancelTask(songId) },
+            onCancelAll = { audioDownloadManager.cancelAllTasks() },
+            onRetryFailed = { audioDownloadManager.retryFailedTasks() },
+            onClearFailed = { audioDownloadManager.clearFailedTasks() }
+        )
+    }
+
     if (showProfileEditDialog) {
         UserProfileEditDialog(
             sessionManager = sessionManager,
@@ -1948,6 +2313,7 @@ private fun PlaylistsView(
     sessionManager: UserSessionManager,
     isLoggedIn: Boolean,
     hasApi: Boolean,
+    downloadQueueProgress: DownloadQueueProgress = DownloadQueueProgress(),
     onSelectPlaylist: (CustomPlaylist) -> Unit,
     onReSyncPlaylist: (CustomPlaylist) -> Unit,
     onCreatePlaylist: () -> Unit,
@@ -2730,6 +3096,21 @@ private fun PlaylistsView(
                                             )
                                         }
                                     }
+                                }
+                                if (playlist.ncmPlaylistId == PlaylistManager.DOWNLOADED_PLAYLIST_ID && downloadQueueProgress.hasAnyTasks) {
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = if (downloadQueueProgress.hasActiveTasks) {
+                                            downloadQueueProgress.formatSummary()
+                                        } else {
+                                            "下载失败 ${downloadQueueProgress.failedCount} 首"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
 
