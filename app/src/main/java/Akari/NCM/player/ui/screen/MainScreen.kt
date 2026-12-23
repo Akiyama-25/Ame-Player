@@ -1159,6 +1159,7 @@ fun MainScreen(
                                                                                     playerEngine.loadPlaylist(playableList, startIndex, detailPlaylistSourceType)
                                                                                     playerEngine.play()
                                                                                 },
+                                                                                shapes = ButtonDefaults.shapes(),
                                                                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
                                                                             ) {
                                                                                 Icon(Icons.Rounded.PlayArrow, contentDescription = null)
@@ -1170,6 +1171,7 @@ fun MainScreen(
                                                                                 Spacer(modifier = Modifier.width(8.dp))
                                                                                 FilledTonalButton(
                                                                                     onClick = { triggerManualPlaylistDownload(currentPlaylist) },
+                                                                                    shapes = ButtonDefaults.shapes(),
                                                                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                                                                     modifier = Modifier.testTag("btn_playlist_manual_download")
                                                                                 ) {
@@ -1205,6 +1207,7 @@ fun MainScreen(
                                                                                             }
                                                                                         }
                                                                                     },
+                                                                                    shapes = ButtonDefaults.shapes(),
                                                                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                                                                     modifier = Modifier.testTag("btn_locate_local_track")
                                                                                 ) {

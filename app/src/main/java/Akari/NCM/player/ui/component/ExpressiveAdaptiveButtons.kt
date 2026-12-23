@@ -91,6 +91,8 @@ fun ExpressiveAdaptiveButton(
         .let { if (!testTag.isNullOrBlank()) it.testTag(testTag) else it }
 
     val shape = RoundedCornerShape(cornerRadius)
+    val pressedShape = RoundedCornerShape((cornerRadius - 8.dp).coerceAtLeast(8.dp))
+    val buttonShapes = ButtonDefaults.shapes(shape = shape, pressedShape = pressedShape)
     val contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)
 
     when (style) {
@@ -102,7 +104,7 @@ fun ExpressiveAdaptiveButton(
             Button(
                 onClick = onClick,
                 enabled = enabled,
-                shape = shape,
+                shapes = buttonShapes,
                 contentPadding = contentPadding,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = safeBg,
@@ -121,7 +123,7 @@ fun ExpressiveAdaptiveButton(
             FilledTonalButton(
                 onClick = onClick,
                 enabled = enabled,
-                shape = shape,
+                shapes = buttonShapes,
                 contentPadding = contentPadding,
                 colors = ButtonDefaults.filledTonalButtonColors(
                     containerColor = safeBg,
@@ -139,7 +141,7 @@ fun ExpressiveAdaptiveButton(
             OutlinedButton(
                 onClick = onClick,
                 enabled = enabled,
-                shape = shape,
+                shapes = buttonShapes,
                 contentPadding = contentPadding,
                 border = BorderStroke(1.2.dp, borderColor.copy(alpha = 0.75f)),
                 colors = ButtonDefaults.outlinedButtonColors(
@@ -156,7 +158,7 @@ fun ExpressiveAdaptiveButton(
             TextButton(
                 onClick = onClick,
                 enabled = enabled,
-                shape = shape,
+                shapes = buttonShapes,
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                 colors = ButtonDefaults.textButtonColors(
                     contentColor = safeFg

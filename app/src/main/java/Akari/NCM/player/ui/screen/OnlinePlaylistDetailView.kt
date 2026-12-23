@@ -560,7 +560,7 @@ fun OnlinePlaylistDetailView(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.Center
                             ) {
-                                CircularProgressIndicator()
+                                LoadingIndicator()
                                 Spacer(modifier = Modifier.height(16.dp))
                                 Text(
                                     text = "正在获取歌手专辑...",
@@ -660,7 +660,7 @@ fun OnlinePlaylistDetailView(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.Center
                             ) {
-                                CircularProgressIndicator()
+                                LoadingIndicator()
                                 Spacer(modifier = Modifier.height(16.dp))
                                 Text(
                                     text = when {

@@ -297,17 +297,17 @@ fun PlaylistInfoEditDialog(
                     },
                     actions = {
                         if (isSaving) {
-                            CircularProgressIndicator(
+                            LoadingIndicator(
                                 modifier = Modifier
                                     .padding(end = 16.dp)
-                                    .size(20.dp),
-                                strokeWidth = 2.dp
+                                    .size(28.dp)
                             )
                         } else {
                             TextButton(
                                 onClick = {
                                     onSave(name.trim(), description.take(1000), selectedTags, selectedCoverUri)
                                 },
+                                shapes = ButtonDefaults.shapes(),
                                 enabled = name.isNotBlank(),
                                 modifier = Modifier.testTag("btn_save_playlist_info")
                             ) {
@@ -535,6 +535,7 @@ fun PlaylistSortBottomSheet(
                             onSaveCustomOrder(workingSongs)
                             onDismiss()
                         },
+                        shapes = ButtonDefaults.shapes(),
                         modifier = Modifier.testTag("btn_save_custom_sort")
                     ) {
                         Text("保存顺序")
@@ -743,12 +744,9 @@ fun DownloadQueuePinnedBanner(
             }
 
             if (queueProgress.hasActiveTasks) {
-                LinearProgressIndicator(
+                LinearWavyProgressIndicator(
                     progress = { progressFraction },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp)),
+                    modifier = Modifier.fillMaxWidth(),
                     color = MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.16f)
                 )
@@ -814,6 +812,7 @@ fun DownloadQueueStatusSheet(
                     if (failedTasks.isNotEmpty()) {
                         FilledTonalButton(
                             onClick = onRetryFailed,
+                            shapes = ButtonDefaults.shapes(),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                         ) {
                             Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -822,11 +821,11 @@ fun DownloadQueueStatusSheet(
                         }
                     }
                     if (downloadingTasks.isNotEmpty() || queuedTasks.isNotEmpty()) {
-                        TextButton(onClick = onCancelAll) {
+                        TextButton(onClick = onCancelAll, shapes = ButtonDefaults.shapes()) {
                             Text("全部取消", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
                         }
                     } else if (failedTasks.isNotEmpty()) {
-                        TextButton(onClick = onClearFailed) {
+                        TextButton(onClick = onClearFailed, shapes = ButtonDefaults.shapes()) {
                             Text("清空记录", fontSize = 12.sp)
                         }
                     }
@@ -960,12 +959,9 @@ private fun DownloadTaskRow(
                 }
             }
             if (task.status == DownloadStatus.DOWNLOADING) {
-                LinearProgressIndicator(
-                    progress = { task.progress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .clip(RoundedCornerShape(2.dp))
+                LinearWavyProgressIndicator(
+                    progress = { task.progress.coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
         }

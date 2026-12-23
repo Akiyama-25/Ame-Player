@@ -293,8 +293,9 @@ fun AmePlayerTheme(
         baseLightNavigationBars = baseLightNavigationBars
     )
 
-    MaterialTheme(
+    MaterialExpressiveTheme(
         colorScheme = colorScheme,
+        motionScheme = MotionScheme.expressive(),
         shapes = AmeExpressiveShapes,
         typography = typography
     ) {

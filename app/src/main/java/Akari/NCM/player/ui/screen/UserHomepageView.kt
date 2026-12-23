@@ -180,7 +180,7 @@ internal fun DiscoverBlocksHomepage(
     ) { loading ->
     if (loading) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
+            LoadingIndicator()
         }
     } else {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -499,7 +499,7 @@ internal fun DailyOnlyHomepage(ncmApi: NcmApi, sessionManager: UserSessionManage
     ) { loading ->
         if (loading) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
+                LoadingIndicator()
             }
         } else {
             PlaylistGrid(playlists, onPlaylistClick)
@@ -525,7 +525,7 @@ internal fun HighQualityOnlyHomepage(ncmApi: NcmApi, refreshTrigger: Int = 0, on
     ) { loading ->
         if (loading) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
+                LoadingIndicator()
             }
         } else {
             PlaylistGrid(playlists, onPlaylistClick)
