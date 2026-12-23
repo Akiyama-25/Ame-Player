@@ -868,6 +868,7 @@ fun MainScreen(
                                                     var draggedTrackKey by remember(currentPlaylist.id) { mutableStateOf<String?>(null) }
                                                     var draggedTrackOffsetY by remember(currentPlaylist.id) { mutableFloatStateOf(0f) }
                                                     var isTrackDragVisualActive by remember(currentPlaylist.id) { mutableStateOf(false) }
+                                                    var suppressNextTrackClick by remember(currentPlaylist.id) { mutableStateOf(false) }
                                                     val trackHaptic = LocalHapticFeedback.current
                                                     val trackDragDensity = LocalDensity.current
                                                     val trackDragSlopPx = with(trackDragDensity) { 6.dp.toPx() }
@@ -1465,6 +1466,7 @@ fun MainScreen(
                                                                                     detectDragGesturesAfterLongPress(
                                                                                         onDragStart = {
                                                                                             trackHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                                            suppressNextTrackClick = true
                                                                                             val alreadyInMultiSelect = isTrackMultiSelectMode
                                                                                             if (!alreadyInMultiSelect) {
                                                                                                 isTrackMultiSelectMode = true
@@ -1489,10 +1491,18 @@ fun MainScreen(
                                                                                             if (draggedTrackKey == trackKey) {
                                                                                                 latestCommitReorderedTracks()
                                                                                             }
+                                                                                            scope.launch {
+                                                                                                withFrameNanos { }
+                                                                                                suppressNextTrackClick = false
+                                                                                            }
                                                                                         },
                                                                                         onDragCancel = {
                                                                                             if (draggedTrackKey == trackKey) {
                                                                                                 latestCommitReorderedTracks()
+                                                                                            }
+                                                                                            scope.launch {
+                                                                                                withFrameNanos { }
+                                                                                                suppressNextTrackClick = false
                                                                                             }
                                                                                         }
                                                                                     )
@@ -1523,6 +1533,10 @@ fun MainScreen(
                                                                                 }
                                                                             },
                                                                             onClick = {
+                                                                                if (suppressNextTrackClick) {
+                                                                                    suppressNextTrackClick = false
+                                                                                    return@SongItem
+                                                                                }
                                                                                 if (isTrackMultiSelectMode) {
                                                                                     selectedTrackKeys = if (isTrackSelected) {
                                                                                         selectedTrackKeys - trackKey
@@ -2558,6 +2572,7 @@ private fun PlaylistsView(
     var workingOrder by remember { mutableStateOf(categoryPlaylists) }
     var draggedPlaylistId by remember { mutableStateOf<String?>(null) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    var suppressNextPlaylistClick by remember { mutableStateOf(false) }
     val playlistDragDensity = LocalDensity.current
     val playlistAutoScrollEdgePx = with(playlistDragDensity) { 88.dp.toPx() }
     val playlistAutoScrollMinSpeedPx = with(playlistDragDensity) { 260.dp.toPx() }
@@ -3151,6 +3166,7 @@ private fun PlaylistsView(
                                 detectDragGesturesAfterLongPress(
                                     onDragStart = {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        suppressNextPlaylistClick = true
                                         draggedPlaylistId = playlist.id
                                         dragOffsetY = 0f
                                     },
@@ -3178,6 +3194,10 @@ private fun PlaylistsView(
                                         if (cloudIdsToSync.size >= 2) {
                                             onSyncPlaylistOrder(cloudIdsToSync)
                                         }
+                                        scope.launch {
+                                            withFrameNanos { }
+                                            suppressNextPlaylistClick = false
+                                        }
                                     },
                                     onDragCancel = {
                                         val finalIds = workingOrder.map { it.id }
@@ -3196,6 +3216,10 @@ private fun PlaylistsView(
                                         if (cloudIdsToSync.size >= 2) {
                                             onSyncPlaylistOrder(cloudIdsToSync)
                                         }
+                                        scope.launch {
+                                            withFrameNanos { }
+                                            suppressNextPlaylistClick = false
+                                        }
                                     }
                                 )
                             }
@@ -3208,6 +3232,10 @@ private fun PlaylistsView(
                                 scaleY = scale
                             }
                             .clickable {
+                                if (suppressNextPlaylistClick) {
+                                    suppressNextPlaylistClick = false
+                                    return@clickable
+                                }
                                 if (isPlaylistManageMode) {
                                     togglePlaylistSelect(playlist.id)
                                 } else {
