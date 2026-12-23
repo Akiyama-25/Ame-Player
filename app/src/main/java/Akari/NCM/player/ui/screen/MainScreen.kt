@@ -986,9 +986,6 @@ fun MainScreen(
                                                                 persistAsync = true
                                                             )
                                                             if (updated != null) {
-                                                                if (selectedPlaylistForDetail?.id == updated.id) {
-                                                                    selectedPlaylistForDetail = updated
-                                                                }
                                                                 val cloudId = updated.ncmPlaylistId
                                                                 if (updated.isCloudPlaylist && cloudId != null && cloudId > 0L && hasApi && isLoggedIn) {
                                                                     val trackIds = updated.songs.mapNotNull { it.id.toLongOrNull() }
