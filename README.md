@@ -8,18 +8,29 @@
 
 <p align="center">
   <img src="assets/Screenshot_2026-11-17-13-05-54-142_Akari.NCM.player.jpg" width="22%" alt="Screenshot 1" />
-  <img src="assets/Screenshot_2026-11-17-13-06-37-325_Akari.NCM.player.jpg" width="22%" alt="Screenshot 2" />
+  <img src="assets/Screenshot_2026-12-01-20-52-03-085_Akari.NCM.player.jpg" width="22%" alt="Screenshot 6" />
   <img src="assets/Screenshot_2026-11-17-13-06-54-447_Akari.NCM.player.jpg" width="22%" alt="Screenshot 3" />
   <img src="assets/Screenshot_2026-11-17-13-10-08-104_Akari.NCM.player.jpg" width="22%" alt="Screenshot 4" />
 </p>
 <p align="center">
   <img src="assets/Screenshot_2026-11-17-13-10-56-259_lockscreen.jpg" width="22%" alt="Screenshot 5" />
-  <img src="assets/Screenshot_2026-12-01-20-52-03-085_Akari.NCM.player.jpg" width="22%" alt="Screenshot 6" />
+  <img src="assets/Screenshot_2026-11-17-13-06-37-325_Akari.NCM.player.jpg" width="22%" alt="Screenshot 2" />
   <img src="assets/Screenshot_2026-12-02-15-41-50-263_Akari.NCM.player.jpg" width="22%" alt="Screenshot 7" />
   <img src="assets/Screenshot_2026-12-02-15-45-32-548_Akari.NCM.player.jpg" width="22%" alt="Screenshot 8" />
 </p>
 
-> HyperOS 上岛效果不代表实际效果，如需达到，请在设备安装 LSPosed 后，使用 [Hyper Helper](https://github.com/HowieHChen/XiaomiHelper) 修改。
+> [!TIP]
+> - 部分截图来自早期版本，以实际版本为准
+> - HyperOS 上岛效果不代表实际效果，如需达到，请在设备安装 LSPosed 后，使用 [ReChronoRain/HyperCeiler](https://github.com/ReChronoRain/HyperCeiler) 修改。
+
+---
+
+## 提出建议
+
+你可以在 [issue 页面](https://github.com/Akiyama-25/Ame-Player/issues)给本项目提建议 / 报告你发现的问题
+
+> [!NOTE]
+> GitHub Issue 需要登录 GitHub 帐户后才能提交
 
 ---
 
@@ -58,12 +69,12 @@ AmePlayer是一款 Android 音乐播放器 / 第三方网易云客户端
 - [x] 搜索歌曲 / 歌词 / 专辑 / 歌手
 - [x] 下载歌曲文件
 - [x] 听歌识曲
+- [x] 管理歌单
+- [x] 修改用户信息
 - [ ] 观看歌曲 MV
-- [ ] 修改用户信息
 - [ ] 歌词悬浮窗
 - [ ] 内置音效 / 均衡器
 - [ ] 网易云音乐云盘播放 / 传输
-- [ ] 管理歌单
 - [ ] 查看歌曲百科 / 评论
 
 ---
@@ -79,11 +90,13 @@ AmePlayer是一款 Android 音乐播放器 / 第三方网易云客户端
 - USB 独占
 - 借助 Android 实时通知登陆“灵动岛”
 - 通过Netease API实现：
-> 1. 歌曲元数据获取，如歌曲封面
-> 2. 音频下载功能
-> 3. 听歌识曲功能
-> 4. 搜索功能
-> 5. 云端歌单双向同步
+  - 歌曲元数据获取，如歌曲封面
+  - 音频下载功能
+  - 听歌识曲功能
+  - 搜索功能
+  - 云端歌单双向同步
+  - 个人资料编辑
+  - 歌单管理
 
 ---
 
@@ -203,7 +216,8 @@ cd Ame-Player
 ./gradle-9-bin/gradle-9.5.0/bin/gradle.bat assembleRelease -PcustomApplicationId=com.apple.android.music
 ```
 
-> **提示**：GitHub Actions 工作流（`.github/workflows/build-signed-apk.yml` 与 `release-signed-apk.yml`）运行在 GitHub Actions 托管环境（`ubuntu-latest`）上，并依赖仓库配置的签名 Secrets。在 Fork 仓库中构建请自行配置签名变量或使用未签名构建。
+> [!IMPORTANT]
+> GitHub Actions 工作流（`.github/workflows/build-signed-apk.yml` 与 `release-signed-apk.yml`）运行在 GitHub Actions 托管环境（`ubuntu-latest`）上，并依赖仓库配置的签名 Secrets。在 Fork 仓库中构建请自行配置签名变量或使用未签名构建。
 
 ---
 
@@ -244,6 +258,10 @@ cd Ame-Player
 - **[Ma145/decent-player](https://github.com/Ma145/decent-player)** — 提供 USB 独占模式下 192kHz+ 原生输出实现思路参考。
 - **[cwuom/NeriPlayer](https://github.com/cwuom/NeriPlayer)** — 提供网易云桌面端 NCBL v3 加密日志听歌上报（`#865`）与设备名称同步实现参考。
 - **应用图标来源** — [kanae3792 (Pinterest)](https://jp.pinterest.com/kanae3792/)
+- **廉价劳动力（？）**
+  - Gemini 3.8 Flash - Antigravity
+  - Gemini 4 Neon - Antigravity / AI Studio Build / Gemini APP Task
+  - Gemini 4 Hydrogen - Antigravity
 
 ---
 
