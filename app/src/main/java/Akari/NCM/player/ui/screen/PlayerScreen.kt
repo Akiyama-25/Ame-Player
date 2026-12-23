@@ -1864,7 +1864,7 @@ private fun PlayerProgressBarSection(
     }
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        val progressSliderState = remember { SliderState(value = sliderProgress, valueRange = 0f..1f) }
+        val progressSliderState = remember { SliderState(value = sliderProgress) }
         progressSliderState.value = sliderProgress
         Slider(
             state = progressSliderState,
