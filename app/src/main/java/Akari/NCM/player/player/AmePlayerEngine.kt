@@ -2154,6 +2154,9 @@ class AmePlayerEngine @Inject constructor(
         interTrackWaitJob?.cancel()
         fadeJob?.cancel()
         isFadingOut = false
+        // 在暂停与切歌回调触发前先进入曲间等待态，防止 AmePlaybackService 瞬时退前台导致被 LMK 回收
+        isInterTrackWaiting = true
+        _loudnessState.value = _loudnessState.value.copy(isInterTrackWaiting = true)
         exoPlayer.pause()
         performSeek()
         exoPlayer.prepare()
@@ -3151,6 +3154,9 @@ class AmePlayerEngine @Inject constructor(
 
     internal val isFadingOutActive: Boolean
         get() = isFadingOut
+
+    internal val isInterTrackWaitingActive: Boolean
+        get() = isInterTrackWaiting
 
     private fun startFadeIn() {
         fadeJob?.cancel()

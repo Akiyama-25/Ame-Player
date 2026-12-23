@@ -180,13 +180,16 @@ class AmePlaybackService : MediaSessionService() {
 
     override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
         val player = session.player
-        val isActivelyPlaying = player.playWhenReady &&
-            player.playbackState != Player.STATE_IDLE &&
-            player.playbackState != Player.STATE_ENDED
+        val isInterTrackWaiting = playerEngine.isInterTrackWaitingActive
+        val isActivelyPlaying = shouldKeepForeground(
+            playWhenReady = player.playWhenReady,
+            playbackState = player.playbackState,
+            isInterTrackWaiting = isInterTrackWaiting
+        )
         val requireForeground = startInForegroundRequired || isActivelyPlaying
         AppLogger.i(
             "[AME_SERVICE]",
-            "onUpdateNotification req=$startInForegroundRequired -> effective=$requireForeground, playWhenReady=${player.playWhenReady}, state=${player.playbackState}"
+            "onUpdateNotification req=$startInForegroundRequired -> effective=$requireForeground, playWhenReady=${player.playWhenReady}, state=${player.playbackState}, interTrackWaiting=$isInterTrackWaiting"
         )
         runCatching {
             super.onUpdateNotification(session, requireForeground)
@@ -257,10 +260,12 @@ class AmePlaybackService : MediaSessionService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = mediaSession?.player ?: playerEngine.player
-        val isActivelyPlaying = player.playWhenReady &&
-            player.mediaItemCount > 0 &&
-            player.playbackState != Player.STATE_IDLE &&
-            player.playbackState != Player.STATE_ENDED
+        val isActivelyPlaying = player.mediaItemCount > 0 &&
+            shouldKeepForeground(
+                playWhenReady = player.playWhenReady,
+                playbackState = player.playbackState,
+                isInterTrackWaiting = playerEngine.isInterTrackWaitingActive
+            )
 
         if (isActivelyPlaying && ThemePrefs.keepPlayingOnTaskRemoved) {
             AppLogger.i("[AME_SERVICE]", "onTaskRemoved: active playback detected, keeping foreground service alive")
@@ -364,5 +369,13 @@ class AmePlaybackService : MediaSessionService() {
         const val CHANNEL_ID = "ame_playback"
         const val NOTIFICATION_ID = 2001
         const val ACTION_START_FOREGROUND_PLAYBACK = "Akari.NCM.player.action.START_FOREGROUND_PLAYBACK"
+
+        internal fun shouldKeepForeground(
+            playWhenReady: Boolean,
+            playbackState: Int,
+            isInterTrackWaiting: Boolean
+        ): Boolean = (playWhenReady || isInterTrackWaiting) &&
+            playbackState != Player.STATE_IDLE &&
+            playbackState != Player.STATE_ENDED
     }
 }

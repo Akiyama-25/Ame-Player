@@ -312,4 +312,77 @@ class PlaybackTransitionAndSkipTest {
         // With systemVolRatio = 0.5, base quadratic applied = 0.25, attenuated = 0.25 * gainMinus24Db
         assertEquals(0.25f * gainMinus24Db, vMinus24 * vMinus24, 0.001f)
     }
+
+    @Test
+    fun shouldKeepForeground_staysTrueDuringInterTrackWaitingWindow() {
+        assertTrue(
+            "Inter-track transition buffering must keep foreground service active even when playWhenReady is false",
+            AmePlaybackService.shouldKeepForeground(
+                playWhenReady = false,
+                playbackState = Player.STATE_BUFFERING,
+                isInterTrackWaiting = true
+            )
+        )
+        assertTrue(
+            "Inter-track transition ready state must keep foreground service active even when playWhenReady is false",
+            AmePlaybackService.shouldKeepForeground(
+                playWhenReady = false,
+                playbackState = Player.STATE_READY,
+                isInterTrackWaiting = true
+            )
+        )
+        assertFalse(
+            "Paused state outside inter-track wait must allow foreground demotion",
+            AmePlaybackService.shouldKeepForeground(
+                playWhenReady = false,
+                playbackState = Player.STATE_READY,
+                isInterTrackWaiting = false
+            )
+        )
+        assertFalse(
+            "Idle state must not keep foreground service active",
+            AmePlaybackService.shouldKeepForeground(
+                playWhenReady = false,
+                playbackState = Player.STATE_IDLE,
+                isInterTrackWaiting = true
+            )
+        )
+        assertFalse(
+            "Ended state must not keep foreground service active",
+            AmePlaybackService.shouldKeepForeground(
+                playWhenReady = false,
+                playbackState = Player.STATE_ENDED,
+                isInterTrackWaiting = true
+            )
+        )
+    }
+
+    @Test
+    fun skipToNext_marksInterTrackWaitingBeforePausingExoPlayer() {
+        playerEngine.loadPlaylist(samplePlaylist, startIndex = 0)
+        playerEngine.play()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        var waitingDuringPauseCallback: Boolean? = null
+        val listener = object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady) {
+                    waitingDuringPauseCallback = playerEngine.isInterTrackWaitingActive
+                }
+            }
+        }
+        playerEngine.player.addListener(listener)
+        try {
+            playerEngine.skipToNext()
+            shadowOf(Looper.getMainLooper()).idle()
+        } finally {
+            playerEngine.player.removeListener(listener)
+        }
+
+        assertEquals(
+            "isInterTrackWaitingActive must already be true when transitionToTrackWithGap pauses ExoPlayer",
+            true,
+            waitingDuringPauseCallback
+        )
+    }
 }
