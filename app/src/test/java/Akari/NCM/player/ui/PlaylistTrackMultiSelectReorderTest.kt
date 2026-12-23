@@ -274,7 +274,7 @@ class PlaylistTrackMultiSelectReorderTest {
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithText("第一首歌").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("song_drag_handle_1001").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("song_drag_handle_1001", useUnmergedTree = true).assertDoesNotExist()
 
         val initialTop1 = composeTestRule.onNodeWithTag("playlist_track_item_1001").getUnclippedBoundsInRoot().top
         val initialTop2 = composeTestRule.onNodeWithTag("playlist_track_item_1002").getUnclippedBoundsInRoot().top
@@ -288,8 +288,8 @@ class PlaylistTrackMultiSelectReorderTest {
 
         composeTestRule.onNodeWithTag("track_multi_select_bar").assertIsDisplayed()
         composeTestRule.onNodeWithTag("song_select_checkbox_1001").assertIsOn()
-        composeTestRule.onNodeWithTag("song_drag_handle_1001").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("song_drag_handle_1002").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("song_drag_handle_1001", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("song_drag_handle_1002", useUnmergedTree = true).assertIsDisplayed()
 
         // Step 2: While in multi-select mode, long-press and drag the first song downward to reorder
         composeTestRule.onNodeWithTag("playlist_track_item_1001").performTouchInput {
@@ -320,6 +320,6 @@ class PlaylistTrackMultiSelectReorderTest {
         composeTestRule.onNodeWithTag("btn_exit_track_multi_select").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("track_multi_select_bar").assertDoesNotExist()
-        composeTestRule.onNodeWithTag("song_drag_handle_1001").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("song_drag_handle_1001", useUnmergedTree = true).assertDoesNotExist()
     }
 }
