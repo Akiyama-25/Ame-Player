@@ -792,6 +792,21 @@ fun MainScreen(
                                                                 onReSyncPlaylist = reSyncPlaylist,
                                                                 onCreatePlaylist = { createAsCloudPlaylist = hasApi && isLoggedIn; createAsPrivateCloudPlaylist = false; showCreateDialog = true },
                                                                 onSyncCloudPlaylists = triggerFullCloudSync,
+                                                                onSyncPlaylistOrder = { orderedCloudIds ->
+                                                                    if (hasApi && isLoggedIn && orderedCloudIds.size >= 2) {
+                                                                        scope.launch {
+                                                                            val syncResult = withContext(Dispatchers.IO) {
+                                                                                ncmApi.updatePlaylistOrder(orderedCloudIds)
+                                                                            }
+                                                                            if (syncResult.isSuccess) {
+                                                                                Toast.makeText(context, "歌单顺序已同步至云端", Toast.LENGTH_SHORT).show()
+                                                                            } else {
+                                                                                val errMsg = syncResult.exceptionOrNull()?.message?.takeIf { it.isNotBlank() } ?: "同步歌单顺序失败"
+                                                                                Toast.makeText(context, "本地已排序，云端同步失败：$errMsg", Toast.LENGTH_SHORT).show()
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                },
                                                                 onOpenProfileEdit = { showProfileEditDialog = true },
                                                                 onOpenLogin = { showWebLoginScreen = true }
                                                             )
@@ -1393,6 +1408,21 @@ fun MainScreen(
                                                                 onReSyncPlaylist = reSyncPlaylist,
                                                                 onCreatePlaylist = { createAsCloudPlaylist = hasApi && isLoggedIn; createAsPrivateCloudPlaylist = false; showCreateDialog = true },
                                                                 onSyncCloudPlaylists = triggerFullCloudSync,
+                                                                onSyncPlaylistOrder = { orderedCloudIds ->
+                                                                    if (hasApi && isLoggedIn && orderedCloudIds.size >= 2) {
+                                                                        scope.launch {
+                                                                            val syncResult = withContext(Dispatchers.IO) {
+                                                                                ncmApi.updatePlaylistOrder(orderedCloudIds)
+                                                                            }
+                                                                            if (syncResult.isSuccess) {
+                                                                                Toast.makeText(context, "歌单顺序已同步至云端", Toast.LENGTH_SHORT).show()
+                                                                            } else {
+                                                                                val errMsg = syncResult.exceptionOrNull()?.message?.takeIf { it.isNotBlank() } ?: "同步歌单顺序失败"
+                                                                                Toast.makeText(context, "本地已排序，云端同步失败：$errMsg", Toast.LENGTH_SHORT).show()
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                },
                                                                 onOpenProfileEdit = { showProfileEditDialog = true },
                                                                 onOpenLogin = { showWebLoginScreen = true }
                                                             )
@@ -2081,7 +2111,7 @@ fun MainScreen(
             onDismiss = {
                 if (!isSavingPlaylistInfo) showPlaylistEditDialog = false
             },
-            onSave = { newName, newDesc, newTags, newCoverUri ->
+            onSave = { newName, newDesc, newTags, newCoverBytes ->
                 isSavingPlaylistInfo = true
                 scope.launch {
                     var finalCoverUrl = activeDetailPlaylist.coverImgUrl
@@ -2089,22 +2119,17 @@ fun MainScreen(
                     withContext(Dispatchers.IO) {
                         val cloudId = activeDetailPlaylist.ncmPlaylistId
                         if (activeDetailPlaylist.isCloudPlaylist && cloudId != null && cloudId > 0L) {
-                            if (newCoverUri != null) {
-                                val bytes = runCatching {
-                                    context.contentResolver.openInputStream(newCoverUri)?.use { it.readBytes() }
-                                }.getOrNull()
-                                if (bytes != null && bytes.isNotEmpty()) {
-                                    val uploadResult = ncmApi.uploadPlaylistCover(
-                                        playlistId = cloudId,
-                                        imageBytes = bytes,
-                                        fileName = "cover_${cloudId}.jpg"
-                                    )
-                                    val uploadedUrl = uploadResult.getOrNull()
-                                    if (uploadResult.isSuccess && !uploadedUrl.isNullOrBlank()) {
-                                        finalCoverUrl = uploadedUrl
-                                    } else {
-                                        remoteOk = false
-                                    }
+                            if (newCoverBytes != null && newCoverBytes.isNotEmpty()) {
+                                val uploadResult = ncmApi.uploadPlaylistCover(
+                                    playlistId = cloudId,
+                                    imageBytes = newCoverBytes,
+                                    fileName = "cover_${cloudId}.jpg"
+                                )
+                                val uploadedUrl = uploadResult.getOrNull()
+                                if (uploadResult.isSuccess && !uploadedUrl.isNullOrBlank()) {
+                                    finalCoverUrl = uploadedUrl
+                                } else {
+                                    remoteOk = false
                                 }
                             }
                             val infoResult = ncmApi.updatePlaylistInfo(
@@ -2114,17 +2139,12 @@ fun MainScreen(
                                 tags = newTags
                             )
                             if (infoResult.isFailure) remoteOk = false
-                        } else if (newCoverUri != null) {
-                            val bytes = runCatching {
-                                context.contentResolver.openInputStream(newCoverUri)?.use { it.readBytes() }
-                            }.getOrNull()
-                            if (bytes != null && bytes.isNotEmpty()) {
-                                val coverDir = File(context.filesDir, "playlist_covers").apply { mkdirs() }
-                                val outFile = File(coverDir, "${activeDetailPlaylist.id}_${System.currentTimeMillis()}.jpg")
-                                runCatching {
-                                    FileOutputStream(outFile).use { it.write(bytes) }
-                                    finalCoverUrl = outFile.toURI().toString()
-                                }
+                        } else if (newCoverBytes != null && newCoverBytes.isNotEmpty()) {
+                            val coverDir = File(context.filesDir, "playlist_covers").apply { mkdirs() }
+                            val outFile = File(coverDir, "${activeDetailPlaylist.id}_${System.currentTimeMillis()}.jpg")
+                            runCatching {
+                                FileOutputStream(outFile).use { it.write(newCoverBytes) }
+                                finalCoverUrl = outFile.toURI().toString()
                             }
                         }
                     }
@@ -2284,6 +2304,7 @@ private fun PlaylistsView(
     onReSyncPlaylist: (CustomPlaylist) -> Unit,
     onCreatePlaylist: () -> Unit,
     onSyncCloudPlaylists: () -> Unit,
+    onSyncPlaylistOrder: (List<Long>) -> Unit = {},
     onOpenProfileEdit: () -> Unit,
     onOpenLogin: () -> Unit
 ) {
@@ -2909,15 +2930,39 @@ private fun PlaylistsView(
                                     },
                                     onDragEnd = {
                                         val finalIds = workingOrder.map { it.id }
+                                        val orderChanged = finalIds != categoryPlaylists.map { it.id }
+                                        val cloudIdsToSync = if (
+                                            orderChanged &&
+                                            (selectedCategory == PlaylistCategory.CREATED || selectedCategory == PlaylistCategory.SUBSCRIBED_PLAYLIST)
+                                        ) {
+                                            workingOrder.mapNotNull { it.ncmPlaylistId?.takeIf { id -> id > 0L } }
+                                        } else {
+                                            emptyList()
+                                        }
                                         draggedPlaylistId = null
                                         dragOffsetY = 0f
                                         playlistManager.setPlaylistOrder(finalIds, persistAsync = true)
+                                        if (cloudIdsToSync.size >= 2) {
+                                            onSyncPlaylistOrder(cloudIdsToSync)
+                                        }
                                     },
                                     onDragCancel = {
                                         val finalIds = workingOrder.map { it.id }
+                                        val orderChanged = finalIds != categoryPlaylists.map { it.id }
+                                        val cloudIdsToSync = if (
+                                            orderChanged &&
+                                            (selectedCategory == PlaylistCategory.CREATED || selectedCategory == PlaylistCategory.SUBSCRIBED_PLAYLIST)
+                                        ) {
+                                            workingOrder.mapNotNull { it.ncmPlaylistId?.takeIf { id -> id > 0L } }
+                                        } else {
+                                            emptyList()
+                                        }
                                         draggedPlaylistId = null
                                         dragOffsetY = 0f
                                         playlistManager.setPlaylistOrder(finalIds, persistAsync = true)
+                                        if (cloudIdsToSync.size >= 2) {
+                                            onSyncPlaylistOrder(cloudIdsToSync)
+                                        }
                                     }
                                 )
                             }

@@ -6,9 +6,11 @@ import Akari.NCM.player.data.DownloadStatus
 import Akari.NCM.player.data.DownloadTaskState
 import Akari.NCM.player.data.PlayableMediaDTO
 import Akari.NCM.player.data.PlaylistSortMode
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -39,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -262,20 +265,43 @@ fun PlaylistInfoEditDialog(
     playlist: CustomPlaylist,
     isSaving: Boolean,
     onDismiss: () -> Unit,
-    onSave: (name: String, description: String, tags: List<String>, coverUri: Uri?) -> Unit
+    onSave: (name: String, description: String, tags: List<String>, coverBytes: ByteArray?) -> Unit
 ) {
     var name by remember(playlist.id) { mutableStateOf(playlist.name) }
     var description by remember(playlist.id) { mutableStateOf(playlist.description) }
     var selectedTags by remember(playlist.id) { mutableStateOf(playlist.tags) }
-    var selectedCoverUri by remember(playlist.id) { mutableStateOf<Uri?>(null) }
+    var pendingCropCoverUri by remember(playlist.id) { mutableStateOf<Uri?>(null) }
+    var croppedCoverBytes by remember(playlist.id) { mutableStateOf<ByteArray?>(null) }
     var showTagPicker by remember { mutableStateOf(false) }
+
+    val croppedCoverPreview = remember(croppedCoverBytes) {
+        croppedCoverBytes?.let { bytes ->
+            runCatching {
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+            }.getOrNull()
+        }
+    }
 
     val coverPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         if (uri != null) {
-            selectedCoverUri = uri
+            pendingCropCoverUri = uri
         }
+    }
+
+    pendingCropCoverUri?.let { cropUri ->
+        ImageCropDialog(
+            imageUri = cropUri,
+            title = "裁切歌单封面",
+            isCircularCrop = false,
+            targetSizePx = 1024,
+            onDismiss = { pendingCropCoverUri = null },
+            onCropped = { bytes ->
+                croppedCoverBytes = bytes
+                pendingCropCoverUri = null
+            }
+        )
     }
 
     Dialog(
@@ -305,7 +331,7 @@ fun PlaylistInfoEditDialog(
                         } else {
                             TextButton(
                                 onClick = {
-                                    onSave(name.trim(), description.take(1000), selectedTags, selectedCoverUri)
+                                    onSave(name.trim(), description.take(1000), selectedTags, croppedCoverBytes)
                                 },
                                 shapes = ButtonDefaults.shapes(),
                                 enabled = name.isNotBlank(),
@@ -359,10 +385,16 @@ fun PlaylistInfoEditDialog(
                                 .background(MaterialTheme.colorScheme.surfaceContainerHighest),
                             contentAlignment = Alignment.Center
                         ) {
-                            val coverModel: Any? = selectedCoverUri ?: playlist.coverImgUrl
-                            if (coverModel != null) {
+                            if (croppedCoverPreview != null) {
+                                Image(
+                                    bitmap = croppedCoverPreview,
+                                    contentDescription = "歌单封面",
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Crop
+                                )
+                            } else if (playlist.coverImgUrl != null) {
                                 AsyncImage(
-                                    model = coverModel,
+                                    model = playlist.coverImgUrl,
                                     contentDescription = "歌单封面",
                                     modifier = Modifier.fillMaxSize(),
                                     contentScale = ContentScale.Crop

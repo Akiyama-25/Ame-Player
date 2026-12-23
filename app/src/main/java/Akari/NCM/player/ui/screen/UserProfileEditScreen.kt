@@ -6,6 +6,7 @@ import Akari.NCM.player.core.UserProfile
 import Akari.NCM.player.core.UserProfileValidator
 import Akari.NCM.player.core.VipTier
 import Akari.NCM.player.data.UserSessionManager
+import Akari.NCM.player.ui.component.ImageCropDialog
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -247,6 +248,7 @@ private fun UserProfileEditContent(
     var hasLocalFormEdits by remember(isLoggedIn, activeProfile.userId) { mutableStateOf(false) }
 
     var pendingAvatarBytes by remember(isLoggedIn, activeProfile.userId) { mutableStateOf<ByteArray?>(null) }
+    var pendingCropAvatarUri by remember(isLoggedIn, activeProfile.userId) { mutableStateOf<Uri?>(null) }
     var pendingResetGuestAvatar by remember(isLoggedIn, activeProfile.userId) { mutableStateOf(false) }
     var avatarCacheBust by remember { mutableIntStateOf(0) }
 
@@ -286,22 +288,25 @@ private fun UserProfileEditContent(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
-            scope.launch {
-                isProcessingImage = true
-                errorMessage = null
-                successMessage = null
-                val jpegBytes = withContext(Dispatchers.IO) {
-                    processAvatarUriToSquareJpeg(context, uri)
-                }
-                isProcessingImage = false
-                if (jpegBytes != null && jpegBytes.isNotEmpty()) {
-                    pendingAvatarBytes = jpegBytes
-                    pendingResetGuestAvatar = false
-                } else {
-                    errorMessage = "无法读取或裁剪所选图片，请更换其他图片重试"
-                }
-            }
+            errorMessage = null
+            successMessage = null
+            pendingCropAvatarUri = uri
         }
+    }
+
+    pendingCropAvatarUri?.let { cropUri ->
+        ImageCropDialog(
+            imageUri = cropUri,
+            title = "裁切头像",
+            isCircularCrop = true,
+            targetSizePx = 512,
+            onDismiss = { pendingCropAvatarUri = null },
+            onCropped = { croppedBytes ->
+                pendingAvatarBytes = croppedBytes
+                pendingResetGuestAvatar = false
+                pendingCropAvatarUri = null
+            }
+        )
     }
 
     val nicknameValidation = remember(nicknameInput) {

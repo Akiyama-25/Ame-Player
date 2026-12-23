@@ -89,6 +89,9 @@ internal object NeteaseEndpoints {
     const val URL_WEAPI_LOGIN_QR_CHECK = "$HOST_DEFAULT/weapi/login/qrcode/client/login"
     const val URL_WEAPI_SONG_LIKE = "$HOST_DEFAULT/weapi/radio/like"
     const val URL_WEAPI_PLAYLIST_MANIPULATE = "$HOST_DEFAULT/weapi/playlist/manipulate/tracks"
+    const val PATH_EAPI_PLAYLIST_ORDER_UPDATE = "/api/playlist/order/update"
+    const val URL_EAPI_PLAYLIST_ORDER_UPDATE = "$HOST_SERVICE/eapi/playlist/order/update"
+    const val URL_WEAPI_PLAYLIST_ORDER_UPDATE = "$HOST_DEFAULT/weapi/playlist/order/update"
     const val URL_WEAPI_RECOMMEND_RESOURCE = "$HOST_DEFAULT/weapi/v1/discovery/recommend/resource"
     const val URL_WEAPI_TOP_PLAYLIST_HIGHQUALITY = "$HOST_DEFAULT/weapi/playlist/highquality/list"
 
