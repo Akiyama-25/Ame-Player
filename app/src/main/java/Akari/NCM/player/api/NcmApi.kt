@@ -3599,6 +3599,69 @@ data class NcmPlaylistDetailResult(
     }
 
     /**
+     * 更新云端歌单列表排序（创建的歌单 / 收藏的歌单）。
+     */
+    suspend fun updatePlaylistOrder(playlistIds: List<Long>): Result<Unit> {
+        val validIds = playlistIds.filter { it > 0L }.distinct()
+        if (validIds.size < 2) return Result.success(Unit)
+        if (sessionManager != null && !sessionManager.isLoggedIn()) {
+            return Result.failure(IllegalStateException("请先登录网易云账号"))
+        }
+        val idsJson = validIds.joinToString(prefix = "[", postfix = "]")
+        return try {
+            if (isDirectMode) {
+                val csrf = extractCsrfToken()
+                val payload = buildJsonObject {
+                    put("ids", idsJson)
+                    put("csrf_token", csrf)
+                }.toString()
+                val eapiBody = runCatching {
+                    directClient.postEapi(
+                        client,
+                        NeteaseEndpoints.URL_EAPI_PLAYLIST_ORDER_UPDATE,
+                        NeteaseEndpoints.PATH_EAPI_PLAYLIST_ORDER_UPDATE,
+                        payload
+                    )
+                }.getOrNull()
+                val eapiJson = eapiBody?.let { runCatching { Json.parseToJsonElement(it).asJsonObjectOrNull }.getOrNull() }
+                if (eapiJson?.get("code")?.jsonPrimitive?.intOrNull == 200) {
+                    return Result.success(Unit)
+                }
+
+                val (weapiBody, _) = directClient.postWeapi(
+                    client,
+                    withCsrfQuery(NeteaseEndpoints.URL_WEAPI_PLAYLIST_ORDER_UPDATE, csrf),
+                    payload
+                )
+                val weapiJson = runCatching { Json.parseToJsonElement(weapiBody).asJsonObjectOrNull }.getOrNull()
+                val code = weapiJson?.get("code")?.jsonPrimitive?.intOrNull ?: -1
+                if (code == 200) {
+                    Result.success(Unit)
+                } else {
+                    Result.failure(IllegalStateException(extractApiErrorMessage(weapiJson, "同步歌单排序失败")))
+                }
+            } else {
+                val response = client.get("$baseUrl/playlist/order/update") {
+                    parameter("ids", idsJson)
+                    parameter("timestamp", System.currentTimeMillis())
+                }
+                val body = response.bodyAsText()
+                val json = runCatching { Json.parseToJsonElement(body).asJsonObjectOrNull }.getOrNull()
+                val code = json?.get("code")?.jsonPrimitive?.intOrNull ?: -1
+                if (code == 200) {
+                    Result.success(Unit)
+                } else {
+                    Result.failure(IllegalStateException(extractApiErrorMessage(json, "同步歌单排序失败")))
+                }
+            }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            AppLogger.e("AME_CLOUD_SYNC", "updatePlaylistOrder failed count=${validIds.size}: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
      * 听歌识曲：将客户端本地生成的音频指纹直接 POST 至网易云官方匹配接口（无需登录、无需代理）。
      *
      * @param rawData Base64 编码的压缩加密声纹字符串
