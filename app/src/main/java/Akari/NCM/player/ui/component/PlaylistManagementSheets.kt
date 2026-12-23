@@ -107,7 +107,7 @@ fun PlaylistMenuBottomSheet(
                     subtitle = if (isFavoritePlaylist) {
                         "收藏歌单与设置中的「收藏自动下载」联动"
                     } else {
-                        "歌单更新后自动下载所有未下载歌曲（可单曲关闭）"
+                        "歌单更新后自动下载所有未下载歌曲，可按歌单独立开关"
                     },
                     checked = isAutoDownloadEnabled,
                     onCheckedChange = onToggleAutoDownload,

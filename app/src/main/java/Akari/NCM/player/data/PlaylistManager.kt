@@ -148,8 +148,7 @@ data class CustomPlaylist(
     val description: String = "",            // 歌单简介（最多 1000 字）
     val tags: List<String> = emptyList(),    // 歌单标签
     val isPrivate: Boolean = false,          // 是否为隐私歌单
-    val autoDownloadEnabled: Boolean = false,// 非收藏歌单的独立自动下载开关
-    val excludedAutoDownloadSongIds: Set<String> = emptySet() // 该歌单内单独关闭自动下载的歌曲 ID
+    val autoDownloadEnabled: Boolean = false // 非收藏歌单的独立自动下载开关
 ) {
     val isCloudAlbum: Boolean
         get() = (ncmAlbumId != null && ncmAlbumId > 0L) || category == PlaylistCategory.SUBSCRIBED_ALBUM
@@ -1005,28 +1004,6 @@ init {
         _playlists.value = _playlists.value.map { playlist ->
             if (playlist.id == playlistId) {
                 val next = playlist.copy(autoDownloadEnabled = enabled)
-                updatedItem = next
-                next
-            } else playlist
-        }
-        if (updatedItem != null) {
-            savePlaylists()
-        }
-        return updatedItem
-    }
-
-    fun setSongAutoDownloadExcluded(playlistId: String, songId: String, excluded: Boolean): CustomPlaylist? {
-        val normalized = songId.trim()
-        if (normalized.isEmpty()) return null
-        var updatedItem: CustomPlaylist? = null
-        _playlists.value = _playlists.value.map { playlist ->
-            if (playlist.id == playlistId) {
-                val nextExcluded = if (excluded) {
-                    playlist.excludedAutoDownloadSongIds + normalized
-                } else {
-                    playlist.excludedAutoDownloadSongIds - normalized
-                }
-                val next = playlist.copy(excludedAutoDownloadSongIds = nextExcluded)
                 updatedItem = next
                 next
             } else playlist

@@ -21,7 +21,7 @@ val signingKeyPasswordVal = providers.gradleProperty("signingKeyPassword")
 
 android {
     namespace = "Akari.NCM.player"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = customApplicationId ?: "Akari.NCM.player"

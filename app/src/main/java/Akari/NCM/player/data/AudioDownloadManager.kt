@@ -116,14 +116,12 @@ enum class AutoDownloadTriggerResult {
     SKIPPED_NOT_WIFI,
     SKIPPED_LOCAL_ONLY,
     SKIPPED_ALREADY_DOWNLOADED,
-    SKIPPED_ALREADY_IN_PROGRESS,
-    SKIPPED_EXCLUDED
+    SKIPPED_ALREADY_IN_PROGRESS
 }
 
 data class PlaylistDownloadTriggerResult(
     val enqueuedCount: Int = 0,
     val skippedDownloaded: Int = 0,
-    val skippedExcluded: Int = 0,
     val skippedInProgress: Int = 0,
     val skippedNotWifi: Boolean = false,
     val skippedDisabled: Boolean = false
@@ -360,11 +358,6 @@ class AudioDownloadManager(
         }
     }
 
-    fun isSongExcludedFromAutoDownload(songId: String, playlist: CustomPlaylist? = null): Boolean {
-        if (sessionManager.isSongAutoDownloadExcluded(songId)) return true
-        return playlist?.excludedAutoDownloadSongIds?.contains(songId) == true
-    }
-
     /**
      * 歌单全量未下载歌曲自动下载 / 主动下载入口：
      * - forceManual = false：遵循对应歌单自动下载开关（收藏歌单走设置开关，其他歌单走各自开关）与仅 Wi-Fi 限制
@@ -387,7 +380,6 @@ class AudioDownloadManager(
         val downloadQuality = sessionManager.getEffectiveDownloadQualityLevel()
         var enqueued = 0
         var skippedDownloaded = 0
-        var skippedExcluded = 0
         var skippedInProgress = 0
 
         for (dto in playlist.songs) {
@@ -427,10 +419,6 @@ class AudioDownloadManager(
                 skippedDownloaded += 1
                 continue
             }
-            if (!forceManual && isSongExcludedFromAutoDownload(online.id, playlist)) {
-                skippedExcluded += 1
-                continue
-            }
             if (isDownloading(online.id)) {
                 skippedInProgress += 1
                 continue
@@ -442,12 +430,11 @@ class AudioDownloadManager(
 
         AppLogger.i(
             TAG,
-            "autoDownloadPlaylist('${playlist.name}', forceManual=$forceManual): enqueued=$enqueued, skippedDownloaded=$skippedDownloaded, skippedExcluded=$skippedExcluded, skippedInProgress=$skippedInProgress"
+            "autoDownloadPlaylist('${playlist.name}', forceManual=$forceManual): enqueued=$enqueued, skippedDownloaded=$skippedDownloaded, skippedInProgress=$skippedInProgress"
         )
         return PlaylistDownloadTriggerResult(
             enqueuedCount = enqueued,
             skippedDownloaded = skippedDownloaded,
-            skippedExcluded = skippedExcluded,
             skippedInProgress = skippedInProgress
         )
     }
@@ -477,9 +464,6 @@ class AudioDownloadManager(
             return AutoDownloadTriggerResult.SKIPPED_DISABLED
         }
         val online = media as? PlayableMedia.Online ?: return AutoDownloadTriggerResult.SKIPPED_LOCAL_ONLY
-        if (isSongExcludedFromAutoDownload(online.id)) {
-            return AutoDownloadTriggerResult.SKIPPED_EXCLUDED
-        }
         if (isDownloaded(online.id)) {
             return AutoDownloadTriggerResult.SKIPPED_ALREADY_DOWNLOADED
         }
