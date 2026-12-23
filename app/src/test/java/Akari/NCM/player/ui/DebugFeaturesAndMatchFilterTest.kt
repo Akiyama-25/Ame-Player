@@ -101,7 +101,7 @@ class DebugFeaturesAndMatchFilterTest {
 
         composeTestRule.onNodeWithTag("setting_log_record").assertIsDisplayed()
         composeTestRule.onNodeWithTag("setting_show_match_status").assertIsDisplayed()
-        composeTestRule.onNodeWithText("开启后在歌单详情页快速过滤已匹配/未匹配本地源的歌曲").assertIsDisplayed()
+        composeTestRule.onNodeWithText("歌曲匹配列表查看").assertIsDisplayed()
         composeTestRule.onNodeWithTag("btn_open_log_screen").assertIsDisplayed()
     }
 

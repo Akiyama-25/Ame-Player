@@ -587,7 +587,7 @@ fun OnlinePlaylistDetailView(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Spacer(modifier = Modifier.height(16.dp))
-                                OutlinedButton(onClick = { albumRetryTrigger++ }) {
+                                FilledTonalButton(onClick = { albumRetryTrigger++ }, shapes = ButtonDefaults.shapes()) {
                                     Icon(Icons.Rounded.Refresh, contentDescription = null)
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text("重试")
@@ -692,7 +692,7 @@ fun OnlinePlaylistDetailView(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Spacer(modifier = Modifier.height(16.dp))
-                                OutlinedButton(onClick = { retryTrigger++ }) {
+                                FilledTonalButton(onClick = { retryTrigger++ }, shapes = ButtonDefaults.shapes()) {
                                     Icon(Icons.Rounded.Refresh, contentDescription = null)
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text("重试")
@@ -1319,7 +1319,6 @@ internal fun TrackMultiSelectActionBar(
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
