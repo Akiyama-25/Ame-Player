@@ -18,6 +18,8 @@ import Akari.NCM.player.ui.component.predictiveBackForeground
 import Akari.NCM.player.ui.component.rememberPredictiveBackState
 import android.widget.Toast
 import androidx.compose.animation.*
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -507,7 +509,11 @@ fun SearchScreen(
                 .widthIn(max = 840.dp)
         ) {
             // Search History Chips (Shown when input is blank)
-            if (searchQuery.isBlank() && searchHistory.isNotEmpty()) {
+            AnimatedVisibility(
+                visible = searchQuery.isBlank() && searchHistory.isNotEmpty(),
+                enter = fadeIn(tween(240)) + expandVertically(tween(260, easing = FastOutSlowInEasing)),
+                exit = fadeOut(tween(180)) + shrinkVertically(tween(200, easing = FastOutSlowInEasing))
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -572,8 +578,40 @@ fun SearchScreen(
                 }
             }
 
+            val searchBodyState = when {
+                isSearching -> "loading"
+                searchError != null -> "error"
+                hasSearched -> "results_${selectedCategory.ordinal}"
+                else -> "idle"
+            }
+
+            AnimatedContent(
+                targetState = searchBodyState,
+                transitionSpec = {
+                    val initialCat = initialState.removePrefix("results_").toIntOrNull()
+                    val targetCat = targetState.removePrefix("results_").toIntOrNull()
+                    if (initialCat != null && targetCat != null && initialCat != targetCat) {
+                        val direction = if (targetCat > initialCat) 1 else -1
+                        (slideInHorizontally(
+                            animationSpec = tween(300, easing = FastOutSlowInEasing),
+                            initialOffsetX = { fullWidth -> direction * fullWidth / 5 }
+                        ) + fadeIn(tween(260))) togetherWith (
+                            slideOutHorizontally(
+                                animationSpec = tween(260, easing = FastOutSlowInEasing),
+                                targetOffsetX = { fullWidth -> -direction * fullWidth / 5 }
+                            ) + fadeOut(tween(200))
+                        )
+                    } else {
+                        fadeIn(tween(260)) togetherWith fadeOut(tween(200))
+                    }
+                },
+                label = "SearchBodyTransition",
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) { bodyState ->
             // Loading state
-            if (isSearching) {
+            if (bodyState == "loading") {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -592,7 +630,7 @@ fun SearchScreen(
                         )
                     }
                 }
-            } else if (searchError != null) {
+            } else if (bodyState == "error") {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -619,8 +657,11 @@ fun SearchScreen(
                         }
                     }
                 }
-            } else if (hasSearched) {
-                when (selectedCategory) {
+            } else if (bodyState.startsWith("results_")) {
+                val activeCategory = bodyState.removePrefix("results_").toIntOrNull()
+                    ?.let { SearchCategory.entries.getOrNull(it) }
+                    ?: selectedCategory
+                when (activeCategory) {
                     SearchCategory.MIXED -> {
                         // --- 综合/混合搜索模式 ---
                         val isAllEmpty = mixedResult.songs.isEmpty() && mixedResult.albums.isEmpty() && mixedResult.artists.isEmpty()
@@ -1118,17 +1159,18 @@ fun SearchScreen(
                     }
                 }
             }
+            }
         }
     }
 
     // 听歌识曲全屏覆层（支持预见性返回，返回后无缝回到搜索页）
     AnimatedVisibility(
         visible = showRecognitionScreen,
-        enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
+        enter = slideInHorizontally(initialOffsetX = { it }, animationSpec = tween(400)) + fadeIn(tween(300)),
         exit = if (recognitionBackState.isDismissedByGesture) {
             ExitTransition.None
         } else {
-            slideOutHorizontally(targetOffsetX = { it }) + fadeOut()
+            slideOutHorizontally(targetOffsetX = { it }, animationSpec = tween(320)) + fadeOut(tween(250))
         },
         modifier = Modifier.fillMaxSize()
     ) {
@@ -1157,31 +1199,67 @@ fun SearchScreen(
     }
 
     // 内部详情页栈顶（歌手 / 专辑），覆盖在 SearchScreen 上方并保留底层搜索现场
-    val topDetailTarget = detailStack.lastOrNull()
     val engine = playerController as? AmePlayerEngine
-    if (topDetailTarget != null && engine != null) {
-        Surface(
-            color = MaterialTheme.colorScheme.background,
-            contentColor = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier
-                .fillMaxSize()
-                .predictiveBackForeground(state = detailBackState, pullDownDp = 12f)
-        ) {
-            OnlinePlaylistDetailView(
-                target = topDetailTarget,
-                ncmApi = ncmApi,
-                playlistManager = playlistManager,
-                playerEngine = engine,
-                currentMedia = currentMedia,
-                isPlaying = isPlaying,
-                showMatchStatusPreference = showMatchStatusPreference,
-                extendUnderStatusBar = true,
-                onBack = { detailStack = detailStack.dropLast(1) },
-                onSongAction = onSongActionClick,
-                onOpenPlaylistTarget = { nextTarget ->
-                    detailStack = detailStack + nextTarget
+    AnimatedContent(
+        targetState = if (engine != null) detailStack else emptyList(),
+        contentKey = { stack ->
+            stack.lastOrNull()?.let { target ->
+                "${stack.size}_${target.id}_${target.isArtist}_${target.isAlbum}_${target.isDailyRecommend}"
+            } ?: "empty"
+        },
+        transitionSpec = {
+            when {
+                targetState.size > initialState.size -> {
+                    (slideInHorizontally(
+                        initialOffsetX = { it },
+                        animationSpec = tween(300)
+                    ) + fadeIn(animationSpec = tween(300))) togetherWith fadeOut(animationSpec = tween(300))
                 }
-            )
+                targetState.size < initialState.size -> {
+                    if (detailBackState.isDismissedByGesture) {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    } else {
+                        fadeIn(animationSpec = tween(300)) togetherWith (
+                            slideOutHorizontally(
+                                targetOffsetX = { it },
+                                animationSpec = tween(300)
+                            ) + fadeOut(animationSpec = tween(300))
+                        )
+                    }
+                }
+                else -> {
+                    fadeIn(animationSpec = tween(300)) togetherWith fadeOut(animationSpec = tween(300))
+                }
+            }
+        },
+        label = "SearchDetailStackTransition",
+        modifier = Modifier.fillMaxSize()
+    ) { stack ->
+        val topDetailTarget = stack.lastOrNull()
+        if (topDetailTarget != null && engine != null) {
+            Surface(
+                color = MaterialTheme.colorScheme.background,
+                contentColor = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .predictiveBackForeground(state = detailBackState, pullDownDp = 12f)
+            ) {
+                OnlinePlaylistDetailView(
+                    target = topDetailTarget,
+                    ncmApi = ncmApi,
+                    playlistManager = playlistManager,
+                    playerEngine = engine,
+                    currentMedia = currentMedia,
+                    isPlaying = isPlaying,
+                    showMatchStatusPreference = showMatchStatusPreference,
+                    extendUnderStatusBar = true,
+                    onBack = { detailStack = detailStack.dropLast(1) },
+                    onSongAction = onSongActionClick,
+                    onOpenPlaylistTarget = { nextTarget ->
+                        detailStack = detailStack + nextTarget
+                    }
+                )
+            }
         }
     }
     }

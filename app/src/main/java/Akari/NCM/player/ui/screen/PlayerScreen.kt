@@ -34,6 +34,7 @@ import Akari.NCM.player.ui.component.DrawerPullHandle
 import Akari.NCM.player.ui.component.PlaybackQualitySelectionDialog
 import Akari.NCM.player.ui.component.PlayerBackgroundLayer
 import Akari.NCM.player.ui.component.PortraitPullDownDrawerOverlay
+import Akari.NCM.player.ui.component.PREDICTIVE_BACK_COMMIT_DURATION_MS
 import Akari.NCM.player.ui.component.PredictiveBackEasing
 import Akari.NCM.player.ui.component.SaltLandscapePlayQueueSheet
 import Akari.NCM.player.ui.component.SaltPlayQueueView
@@ -796,7 +797,7 @@ private fun PlayerMainContentView(
                 progress.snapTo(settledP)
                 isLyricsBackDragging = false
                 lyricsBackDragProgress = 0f
-                progress.animateTo(0f, tween(220, easing = EaseInOut))
+                progress.animateTo(0f, tween(PREDICTIVE_BACK_COMMIT_DURATION_MS, easing = EaseInOut))
                 isLyricsMode = false
             } catch (e: CancellationException) {
                 withContext(NonCancellable) {

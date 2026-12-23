@@ -20,6 +20,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -599,8 +601,8 @@ private fun UserProfileEditContent(
             // 错误 / 成功内联状态提示条
             AnimatedVisibility(
                 visible = !errorMessage.isNullOrBlank(),
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
+                enter = fadeIn(tween(240)) + expandVertically(tween(240, easing = FastOutSlowInEasing)),
+                exit = fadeOut(tween(200)) + shrinkVertically(tween(200, easing = FastOutSlowInEasing))
             ) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -629,8 +631,8 @@ private fun UserProfileEditContent(
 
             AnimatedVisibility(
                 visible = !successMessage.isNullOrBlank(),
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
+                enter = fadeIn(tween(240)) + expandVertically(tween(240, easing = FastOutSlowInEasing)),
+                exit = fadeOut(tween(200)) + shrinkVertically(tween(200, easing = FastOutSlowInEasing))
             ) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
