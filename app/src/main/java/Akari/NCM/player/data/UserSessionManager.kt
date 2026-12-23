@@ -55,6 +55,9 @@ class UserSessionManager @Inject constructor(
     private val _autoDownloadWifiOnlyState = MutableStateFlow(isAutoDownloadWifiOnlyEnabled())
     val autoDownloadWifiOnlyState: StateFlow<Boolean> = _autoDownloadWifiOnlyState.asStateFlow()
 
+    private val _autoDownloadExcludedSongIdsState = MutableStateFlow(getAutoDownloadExcludedSongIds())
+    val autoDownloadExcludedSongIdsState: StateFlow<Set<String>> = _autoDownloadExcludedSongIdsState.asStateFlow()
+
     private val _downloadPathState = MutableStateFlow(getDownloadPath())
     val downloadPathState: StateFlow<String> = _downloadPathState.asStateFlow()
 
@@ -250,6 +253,29 @@ class UserSessionManager @Inject constructor(
         _autoDownloadWifiOnlyState.value = wifiOnly
     }
 
+    fun getAutoDownloadExcludedSongIds(): Set<String> {
+        return prefs.getStringSet(KEY_AUTO_DOWNLOAD_EXCLUDED_SONG_IDS, emptySet())
+            ?.filter { it.isNotBlank() }
+            ?.toSet()
+            ?: emptySet()
+    }
+
+    fun isSongAutoDownloadExcluded(songId: String): Boolean {
+        return songId in _autoDownloadExcludedSongIdsState.value
+    }
+
+    fun setSongAutoDownloadExcluded(songId: String, excluded: Boolean) {
+        val normalized = songId.trim()
+        if (normalized.isEmpty()) return
+        val next = if (excluded) {
+            _autoDownloadExcludedSongIdsState.value + normalized
+        } else {
+            _autoDownloadExcludedSongIdsState.value - normalized
+        }
+        prefs.edit().putStringSet(KEY_AUTO_DOWNLOAD_EXCLUDED_SONG_IDS, next).apply()
+        _autoDownloadExcludedSongIdsState.value = next
+    }
+
     fun getDownloadPath(): String {
         val raw = prefs.getString(KEY_DOWNLOAD_PATH, null)
         return normalizeDownloadPath(raw)
@@ -407,6 +433,7 @@ class UserSessionManager @Inject constructor(
         private const val KEY_DOWNLOAD_QUALITY = "preferred_download_quality"
         private const val KEY_AUTO_DOWNLOAD_ON_FAVORITE = "auto_download_on_favorite"
         private const val KEY_AUTO_DOWNLOAD_WIFI_ONLY = "auto_download_wifi_only"
+        private const val KEY_AUTO_DOWNLOAD_EXCLUDED_SONG_IDS = "auto_download_excluded_song_ids"
         private const val KEY_DOWNLOAD_PATH = "download_directory_path"
         private const val KEY_USER_PROFILE = "user_profile"
         private const val KEY_GUEST_PROFILE = "guest_user_profile"

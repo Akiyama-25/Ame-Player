@@ -115,7 +115,9 @@ data class NcmUserPlaylist(
     val creatorName: String = "",
     val description: String = "",
     val creatorUserId: Long = 0L,
-    val subscribed: Boolean = false
+    val subscribed: Boolean = false,
+    val tags: List<String> = emptyList(),
+    val privacy: Int = 0
 )
 
 data class UserCloudLibrary(
