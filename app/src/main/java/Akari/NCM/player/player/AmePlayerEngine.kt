@@ -283,6 +283,74 @@ class AmePlayerEngine @Inject constructor(
             val shuffledIndices = buildShuffledIndicesStartingAt(size, startIndex, random)
             return ShuffleOrder.DefaultShuffleOrder(shuffledIndices, random.nextLong())
         }
+
+        internal sealed interface SequentialInsertNextPlan {
+            data object AlreadyCurrent : SequentialInsertNextPlan
+            data class MoveExisting(
+                val fromIndex: Int,
+                val toIndex: Int,
+                val newCurrentIndex: Int
+            ) : SequentialInsertNextPlan
+            data class InsertNew(val insertIndex: Int) : SequentialInsertNextPlan
+        }
+
+        /**
+         * 计算顺序播放/单曲循环模式下“下一首播放”的操作方案：
+         * - 若目标已是当前播放曲目，则不重复插入也不打断播放；
+         * - 若目标已在队列中，则将其从原位置移动到当前曲目的下一位；
+         * - 若目标不在队列中，则插入到当前曲目的下一位。
+         */
+        internal fun computeSequentialInsertNextPlan(
+            playlistIds: List<String>,
+            currentIndex: Int,
+            targetId: String
+        ): SequentialInsertNextPlan {
+            if (playlistIds.isEmpty()) return SequentialInsertNextPlan.InsertNew(0)
+            val safeCurrent = currentIndex.coerceIn(0, playlistIds.lastIndex)
+            if (playlistIds[safeCurrent] == targetId) {
+                return SequentialInsertNextPlan.AlreadyCurrent
+            }
+            val existingIndex = playlistIds.indexOfFirst { it == targetId }
+            if (existingIndex < 0) {
+                return SequentialInsertNextPlan.InsertNew((safeCurrent + 1).coerceAtMost(playlistIds.size))
+            }
+            return if (existingIndex < safeCurrent) {
+                SequentialInsertNextPlan.MoveExisting(
+                    fromIndex = existingIndex,
+                    toIndex = safeCurrent,
+                    newCurrentIndex = safeCurrent - 1
+                )
+            } else {
+                SequentialInsertNextPlan.MoveExisting(
+                    fromIndex = existingIndex,
+                    toIndex = safeCurrent + 1,
+                    newCurrentIndex = safeCurrent
+                )
+            }
+        }
+
+        /**
+         * 在保持原有随机队列相对顺序不变的前提下，将 [targetPlaylistIndex] 移动或插入到
+         * [currentPlaylistIndex] 的下一个随机播放位置。
+         */
+        internal fun computeShuffledOrderForInsertNext(
+            currentOrder: List<Int>,
+            currentPlaylistIndex: Int,
+            targetPlaylistIndex: Int
+        ): IntArray {
+            if (currentPlaylistIndex == targetPlaylistIndex) {
+                return currentOrder.toIntArray()
+            }
+            val updated = currentOrder.filterTo(ArrayList(currentOrder.size + 1)) { it != targetPlaylistIndex }
+            val currentPos = updated.indexOf(currentPlaylistIndex)
+            val insertPos = if (currentPos >= 0) {
+                (currentPos + 1).coerceAtMost(updated.size)
+            } else {
+                0
+            }
+            updated.add(insertPos, targetPlaylistIndex)
+            return updated.toIntArray()
+        }
     }
 
     var isLiveIslandEnabled: Boolean
@@ -3477,13 +3545,82 @@ class AmePlayerEngine @Inject constructor(
             return
         }
 
-        val insertIndex = (_currentIndex.value + 1).coerceAtMost(currentList.size)
-        currentList.add(insertIndex, media)
-        _playlist.value = currentList
-        exoPlayer.addMediaItem(insertIndex, mediaItem)
-        refreshShuffledOrderIndices()
-        prefetchUpcomingTracksLoudness()
-        AppLogger.i("[AME_ONLINE_PLAY]", ">>> Inserted '${media.title}' as next track at index $insertIndex")
+        val curIdx = _currentIndex.value.coerceIn(0, currentList.lastIndex)
+        if (currentList[curIdx].id == media.id) {
+            AppLogger.i("[AME_ONLINE_PLAY]", ">>> '${media.title}' is already currently playing; skip insertAsNext")
+            return
+        }
+
+        val existingIndex = currentList.indexOfFirst { it.id == media.id }
+
+        if (exoPlayer.shuffleModeEnabled) {
+            val currentOrder = computeShuffledOrderIndices(exoPlayer.currentTimeline)
+                .takeIf { it.size == currentList.size }
+                ?: _shuffledOrderIndices.value.takeIf { it.size == currentList.size }
+                ?: (0 until currentList.size).toList()
+
+            val targetPlaylistIndex = if (existingIndex >= 0) {
+                currentList[existingIndex] = media
+                _playlist.value = currentList
+                existingIndex
+            } else {
+                val appendIndex = currentList.size
+                currentList.add(media)
+                _playlist.value = currentList
+                exoPlayer.addMediaItem(mediaItem)
+                appendIndex
+            }
+
+            val newOrder = computeShuffledOrderForInsertNext(
+                currentOrder = currentOrder,
+                currentPlaylistIndex = curIdx,
+                targetPlaylistIndex = targetPlaylistIndex
+            )
+            exoPlayer.setShuffleOrder(
+                ShuffleOrder.DefaultShuffleOrder(newOrder, kotlin.random.Random.nextLong())
+            )
+            _shuffledOrderIndices.value = newOrder.toList()
+            refreshShuffledOrderIndices()
+            prefetchUpcomingTracksLoudness()
+            AppLogger.i(
+                "[AME_ONLINE_PLAY]",
+                ">>> Positioned '${media.title}' as next track in shuffle queue (playlistIndex=$targetPlaylistIndex, movedExisting=${existingIndex >= 0})"
+            )
+            return
+        }
+
+        when (val plan = computeSequentialInsertNextPlan(currentList.map { it.id }, curIdx, media.id)) {
+            SequentialInsertNextPlan.AlreadyCurrent -> return
+            is SequentialInsertNextPlan.MoveExisting -> {
+                if (plan.fromIndex != plan.toIndex) {
+                    currentList.removeAt(plan.fromIndex)
+                    currentList.add(plan.toIndex, media)
+                    _playlist.value = currentList
+                    _currentIndex.value = plan.newCurrentIndex
+                    exoPlayer.moveMediaItem(plan.fromIndex, plan.toIndex)
+                } else {
+                    currentList[plan.toIndex] = media
+                    _playlist.value = currentList
+                }
+                refreshShuffledOrderIndices()
+                prefetchUpcomingTracksLoudness()
+                AppLogger.i(
+                    "[AME_ONLINE_PLAY]",
+                    ">>> Moved existing '${media.title}' from ${plan.fromIndex} to next index ${plan.toIndex}"
+                )
+            }
+            is SequentialInsertNextPlan.InsertNew -> {
+                currentList.add(plan.insertIndex, media)
+                _playlist.value = currentList
+                exoPlayer.addMediaItem(plan.insertIndex, mediaItem)
+                refreshShuffledOrderIndices()
+                prefetchUpcomingTracksLoudness()
+                AppLogger.i(
+                    "[AME_ONLINE_PLAY]",
+                    ">>> Inserted '${media.title}' as next track at index ${plan.insertIndex}"
+                )
+            }
+        }
     }
 
     override fun setRepeatMode(mode: RepeatMode) {

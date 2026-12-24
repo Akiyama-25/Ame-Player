@@ -14,6 +14,7 @@ import Akari.NCM.player.data.DownloadQueueProgress
 import Akari.NCM.player.data.DownloadStatus
 import Akari.NCM.player.data.LyricsManager
 import Akari.NCM.player.data.LocalFolderManager
+import Akari.NCM.player.data.LocalScanFolderIssue
 import Akari.NCM.player.data.NcmFileScanner
 import Akari.NCM.player.data.PlayableMediaDTO
 import Akari.NCM.player.data.PlaylistCategory
@@ -81,6 +82,7 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -282,6 +284,9 @@ fun MainScreen(
     val audioDownloadManager = remember { AudioDownloadManager(context, ncmApi, sessionManager, playlistManager) }
     var pendingDownloadSong by remember { mutableStateOf<PlayableMedia.Online?>(null) }
     var mediaToEmbedMetadata by remember { mutableStateOf<PlayableMedia.LocalNcm?>(null) }
+    var localMatchFailureIssues by remember { mutableStateOf<List<LocalScanFolderIssue>>(emptyList()) }
+    var latestScanBlockedSongIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var latestScanHasIssues by remember { mutableStateOf(false) }
 
     LaunchedEffect(playlistManager) {
         playerEngine.localTrackMatcher = { online ->
@@ -291,12 +296,26 @@ fun MainScreen(
 
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
-            localFolderManager.scanAllFolders()
+            val scanReport = localFolderManager.scanAllFolders()
             if (sessionManager.isLoggedIn()) {
                 runCatching { ncmApi.getUserProfile() }
             }
             playlistManager.syncAllCloudPlaylistsSilently(ncmApi, sessionManager)
-            audioDownloadManager.triggerAutoDownloadForEligiblePlaylists()
+            val downloadReport = audioDownloadManager.triggerAutoDownloadForEligiblePlaylistsDetailed(
+                blockedSongIds = scanReport.preservedFailedSongIds,
+                hasLocalScanIssues = scanReport.hasIssues
+            )
+            val mergedIssues = LocalFolderManager.mergeFolderIssues(
+                scanReport.folderIssues,
+                downloadReport.unmatchedLocalIssues
+            )
+            withContext(Dispatchers.Main) {
+                latestScanBlockedSongIds = scanReport.preservedFailedSongIds
+                latestScanHasIssues = scanReport.hasIssues
+                if (mergedIssues.isNotEmpty()) {
+                    localMatchFailureIssues = mergedIssues
+                }
+            }
         }
     }
     val customPlaylists by playlistManager.playlists.collectAsState()
@@ -330,8 +349,17 @@ fun MainScreen(
             scope.launch(Dispatchers.IO) {
                 try {
                     playlistManager.syncAllCloudPlaylistsSilently(ncmApi, sessionManager)
-                    audioDownloadManager.triggerAutoDownloadForEligiblePlaylists()
+                    val downloadReport = audioDownloadManager.triggerAutoDownloadForEligiblePlaylistsDetailed(
+                        blockedSongIds = latestScanBlockedSongIds,
+                        hasLocalScanIssues = latestScanHasIssues
+                    )
                     withContext(Dispatchers.Main) {
+                        if (downloadReport.unmatchedLocalIssues.isNotEmpty()) {
+                            localMatchFailureIssues = LocalFolderManager.mergeFolderIssues(
+                                localMatchFailureIssues,
+                                downloadReport.unmatchedLocalIssues
+                            )
+                        }
                         Toast.makeText(context, "云端歌单与专辑同步完成", Toast.LENGTH_SHORT).show()
                     }
                 } finally {
@@ -359,8 +387,19 @@ fun MainScreen(
                     coverImgUrl = target.coverImgUrl,
                     songs = tracks
                 )
-                audioDownloadManager.autoDownloadPlaylist(updated, forceManual = false)
+                val downloadReport = audioDownloadManager.autoDownloadPlaylist(
+                    updated,
+                    forceManual = false,
+                    blockedSongIds = latestScanBlockedSongIds,
+                    hasLocalScanIssues = latestScanHasIssues
+                )
                 withContext(Dispatchers.Main) {
+                    if (downloadReport.unmatchedLocalIssues.isNotEmpty()) {
+                        localMatchFailureIssues = LocalFolderManager.mergeFolderIssues(
+                            localMatchFailureIssues,
+                            downloadReport.unmatchedLocalIssues
+                        )
+                    }
                     if (selectedPlaylistForDetail?.id == target.id) {
                         selectedPlaylistForDetail = updated
                     }
@@ -373,8 +412,13 @@ fun MainScreen(
                     withContext(Dispatchers.Main) {
                         Toast.makeText(context, "正在重新扫描《${target.name}》...", Toast.LENGTH_SHORT).show()
                     }
-                    localFolderManager.scanAllFolders()
+                    val scanReport = localFolderManager.scanAllFolders()
                     withContext(Dispatchers.Main) {
+                        latestScanBlockedSongIds = scanReport.preservedFailedSongIds
+                        latestScanHasIssues = scanReport.hasIssues
+                        if (scanReport.folderIssues.isNotEmpty()) {
+                            localMatchFailureIssues = scanReport.folderIssues
+                        }
                         val updated = playlistManager.playlists.value.find { it.id == target.id }
                         if (selectedPlaylistForDetail?.id == target.id) {
                             selectedPlaylistForDetail = updated
@@ -400,8 +444,19 @@ fun MainScreen(
                         category = target.resolvedCategory
                     )
                     playlistManager.syncCloudFavorites(ncmApi, sessionManager)
-                    audioDownloadManager.autoDownloadPlaylist(updated, forceManual = false)
+                    val downloadReport = audioDownloadManager.autoDownloadPlaylist(
+                        updated,
+                        forceManual = false,
+                        blockedSongIds = latestScanBlockedSongIds,
+                        hasLocalScanIssues = latestScanHasIssues
+                    )
                     withContext(Dispatchers.Main) {
+                        if (downloadReport.unmatchedLocalIssues.isNotEmpty()) {
+                            localMatchFailureIssues = LocalFolderManager.mergeFolderIssues(
+                                localMatchFailureIssues,
+                                downloadReport.unmatchedLocalIssues
+                            )
+                        }
                         if (selectedPlaylistForDetail?.id == target.id) {
                             selectedPlaylistForDetail = updated
                         }
@@ -1939,7 +1994,18 @@ fun MainScreen(
                         homepageRefreshTrigger++
                         scope.launch(Dispatchers.IO) {
                             playlistManager.syncAllCloudPlaylistsSilently(ncmApi, sessionManager)
-                            audioDownloadManager.triggerAutoDownloadForEligiblePlaylists()
+                            val downloadReport = audioDownloadManager.triggerAutoDownloadForEligiblePlaylistsDetailed(
+                                blockedSongIds = latestScanBlockedSongIds,
+                                hasLocalScanIssues = latestScanHasIssues
+                            )
+                            if (downloadReport.unmatchedLocalIssues.isNotEmpty()) {
+                                withContext(Dispatchers.Main) {
+                                    localMatchFailureIssues = LocalFolderManager.mergeFolderIssues(
+                                        localMatchFailureIssues,
+                                        downloadReport.unmatchedLocalIssues
+                                    )
+                                }
+                            }
                         }
                         Toast.makeText(context, "网易云账号登录成功！", Toast.LENGTH_SHORT).show()
                     },
@@ -2013,7 +2079,18 @@ fun MainScreen(
             onAdded = { playlistName ->
                 val targetPlaylist = playlistManager.playlists.value.find { it.name == playlistName }
                 val toastMsg = if (targetPlaylist != null && audioDownloadManager.isAutoDownloadEnabledForPlaylist(targetPlaylist)) {
-                    val batch = audioDownloadManager.autoDownloadPlaylist(targetPlaylist, forceManual = false)
+                    val batch = audioDownloadManager.autoDownloadPlaylist(
+                        targetPlaylist,
+                        forceManual = false,
+                        blockedSongIds = latestScanBlockedSongIds,
+                        hasLocalScanIssues = latestScanHasIssues
+                    )
+                    if (batch.unmatchedLocalIssues.isNotEmpty()) {
+                        localMatchFailureIssues = LocalFolderManager.mergeFolderIssues(
+                            localMatchFailureIssues,
+                            batch.unmatchedLocalIssues
+                        )
+                    }
                     when {
                         batch.enqueuedCount > 0 -> "已添加至歌单: $playlistName，正在自动下载"
                         batch.skippedNotWifi -> "已添加至歌单: $playlistName（当前非 Wi-Fi，已跳过自动下载）"
@@ -2184,6 +2261,63 @@ fun MainScreen(
         )
     }
 
+    if (localMatchFailureIssues.isNotEmpty()) {
+        val totalFailedCount = localMatchFailureIssues.sumOf { it.failedFileNames.size }
+        AlertDialog(
+            onDismissRequest = { localMatchFailureIssues = emptyList() },
+            title = {
+                Text(
+                    "本地歌曲匹配失败",
+                    fontWeight = FontWeight.ExtraBold
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        "检测到 $totalFailedCount 个先前下载或本地目录中的文件未能正常匹配，已暂停自动下载以避免重复消耗流量：",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    localMatchFailureIssues.forEach { issue ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f))
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "${issue.folderDisplayName}（${issue.failedFileNames.size}）",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            issue.failedFileNames.forEach { fileName ->
+                                Text(
+                                    text = "• $fileName",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { localMatchFailureIssues = emptyList() }) {
+                    Text("我知道了")
+                }
+            }
+        )
+    }
+
     if (showCreateDialog) {
         AlertDialog(
             onDismissRequest = { if (!isCreatingCloudPlaylist) showCreateDialog = false },
@@ -2324,7 +2458,18 @@ fun MainScreen(
                 }
                 if (enabled) {
                     val refreshed = playlistManager.playlists.value.find { it.id == activeDetailPlaylist.id } ?: activeDetailPlaylist
-                    val batch = audioDownloadManager.autoDownloadPlaylist(refreshed, forceManual = false)
+                    val batch = audioDownloadManager.autoDownloadPlaylist(
+                        refreshed,
+                        forceManual = false,
+                        blockedSongIds = latestScanBlockedSongIds,
+                        hasLocalScanIssues = latestScanHasIssues
+                    )
+                    if (batch.unmatchedLocalIssues.isNotEmpty()) {
+                        localMatchFailureIssues = LocalFolderManager.mergeFolderIssues(
+                            localMatchFailureIssues,
+                            batch.unmatchedLocalIssues
+                        )
+                    }
                     val msg = when {
                         batch.enqueuedCount > 0 -> "已开启自动下载，正在下载 ${batch.enqueuedCount} 首歌曲"
                         batch.skippedNotWifi -> "已开启自动下载（当前非 Wi-Fi，连入 Wi-Fi 后将自动下载）"

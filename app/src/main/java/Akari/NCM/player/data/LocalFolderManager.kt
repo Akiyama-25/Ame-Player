@@ -14,11 +14,29 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.Collections
 import javax.inject.Inject
 import javax.inject.Singleton
+
+data class LocalScanFolderIssue(
+    val folderUri: String,
+    val folderDisplayName: String,
+    val failedFileNames: List<String>
+)
+
+data class LocalScanReport(
+    val totalScanned: Int = 0,
+    val folderIssues: List<LocalScanFolderIssue> = emptyList(),
+    val preservedFailedSongIds: Set<String> = emptySet()
+) {
+    val hasIssues: Boolean get() = folderIssues.isNotEmpty()
+    val totalFailedFiles: Int get() = folderIssues.sumOf { it.failedFileNames.size }
+}
 
 @Singleton
 class LocalFolderManager @Inject constructor(
@@ -128,14 +146,26 @@ class LocalFolderManager @Inject constructor(
         return audioFiles
     }
 
-    suspend fun scanAllFolders() = withContext(Dispatchers.IO) {
+    suspend fun scanAllFolders(): LocalScanReport = withContext(Dispatchers.IO) {
         val dirs = getDirectories()
-        if (dirs.isEmpty()) return@withContext
+        if (dirs.isEmpty()) return@withContext LocalScanReport()
+
+        val previousLocalTracks = playlistManager.playlists.value
+            .find { it.ncmPlaylistId == PlaylistManager.LOCAL_FOLDER_PLAYLIST_ID }
+            ?.songs
+            .orEmpty()
+            .mapNotNull { it.toPlayableMedia() as? PlayableMedia.LocalNcm }
+        val previousByUri = previousLocalTracks.associateBy { it.uri }
+
         val allMedia = mutableListOf<PlayableMedia>()
+        val folderIssues = mutableListOf<LocalScanFolderIssue>()
+        val preservedFailedSongIds = mutableSetOf<String>()
         val cr = context.contentResolver
         val scanSemaphore = Semaphore(4)
 
         for (dirUriStr in dirs) {
+            val folderDisplayName = formatFolderDisplayName(dirUriStr)
+            val previousInFolder = previousLocalTracks.filter { it.uri.startsWith(dirUriStr) }
             try {
                 val treeUri = Uri.parse(dirUriStr)
                 try {
@@ -152,26 +182,177 @@ class LocalFolderManager @Inject constructor(
                 }
 
                 val audioEntries = collectAudioEntriesFast(cr, treeUri)
+                if (audioEntries.isEmpty() && previousInFolder.isNotEmpty()) {
+                    AppLogger.w(
+                        "LocalFolder",
+                        "Folder '$folderDisplayName' returned 0 entries (previously ${previousInFolder.size}); preserving cached entries"
+                    )
+                    allMedia.addAll(previousInFolder)
+                    val failedNames = previousInFolder.map { prev ->
+                        if (NcmFileScanner.isValidNcmSongId(prev.id, prev.uri)) {
+                            preservedFailedSongIds.add(prev.id)
+                        }
+                        extractFolderAndFileName(prev.uri, prev.title).second
+                    }.distinct()
+                    if (failedNames.isNotEmpty()) {
+                        folderIssues.add(
+                            LocalScanFolderIssue(
+                                folderUri = dirUriStr,
+                                folderDisplayName = folderDisplayName,
+                                failedFileNames = failedNames
+                            )
+                        )
+                    }
+                    continue
+                }
+
+                val failedFileNames = Collections.synchronizedList(mutableListOf<String>())
+                val folderPreservedIds = Collections.synchronizedSet(mutableSetOf<String>())
+
                 val scanned = coroutineScope {
                     audioEntries.map { (uri, name) ->
                         async(Dispatchers.IO) {
                             scanSemaphore.withPermit {
-                                NcmFileScanner.scanUri(uri, name, cr)
+                                var result = NcmFileScanner.scanUriWithStatus(uri, name, cr)
+                                if (result.metadataReadFailed) {
+                                    delay(50)
+                                    result = NcmFileScanner.scanUriWithStatus(uri, name, cr)
+                                }
+                                if (result.metadataReadFailed) {
+                                    failedFileNames.add(name)
+                                    val prev = previousByUri[uri.toString()]
+                                    if (prev != null && NcmFileScanner.isValidNcmSongId(prev.id, prev.uri)) {
+                                        folderPreservedIds.add(prev.id)
+                                        prev
+                                    } else {
+                                        result.media
+                                    }
+                                } else {
+                                    result.media
+                                }
                             }
                         }
                     }.awaitAll().filterNotNull()
                 }
                 allMedia.addAll(scanned)
+                preservedFailedSongIds.addAll(folderPreservedIds)
+                if (failedFileNames.isNotEmpty()) {
+                    folderIssues.add(
+                        LocalScanFolderIssue(
+                            folderUri = dirUriStr,
+                            folderDisplayName = folderDisplayName,
+                            failedFileNames = failedFileNames.distinct()
+                        )
+                    )
+                }
             } catch (e: Exception) {
                 AppLogger.e("LocalFolder", "Error scanning $dirUriStr", e)
+                if (previousInFolder.isNotEmpty()) {
+                    allMedia.addAll(previousInFolder)
+                    val failedNames = previousInFolder.map { prev ->
+                        if (NcmFileScanner.isValidNcmSongId(prev.id, prev.uri)) {
+                            preservedFailedSongIds.add(prev.id)
+                        }
+                        extractFolderAndFileName(prev.uri, prev.title).second
+                    }.distinct()
+                    if (failedNames.isNotEmpty()) {
+                        folderIssues.add(
+                            LocalScanFolderIssue(
+                                folderUri = dirUriStr,
+                                folderDisplayName = folderDisplayName,
+                                failedFileNames = failedNames
+                            )
+                        )
+                    }
+                }
             }
         }
 
         playlistManager.saveOrUpdateSyncedPlaylist(
-            ncmPlaylistId = -9999L,
+            ncmPlaylistId = PlaylistManager.LOCAL_FOLDER_PLAYLIST_ID,
             name = "本地扫描文件夹",
             coverImgUrl = null,
             songs = allMedia
         )
+
+        LocalScanReport(
+            totalScanned = allMedia.size,
+            folderIssues = folderIssues,
+            preservedFailedSongIds = preservedFailedSongIds
+        )
+    }
+
+    companion object {
+        fun formatFolderDisplayName(folderUriOrPath: String): String {
+            val trimmed = folderUriOrPath.trim()
+            if (trimmed.isEmpty()) return "未知文件夹"
+            val decoded = runCatching { Uri.decode(trimmed) }.getOrDefault(trimmed)
+            if (decoded.startsWith("content://")) {
+                val treePart = decoded.substringAfter("/tree/", "")
+                    .substringBefore("/document/")
+                    .ifBlank { decoded.substringAfter("/document/", "") }
+                if (treePart.isNotBlank()) {
+                    val afterColon = treePart.substringAfter(':', treePart).trim('/')
+                    if (afterColon.isNotBlank()) return afterColon
+                    return treePart
+                }
+            }
+            val cleaned = decoded
+                .removePrefix("file://")
+                .removePrefix("/storage/emulated/0/")
+                .trim('/')
+            return cleaned.ifBlank { trimmed }
+        }
+
+        fun extractFolderAndFileName(
+            uriOrPath: String,
+            fallbackFileName: String
+        ): Pair<String, String> {
+            val trimmed = uriOrPath.trim()
+            if (trimmed.isEmpty()) {
+                return "未知文件夹" to fallbackFileName.ifBlank { "未知文件" }
+            }
+            val decoded = runCatching { Uri.decode(trimmed) }.getOrDefault(trimmed)
+            if (decoded.startsWith("content://")) {
+                val docPart = decoded.substringAfter("/document/", "")
+                val treePart = decoded.substringAfter("/tree/", "").substringBefore("/document/")
+                val docRelative = docPart.substringAfter(':', docPart).trim('/')
+                if (docRelative.contains('/')) {
+                    val folder = docRelative.substringBeforeLast('/')
+                    val file = docRelative.substringAfterLast('/')
+                    return folder.ifBlank { formatFolderDisplayName(trimmed) } to file.ifBlank { fallbackFileName }
+                }
+                val folder = formatFolderDisplayName(treePart.ifBlank { trimmed })
+                val file = docRelative.ifBlank { fallbackFileName }
+                return folder to file
+            }
+            val filePath = decoded.removePrefix("file://")
+            val fileObj = File(filePath)
+            val parent = fileObj.parent?.let { formatFolderDisplayName(it) } ?: "未知文件夹"
+            val name = fileObj.name.ifBlank { fallbackFileName }
+            return parent to name
+        }
+
+        fun mergeFolderIssues(
+            vararg issueLists: List<LocalScanFolderIssue>
+        ): List<LocalScanFolderIssue> {
+            val grouped = linkedMapOf<String, Pair<String, LinkedHashSet<String>>>()
+            for (list in issueLists) {
+                for (issue in list) {
+                    val key = issue.folderDisplayName.ifBlank { formatFolderDisplayName(issue.folderUri) }
+                    val existing = grouped.getOrPut(key) { issue.folderUri to linkedSetOf() }
+                    existing.second.addAll(issue.failedFileNames.filter { it.isNotBlank() })
+                }
+            }
+            return grouped.entries
+                .filter { it.value.second.isNotEmpty() }
+                .map { (displayName, pair) ->
+                    LocalScanFolderIssue(
+                        folderUri = pair.first,
+                        folderDisplayName = displayName,
+                        failedFileNames = pair.second.toList()
+                    )
+                }
+        }
     }
 }
