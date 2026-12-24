@@ -256,9 +256,11 @@ class PlaylistManager(private val context: Context) {
         for (dto in localPlaylist?.songs.orEmpty()) {
             val media = dto.toPlayableMedia() as? PlayableMedia.LocalNcm ?: continue
 
-            // 优先记录具有 NCM ID 或已嵌入网易云元数据的本地曲目
+            // 优先记录具有有效 NCM ID 或已嵌入网易云元数据的本地曲目；
+            // 若 NCM 元数据读取失败（id 退化为 URI hashCode），则降级走文件名 "歌手 - 歌名" 拆分匹配。
             val hasValidEmbeddedUid = media.hasEmbeddedNcmMetadata && (media.id.toLongOrNull() ?: 0L) > 0L
-            if (media.isNcm || hasValidEmbeddedUid) {
+            val hasValidNcmUid = media.isNcm && NcmFileScanner.isValidNcmSongId(media.id, media.uri)
+            if (hasValidNcmUid || hasValidEmbeddedUid) {
                 idMap.putIfAbsent(media.id, media)
                 val k1 = layer1Key(media.title, media.artist)
                 val k2 = layer2Key(media.title, media.artist)
@@ -276,7 +278,7 @@ class PlaylistManager(private val context: Context) {
                 val rawName = media.title
                 val candidatePairs = mutableListOf<Pair<String, String>>()
 
-                if (media.artist.isNotBlank()) {
+                if (media.artist.isNotBlank() && !media.artist.equals("Unknown", ignoreCase = true)) {
                     candidatePairs.add(rawName to media.artist)
                 }
 

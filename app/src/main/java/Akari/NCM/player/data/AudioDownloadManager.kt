@@ -124,7 +124,10 @@ data class PlaylistDownloadTriggerResult(
     val skippedDownloaded: Int = 0,
     val skippedInProgress: Int = 0,
     val skippedNotWifi: Boolean = false,
-    val skippedDisabled: Boolean = false
+    val skippedDisabled: Boolean = false,
+    val skippedMismatchCount: Int = 0,
+    val skippedScanIssues: Boolean = false,
+    val unmatchedLocalIssues: List<LocalScanFolderIssue> = emptyList()
 )
 
 data class DownloadQueueProgress(
@@ -246,9 +249,14 @@ class AudioDownloadManager(
     fun enqueueDownload(
         song: PlayableMedia.Online,
         targetQuality: QualityLevel,
-        onComplete: ((Result<DownloadedTrackRecord>) -> Unit)? = null
+        onComplete: ((Result<DownloadedTrackRecord>) -> Unit)? = null,
+        isAutoDownload: Boolean = false
     ): Boolean {
         if (isDownloading(song.id)) {
+            return false
+        }
+        if (isAutoDownload && sessionManager.isAutoDownloadWifiOnlyEnabled() && !isWifiConnected()) {
+            AppLogger.i(TAG, "Skip enqueue auto-download for '${song.title}': Wi-Fi only is enabled and device is not on Wi-Fi")
             return false
         }
         synchronized(batchLock) {
@@ -273,17 +281,27 @@ class AudioDownloadManager(
         syncDownloadedPlaylist(_downloadedTracks.value)
         val job = scope.launch {
             var elapsedMs = 1500L
+            var skippedDueToWifiLoss = false
             val result = downloadSemaphore.withPermit {
-                val startMs = System.currentTimeMillis()
-                taskStartTimesMs[song.id] = startMs
-                try {
-                    downloadSongBlocking(song, targetQuality)
-                } finally {
-                    elapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1500L)
-                    taskStartTimesMs.remove(song.id)
+                if (isAutoDownload && sessionManager.isAutoDownloadWifiOnlyEnabled() && !isWifiConnected()) {
+                    skippedDueToWifiLoss = true
+                    AppLogger.i(TAG, "Abort queued auto-download for '${song.title}': Wi-Fi disconnected before download start")
+                    Result.failure(IOException("当前非 Wi-Fi，已跳过自动下载"))
+                } else {
+                    val startMs = System.currentTimeMillis()
+                    taskStartTimesMs[song.id] = startMs
+                    try {
+                        downloadSongBlocking(song, targetQuality, isAutoDownload = isAutoDownload)
+                    } finally {
+                        elapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1500L)
+                        taskStartTimesMs.remove(song.id)
+                    }
                 }
             }
-            if (result.isSuccess) {
+            if (skippedDueToWifiLoss) {
+                taskInputs.remove(song.id)
+                removeTask(song.id)
+            } else if (result.isSuccess) {
                 synchronized(batchLock) {
                     batchCompletedCount += 1
                     batchTotalDurationMs += elapsedMs
@@ -365,7 +383,9 @@ class AudioDownloadManager(
      */
     fun autoDownloadPlaylist(
         playlist: CustomPlaylist,
-        forceManual: Boolean = false
+        forceManual: Boolean = false,
+        blockedSongIds: Set<String> = emptySet(),
+        hasLocalScanIssues: Boolean = false
     ): PlaylistDownloadTriggerResult {
         if (playlist.isSystemLocalPlaylist) {
             return PlaylistDownloadTriggerResult(skippedDisabled = true)
@@ -373,14 +393,24 @@ class AudioDownloadManager(
         if (!forceManual && !isAutoDownloadEnabledForPlaylist(playlist)) {
             return PlaylistDownloadTriggerResult(skippedDisabled = true)
         }
+        if (!forceManual && hasLocalScanIssues) {
+            AppLogger.w(
+                TAG,
+                "Skip autoDownloadPlaylist('${playlist.name}'): local folder scan reported match/read issues"
+            )
+            return PlaylistDownloadTriggerResult(skippedScanIssues = true)
+        }
         if (!forceManual && sessionManager.isAutoDownloadWifiOnlyEnabled() && !isWifiConnected()) {
             return PlaylistDownloadTriggerResult(skippedNotWifi = true)
         }
 
         val downloadQuality = sessionManager.getEffectiveDownloadQualityLevel()
+        val downloadedRecordById = _downloadedTracks.value.associateBy { it.songId }
+        val unmatchedByFolder = linkedMapOf<String, LinkedHashSet<String>>()
         var enqueued = 0
         var skippedDownloaded = 0
         var skippedInProgress = 0
+        var skippedMismatch = 0
 
         for (dto in playlist.songs) {
             val media = dto.toPlayableMedia()
@@ -389,25 +419,34 @@ class AudioDownloadManager(
                 is PlayableMedia.LocalNcm -> {
                     val cloudId = dto.cloudSongId?.takeIf { it > 0L }?.toString()
                         ?: media.id.toLongOrNull()?.takeIf { it > 0L }?.toString()
-                    if (cloudId != null && !isDownloaded(cloudId) && playlistManager.findLocalMatchRaw(
-                            PlayableMedia.Online(
-                                id = cloudId,
-                                title = media.title,
-                                artist = media.artist,
-                                album = media.album,
-                                coverUrl = media.coverUrl,
-                                durationMs = media.durationMs
-                            )
-                        ) == null
-                    ) {
+                    val candidateOnline = cloudId?.let {
                         PlayableMedia.Online(
-                            id = cloudId,
+                            id = it,
                             title = media.title,
                             artist = media.artist,
                             album = media.album,
                             coverUrl = media.coverUrl,
                             durationMs = media.durationMs
                         )
+                    }
+                    if (candidateOnline != null && !isDownloaded(candidateOnline.id) &&
+                        playlistManager.findLocalMatchRaw(candidateOnline) == null
+                    ) {
+                        if (!forceManual) {
+                            // 先前已匹配为本地文件的歌曲本次未能匹配时，禁止主动重新下载，交由弹窗提示用户
+                            skippedMismatch += 1
+                            val (folderName, fileName) = LocalFolderManager.extractFolderAndFileName(
+                                media.uri,
+                                fallbackFileName = if (media.artist.isNotBlank() && !media.artist.equals("Unknown", ignoreCase = true)) {
+                                    "${media.artist} - ${media.title}"
+                                } else {
+                                    media.title
+                                }
+                            )
+                            unmatchedByFolder.getOrPut(folderName) { linkedSetOf() }.add(fileName)
+                            continue
+                        }
+                        candidateOnline
                     } else {
                         skippedDownloaded += 1
                         continue
@@ -419,34 +458,102 @@ class AudioDownloadManager(
                 skippedDownloaded += 1
                 continue
             }
+            if (!forceManual && online.id in blockedSongIds) {
+                skippedMismatch += 1
+                continue
+            }
+            if (!forceManual) {
+                val previousDownloadRecord = downloadedRecordById[online.id]
+                if (previousDownloadRecord != null && !recordExists(previousDownloadRecord)) {
+                    // 先前已下载过但当前目标路径文件匹配/读取失败时，禁止主动重新下载，交由弹窗提示用户
+                    skippedMismatch += 1
+                    val (folderName, fileName) = LocalFolderManager.extractFolderAndFileName(
+                        previousDownloadRecord.filePath.ifBlank { previousDownloadRecord.uri },
+                        fallbackFileName = "${previousDownloadRecord.artist} - ${previousDownloadRecord.title}"
+                    )
+                    unmatchedByFolder.getOrPut(folderName) { linkedSetOf() }.add(fileName)
+                    continue
+                }
+            }
             if (isDownloading(online.id)) {
                 skippedInProgress += 1
                 continue
             }
-            if (enqueueDownload(online, downloadQuality)) {
+            if (enqueueDownload(online, downloadQuality, isAutoDownload = !forceManual)) {
                 enqueued += 1
             }
         }
 
+        val unmatchedIssues = unmatchedByFolder.entries.map { (folderName, files) ->
+            LocalScanFolderIssue(
+                folderUri = folderName,
+                folderDisplayName = folderName,
+                failedFileNames = files.toList()
+            )
+        }
+
         AppLogger.i(
             TAG,
-            "autoDownloadPlaylist('${playlist.name}', forceManual=$forceManual): enqueued=$enqueued, skippedDownloaded=$skippedDownloaded, skippedInProgress=$skippedInProgress"
+            "autoDownloadPlaylist('${playlist.name}', forceManual=$forceManual): enqueued=$enqueued, skippedDownloaded=$skippedDownloaded, skippedInProgress=$skippedInProgress, skippedMismatch=$skippedMismatch"
         )
         return PlaylistDownloadTriggerResult(
             enqueuedCount = enqueued,
             skippedDownloaded = skippedDownloaded,
-            skippedInProgress = skippedInProgress
+            skippedInProgress = skippedInProgress,
+            skippedMismatchCount = skippedMismatch,
+            unmatchedLocalIssues = unmatchedIssues
         )
     }
 
-    fun triggerAutoDownloadForEligiblePlaylists(): Int {
+    fun triggerAutoDownloadForEligiblePlaylists(
+        blockedSongIds: Set<String> = emptySet(),
+        hasLocalScanIssues: Boolean = false
+    ): Int {
+        return triggerAutoDownloadForEligiblePlaylistsDetailed(
+            blockedSongIds = blockedSongIds,
+            hasLocalScanIssues = hasLocalScanIssues
+        ).enqueuedCount
+    }
+
+    fun triggerAutoDownloadForEligiblePlaylistsDetailed(
+        blockedSongIds: Set<String> = emptySet(),
+        hasLocalScanIssues: Boolean = false
+    ): PlaylistDownloadTriggerResult {
         var totalEnqueued = 0
+        var totalSkippedDownloaded = 0
+        var totalSkippedInProgress = 0
+        var totalSkippedMismatch = 0
+        var anySkippedNotWifi = false
+        var anySkippedScanIssues = false
+        val collectedIssues = mutableListOf<LocalScanFolderIssue>()
         playlistManager.playlists.value.forEach { playlist ->
             if (isAutoDownloadEnabledForPlaylist(playlist)) {
-                totalEnqueued += autoDownloadPlaylist(playlist, forceManual = false).enqueuedCount
+                val res = autoDownloadPlaylist(
+                    playlist = playlist,
+                    forceManual = false,
+                    blockedSongIds = blockedSongIds,
+                    hasLocalScanIssues = hasLocalScanIssues
+                )
+                totalEnqueued += res.enqueuedCount
+                totalSkippedDownloaded += res.skippedDownloaded
+                totalSkippedInProgress += res.skippedInProgress
+                totalSkippedMismatch += res.skippedMismatchCount
+                if (res.skippedNotWifi) anySkippedNotWifi = true
+                if (res.skippedScanIssues) anySkippedScanIssues = true
+                if (res.unmatchedLocalIssues.isNotEmpty()) {
+                    collectedIssues.addAll(res.unmatchedLocalIssues)
+                }
             }
         }
-        return totalEnqueued
+        return PlaylistDownloadTriggerResult(
+            enqueuedCount = totalEnqueued,
+            skippedDownloaded = totalSkippedDownloaded,
+            skippedInProgress = totalSkippedInProgress,
+            skippedNotWifi = anySkippedNotWifi,
+            skippedMismatchCount = totalSkippedMismatch,
+            skippedScanIssues = anySkippedScanIssues,
+            unmatchedLocalIssues = LocalFolderManager.mergeFolderIssues(collectedIssues)
+        )
     }
 
     /**
@@ -477,7 +584,7 @@ class AudioDownloadManager(
 
         val downloadQuality = sessionManager.getEffectiveDownloadQualityLevel()
         AppLogger.i(TAG, "Auto-downloading favorited song '${online.title}' (id=${online.id}) with quality=${downloadQuality.value}")
-        enqueueDownload(online, downloadQuality, onComplete)
+        enqueueDownload(online, downloadQuality, onComplete, isAutoDownload = true)
         return AutoDownloadTriggerResult.STARTED
     }
 
@@ -486,8 +593,13 @@ class AudioDownloadManager(
      */
     suspend fun downloadSongBlocking(
         song: PlayableMedia.Online,
-        targetQuality: QualityLevel
+        targetQuality: QualityLevel,
+        isAutoDownload: Boolean = false
     ): Result<DownloadedTrackRecord> = withContext(Dispatchers.IO) {
+        if (isAutoDownload && sessionManager.isAutoDownloadWifiOnlyEnabled() && !isWifiConnected()) {
+            removeTask(song.id)
+            return@withContext Result.failure(IOException("当前非 Wi-Fi，已暂停自动下载"))
+        }
         updateTask(
             DownloadTaskState(
                 songId = song.id,

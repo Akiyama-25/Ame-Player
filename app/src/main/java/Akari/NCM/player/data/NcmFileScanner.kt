@@ -5,19 +5,35 @@ import Akari.NCM.player.core.AudioFormat
 import android.content.ContentResolver
 import android.net.Uri
 
+data class ScanUriResult(
+    val media: PlayableMedia?,
+    val metadataReadFailed: Boolean = false
+)
+
 object NcmFileScanner {
+
+    fun isValidNcmSongId(id: String, uri: String): Boolean {
+        val numericId = id.toLongOrNull() ?: return false
+        return numericId > 0L && id != uri.hashCode().toString()
+    }
 
     fun scanUri(
         uri: Uri,
         displayName: String,
         contentResolver: ContentResolver? = null
-    ): PlayableMedia? {
+    ): PlayableMedia? = scanUriWithStatus(uri, displayName, contentResolver).media
+
+    fun scanUriWithStatus(
+        uri: Uri,
+        displayName: String,
+        contentResolver: ContentResolver? = null
+    ): ScanUriResult {
         val ext = displayName.substringAfterLast('.', "").lowercase()
         val isNcm = ext == "ncm"
         val format = when (ext) {
             "flac" -> AudioFormat.FLAC
             "mp3", "wav", "ogg", "opus", "aac", "m4a", "ncm" -> AudioFormat.MP3
-            else -> return null
+            else -> return ScanUriResult(media = null, metadataReadFailed = false)
         }
 
         val rawBaseName = displayName.substringBeforeLast('.').ifBlank { displayName }
@@ -26,34 +42,40 @@ object NcmFileScanner {
             if (contentResolver != null) {
                 val embedded = AudioMetadataEmbedder.readEmbeddedNcmMetadata(contentResolver, uri)
                 if (embedded != null && embedded.songId > 0L) {
-                    return PlayableMedia.LocalNcm(
-                        id = embedded.songId.toString(),
-                        title = embedded.title.ifBlank { rawBaseName },
-                        artist = embedded.artistDisplay,
-                        album = embedded.album,
-                        coverUrl = embedded.coverUrl,
-                        durationMs = embedded.durationMs,
-                        uri = uri.toString(),
-                        format = format,
-                        isNcm = false,
-                        albumId = embedded.albumId,
-                        artistsList = embedded.artists,
-                        hasEmbeddedNcmMetadata = true
+                    return ScanUriResult(
+                        media = PlayableMedia.LocalNcm(
+                            id = embedded.songId.toString(),
+                            title = embedded.title.ifBlank { rawBaseName },
+                            artist = embedded.artistDisplay,
+                            album = embedded.album,
+                            coverUrl = embedded.coverUrl,
+                            durationMs = embedded.durationMs,
+                            uri = uri.toString(),
+                            format = format,
+                            isNcm = false,
+                            albumId = embedded.albumId,
+                            artistsList = embedded.artists,
+                            hasEmbeddedNcmMetadata = true
+                        ),
+                        metadataReadFailed = false
                     )
                 }
             }
             // 读取未嵌入网易云元数据的非NCM文件时不做处理，将原始文件名称显示在APP上，不区分艺术家与歌名
-            return PlayableMedia.LocalNcm(
-                id = uri.toString().hashCode().toString(),
-                title = rawBaseName,
-                artist = "",
-                album = "",
-                coverUrl = null,
-                durationMs = 0L,
-                uri = uri.toString(),
-                format = format,
-                isNcm = false,
-                hasEmbeddedNcmMetadata = false
+            return ScanUriResult(
+                media = PlayableMedia.LocalNcm(
+                    id = uri.toString().hashCode().toString(),
+                    title = rawBaseName,
+                    artist = "",
+                    album = "",
+                    coverUrl = null,
+                    durationMs = 0L,
+                    uri = uri.toString(),
+                    format = format,
+                    isNcm = false,
+                    hasEmbeddedNcmMetadata = false
+                ),
+                metadataReadFailed = false
             )
         }
 
@@ -65,6 +87,7 @@ object NcmFileScanner {
         var album = ""
         var durationMs = 0L
         var resolvedFormat = format
+        var metadataReadFailed = false
 
         if (contentResolver != null) {
             try {
@@ -90,20 +113,27 @@ object NcmFileScanner {
                     if (meta.musicName.isNotBlank() && meta.musicName != "Unknown") {
                         title = meta.musicName
                     }
+                } else {
+                    metadataReadFailed = true
                 }
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+                metadataReadFailed = true
+            }
         }
 
-        return PlayableMedia.LocalNcm(
-            id = musicIdStr ?: uri.toString().hashCode().toString(),
-            title = title,
-            artist = artist,
-            album = album,
-            coverUrl = coverUrl,
-            durationMs = durationMs,
-            uri = uri.toString(),
-            format = resolvedFormat,
-            isNcm = true
+        return ScanUriResult(
+            media = PlayableMedia.LocalNcm(
+                id = musicIdStr ?: uri.toString().hashCode().toString(),
+                title = title,
+                artist = artist,
+                album = album,
+                coverUrl = coverUrl,
+                durationMs = durationMs,
+                uri = uri.toString(),
+                format = resolvedFormat,
+                isNcm = true
+            ),
+            metadataReadFailed = metadataReadFailed
         )
     }
 }

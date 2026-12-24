@@ -28,7 +28,7 @@ android {
         minSdk = 26
         targetSdk = 37
         versionCode = 9
-        versionName = "release-0.9"
+        versionName = "release-0.9.1"
 
         fun escapeBuildConfigString(value: String): String =
             value.replace("\\", "\\\\").replace("\"", "\\\"")
