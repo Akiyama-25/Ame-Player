@@ -249,8 +249,8 @@ class AudioDownloadManager(
     fun enqueueDownload(
         song: PlayableMedia.Online,
         targetQuality: QualityLevel,
-        onComplete: ((Result<DownloadedTrackRecord>) -> Unit)? = null,
-        isAutoDownload: Boolean = false
+        isAutoDownload: Boolean = false,
+        onComplete: ((Result<DownloadedTrackRecord>) -> Unit)? = null
     ): Boolean {
         if (isDownloading(song.id)) {
             return false
@@ -584,7 +584,7 @@ class AudioDownloadManager(
 
         val downloadQuality = sessionManager.getEffectiveDownloadQualityLevel()
         AppLogger.i(TAG, "Auto-downloading favorited song '${online.title}' (id=${online.id}) with quality=${downloadQuality.value}")
-        enqueueDownload(online, downloadQuality, onComplete, isAutoDownload = true)
+        enqueueDownload(online, downloadQuality, isAutoDownload = true, onComplete = onComplete)
         return AutoDownloadTriggerResult.STARTED
     }
 
