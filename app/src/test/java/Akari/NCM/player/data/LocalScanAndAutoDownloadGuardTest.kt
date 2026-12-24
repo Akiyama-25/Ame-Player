@@ -4,6 +4,7 @@ import Akari.NCM.player.api.NcmApi
 import Akari.NCM.player.core.AppLogger
 import Akari.NCM.player.core.AudioFormat
 import Akari.NCM.player.core.PlayableMedia
+import Akari.NCM.player.core.QualityLevel
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
@@ -46,6 +47,7 @@ class LocalScanAndAutoDownloadGuardTest {
             id = fakeUri.hashCode().toString(),
             title = "Roselia - FIRE BIRD",
             artist = "Unknown",
+            album = "Unknown",
             uri = fakeUri,
             format = AudioFormat.MP3,
             isNcm = true
@@ -109,6 +111,7 @@ class LocalScanAndAutoDownloadGuardTest {
             id = "1379837426",
             title = "FIRE BIRD",
             artist = "Roselia",
+            album = "FIRE BIRD",
             uri = "content://com.android.externalstorage.documents/tree/primary%3ADownload%2Fnetease%2Fcloudmusic%2FMusic/document/primary%3ADownload%2Fnetease%2Fcloudmusic%2FMusic%2FRoselia%20-%20FIRE%20BIRD.ncm",
             format = AudioFormat.FLAC,
             isNcm = true
@@ -160,7 +163,8 @@ class LocalScanAndAutoDownloadGuardTest {
         val online = PlayableMedia.Online(
             id = "999999",
             title = "Wifi Test Song",
-            artist = "Test Artist"
+            artist = "Test Artist",
+            album = "Test Album"
         )
         val result = manager.downloadSongBlocking(
             song = online,
