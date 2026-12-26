@@ -543,5 +543,17 @@ class EbuR128CalculatorTest {
             isBypassedForUsbExclusive = true
         )
         assertTrue(usbBypassed.statusSummary.contains("USB 独占源码旁路"))
+
+        val usbBypassedWithOffset = LoudnessNormalizationState(
+            isEnabled = true,
+            sourceLoudnessLufs = -7.3f,
+            appliedGainDb = -6.7f,
+            source = LoudnessSource.NETEASE_ONLINE,
+            isBypassedForUsbExclusive = true
+        )
+        assertTrue(usbBypassedWithOffset.statusSummary.contains("USB 独占源码旁路"))
+        assertTrue(usbBypassedWithOffset.statusSummary.contains("-7.3 LUFS"))
+        assertTrue(usbBypassedWithOffset.statusSummary.contains("-6.7 dB"))
+        assertEquals("-7.3 LUFS -> 增益: -6.7 dB", usbBypassedWithOffset.gainOffsetSummary)
     }
 }

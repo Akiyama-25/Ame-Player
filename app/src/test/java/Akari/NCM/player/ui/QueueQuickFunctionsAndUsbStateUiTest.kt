@@ -380,6 +380,14 @@ class QueueQuickFunctionsAndUsbStateUiTest {
         composeTestRule.onNodeWithTag("quick_submenu_usb_exclusive", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("switch_usb_exclusive", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithTag("quick_usb_pre_attenuation", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        assertEquals(
+            "USB independent volume attenuation should be collapsed by default when opening USB options",
+            0,
+            composeTestRule.onAllNodesWithTag("switch_usb_pre_attenuation", useUnmergedTree = true).fetchSemanticsNodes().size
+        )
+        composeTestRule.onNodeWithTag("quick_usb_pre_attenuation_header", useUnmergedTree = true).performScrollTo().performClick()
+        composeTestRule.mainClock.advanceTimeBy(300)
+        composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("switch_usb_pre_attenuation", useUnmergedTree = true).performScrollTo().performClick()
         composeTestRule.mainClock.advanceTimeBy(300)
         composeTestRule.waitForIdle()

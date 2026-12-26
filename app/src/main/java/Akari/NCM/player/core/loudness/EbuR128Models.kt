@@ -74,11 +74,36 @@ data class LoudnessNormalizationState(
     val isNegativeGainOnly: Boolean = false,
     val isBypassedForUsbExclusive: Boolean = false
 ) {
+    val gainOffsetSummary: String?
+        get() = when {
+            sourceLoudnessLufs != null -> {
+                val gainSign = if (appliedGainDb >= 0) "+" else ""
+                val peakTag = if (isPeakLimited) " · 防过载压制" else ""
+                val negOnlyTag = if (isNegativeGainOnly && appliedGainDb >= -0.05f) " · 仅降不升" else ""
+                val stageTag = when (source) {
+                    LoudnessSource.FAST_PREVIEW_SCAN,
+                    LoudnessSource.INTRO_PREVIEW_SCAN -> " · 初判"
+                    LoudnessSource.REALTIME_AGC -> " · 实时兜底"
+                    LoudnessSource.SPARSE_RANGE_SCAN -> " · 11×3s"
+                    LoudnessSource.QUEUE_AVERAGE -> " · 队列均值"
+                    else -> ""
+                }
+                String.format("%.1f LUFS -> 增益: %s%.1f dB%s%s%s", sourceLoudnessLufs, gainSign, appliedGainDb, peakTag, negOnlyTag, stageTag)
+            }
+            upcomingAverageLufs != null -> String.format("队列均值预热 (%.1f LUFS)", upcomingAverageLufs)
+            else -> null
+        }
+
     val statusSummary: String
         get() = if (!isEnabled) {
             "未启用"
         } else if (isBypassedForUsbExclusive) {
-            "USB 独占源码旁路 (Bit-Perfect)"
+            val offset = gainOffsetSummary
+            if (offset != null) {
+                "USB 独占源码旁路 (Bit-Perfect) · $offset"
+            } else {
+                "USB 独占源码旁路 (Bit-Perfect)"
+            }
         } else if (isInterTrackWaiting) {
             if (sourceLoudnessLufs != null) {
                 String.format("曲间等候 (1s) · 已就绪 %.1f LUFS", sourceLoudnessLufs)
@@ -95,17 +120,6 @@ data class LoudnessNormalizationState(
                 "标准电平 (0.0 dB)"
             }
         } else {
-            val gainSign = if (appliedGainDb >= 0) "+" else ""
-            val peakTag = if (isPeakLimited) " · 防过载压制" else ""
-            val negOnlyTag = if (isNegativeGainOnly && appliedGainDb >= -0.05f) " · 仅降不升" else ""
-            val stageTag = when (source) {
-                LoudnessSource.FAST_PREVIEW_SCAN,
-                LoudnessSource.INTRO_PREVIEW_SCAN -> " · 初判"
-                LoudnessSource.REALTIME_AGC -> " · 实时兜底"
-                LoudnessSource.SPARSE_RANGE_SCAN -> " · 11×3s"
-                LoudnessSource.QUEUE_AVERAGE -> " · 队列均值"
-                else -> ""
-            }
-            String.format("%.1f LUFS -> 增益: %s%.1f dB%s%s%s", sourceLoudnessLufs, gainSign, appliedGainDb, peakTag, negOnlyTag, stageTag)
+            gainOffsetSummary ?: "标准电平 (0.0 dB)"
         }
 }

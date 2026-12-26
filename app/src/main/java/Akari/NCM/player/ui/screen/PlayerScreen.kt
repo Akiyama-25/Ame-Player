@@ -17,6 +17,7 @@ import Akari.NCM.player.core.VipTier
 import Akari.NCM.player.core.extractArtistCandidates
 import Akari.NCM.player.data.AudioDownloadManager
 import Akari.NCM.player.data.AutoDownloadTriggerResult
+import Akari.NCM.player.data.CoverImageHelper
 import Akari.NCM.player.data.DownloadStatus
 import Akari.NCM.player.data.DownloadTaskState
 import Akari.NCM.player.data.LyricResult
@@ -65,6 +66,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.gestures.scrollBy
@@ -102,6 +105,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -127,6 +131,7 @@ import androidx.core.view.WindowCompat
 import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
+import coil.size.Precision
 import coil.size.Size
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -218,6 +223,18 @@ fun PlayerScreen(
     var showPlayQueuePage by remember { mutableStateOf(false) }
     var showQuickFunctionsPage by remember { mutableStateOf(false) }
     var showPlaybackQualityDialog by remember { mutableStateOf(false) }
+    var showFullScreenCover by remember { mutableStateOf(false) }
+
+    LaunchedEffect(activeTrack?.id, coverUrl) {
+        if (coverUrl.isNullOrBlank()) {
+            showFullScreenCover = false
+        }
+    }
+    LaunchedEffect(showPlayQueuePage, showQuickFunctionsPage) {
+        if (showPlayQueuePage || showQuickFunctionsPage) {
+            showFullScreenCover = false
+        }
+    }
 
     val isUsbExclusiveMode by playerState.isUsbExclusiveMode.collectAsState()
     val connectedUsbDeviceName by playerState.connectedUsbDeviceName.collectAsState()
@@ -381,7 +398,7 @@ fun PlayerScreen(
                 audioDownloadManager = effectiveDownloadManager,
                 palette = palette,
                 blurCoverBg = blurCoverBg,
-                isQueueOpen = showPlayQueuePage || showQuickFunctionsPage,
+                isQueueOpen = showPlayQueuePage || showQuickFunctionsPage || showFullScreenCover,
                 matchedQualityBadge = matchedQualityBadge,
                 canControlQuality = qualityControlTargetSong != null,
                 onQualityBadgeClick = {
@@ -392,6 +409,11 @@ fun PlayerScreen(
                 onBackClick = onBackClick,
                 onOpenQueueClick = { showPlayQueuePage = true },
                 onOpenQuickFunctionsClick = { showQuickFunctionsPage = true },
+                onLongPressCover = {
+                    if (!showPlayQueuePage && !showQuickFunctionsPage && !coverUrl.isNullOrBlank()) {
+                        showFullScreenCover = true
+                    }
+                },
                 onNavigateToArtist = onNavigateToArtist,
                 onNavigateToAlbum = onNavigateToAlbum
             )
@@ -437,9 +459,11 @@ fun PlayerScreen(
                 contentColor = palette.primaryTextColor
             ) {
                 Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = configuration.screenHeightDp.dp * 0.85f)
+                        .verticalScroll(rememberScrollState())
                         .padding(horizontal = 20.dp)
                         .padding(bottom = 20.dp)
                 ) {
@@ -448,42 +472,37 @@ fun PlayerScreen(
                         fontSize = 18.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = palette.primaryTextColor,
-                        modifier = Modifier.padding(bottom = 12.dp)
+                        modifier = Modifier.padding(bottom = 2.dp)
                     )
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.verticalScroll(rememberScrollState())
-                    ) {
-                        QuickFunctionsCards(
-                            displayedTrack = activeTrack,
-                            audioFormatInfo = audioFormatInfo,
-                            matchedQualityBadge = matchedQualityBadge,
-                            playlistSourceType = playlistSourceType,
-                            isUsbExclusive = isUsbExclusiveMode,
-                            usbDeviceName = connectedUsbDeviceName,
-                            uacVersion = usbUacVersion,
-                            usbDeviceDetails = usbDeviceDetails,
-                            loudnessState = loudnessState,
-                            blurCoverBg = blurCoverBg,
-                            playlistManager = effectivePlaylistManager,
-                            ncmApi = ncmApi,
-                            audioDownloadManager = effectiveDownloadManager,
-                            palette = palette,
-                            onRequestDownload = requestDownload,
-                            onToggleUsbExclusive = { enabled ->
-                                playerController.setUsbExclusiveMode(enabled)
-                            },
-                            onRequestUsbPermission = {
-                                playerController.requestUsbPermission()
-                            },
-                            onToggleLoudness = {
-                                playerController.setVolumeNormalizationEnabled(!loudnessState.isEnabled)
-                            },
-                            onToggleBlurCoverBg = {
-                                ThemePrefs.playerBlurCoverBackground = !blurCoverBg
-                            }
-                        )
-                    }
+                    QuickFunctionsCards(
+                        displayedTrack = activeTrack,
+                        audioFormatInfo = audioFormatInfo,
+                        matchedQualityBadge = matchedQualityBadge,
+                        playlistSourceType = playlistSourceType,
+                        isUsbExclusive = isUsbExclusiveMode,
+                        usbDeviceName = connectedUsbDeviceName,
+                        uacVersion = usbUacVersion,
+                        usbDeviceDetails = usbDeviceDetails,
+                        loudnessState = loudnessState,
+                        blurCoverBg = blurCoverBg,
+                        playlistManager = effectivePlaylistManager,
+                        ncmApi = ncmApi,
+                        audioDownloadManager = effectiveDownloadManager,
+                        palette = palette,
+                        onRequestDownload = requestDownload,
+                        onToggleUsbExclusive = { enabled ->
+                            playerController.setUsbExclusiveMode(enabled)
+                        },
+                        onRequestUsbPermission = {
+                            playerController.requestUsbPermission()
+                        },
+                        onToggleLoudness = {
+                            playerController.setVolumeNormalizationEnabled(!loudnessState.isEnabled)
+                        },
+                        onToggleBlurCoverBg = {
+                            ThemePrefs.playerBlurCoverBackground = !blurCoverBg
+                        }
+                    )
                 }
             }
         }
@@ -651,6 +670,16 @@ fun PlayerScreen(
                 onDismiss = { showPlaybackQualityDialog = false }
             )
         }
+
+        // ── 5. 全屏封面大图预览与保存 ───────────────────────────
+        FullScreenCoverOverlay(
+            visible = showFullScreenCover && !showPlayQueuePage && !showQuickFunctionsPage,
+            coverUrl = coverUrl,
+            trackTitle = activeTrack?.title,
+            trackArtist = activeTrack?.artist,
+            palette = palette,
+            onDismiss = { showFullScreenCover = false }
+        )
     }
 }
 
@@ -673,6 +702,7 @@ private fun PlayerMainContentView(
     onBackClick: () -> Unit,
     onOpenQueueClick: () -> Unit,
     onOpenQuickFunctionsClick: () -> Unit,
+    onLongPressCover: () -> Unit = {},
     onNavigateToArtist: ((NcmArtistBrief) -> Unit)? = null,
     onNavigateToAlbum: ((albumId: Long, albumName: String, artistName: String, coverUrl: String?) -> Unit)? = null
 ) {
@@ -1235,6 +1265,36 @@ private fun PlayerMainContentView(
             }
         }
 
+        val CollapsibleControlsAndToolbarBlock: @Composable (androidx.compose.ui.unit.Dp) -> Unit = { topSpacing ->
+            AnimatedVisibility(
+                visible = !isLyricCopyMode,
+                enter = slideInVertically(
+                    initialOffsetY = { it / 2 },
+                    animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+                ) + expandVertically(
+                    expandFrom = Alignment.Top,
+                    animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+                ) + fadeIn(animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)),
+                exit = slideOutVertically(
+                    targetOffsetY = { it / 2 },
+                    animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
+                ) + shrinkVertically(
+                    shrinkTowards = Alignment.Top,
+                    animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
+                ) + fadeOut(animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("player_controls_and_toolbar")
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Spacer(Modifier.height(topSpacing))
+                    ControlsBlock()
+                    Spacer(Modifier.height(8.dp))
+                    ToolbarBlock()
+                }
+            }
+        }
+
         Box(modifier = Modifier.fillMaxSize().systemBarsPadding()) {
             val containerWidth = this@BoxWithConstraints.maxWidth
             val containerHeight = this@BoxWithConstraints.maxHeight
@@ -1269,6 +1329,22 @@ private fun PlayerMainContentView(
                                     modifier = Modifier
                                         .size(maxCoverSize)
                                         .clip(RoundedCornerShape(24.dp))
+                                        .then(
+                                            if (!isQueueOpen && !coverUrl.isNullOrBlank()) {
+                                                Modifier.combinedClickable(
+                                                    interactionSource = remember { MutableInteractionSource() },
+                                                    indication = null,
+                                                    onClick = {},
+                                                    onLongClick = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        onLongPressCover()
+                                                    }
+                                                )
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                        .testTag("player_album_cover")
                                 ) {
                                     if (coverUrl != null) {
                                         AsyncImage(
@@ -1441,6 +1517,22 @@ private fun PlayerMainContentView(
                                     modifier = Modifier
                                         .size(maxCoverSize)
                                         .clip(RoundedCornerShape(24.dp))
+                                        .then(
+                                            if (!isQueueOpen && !coverUrl.isNullOrBlank()) {
+                                                Modifier.combinedClickable(
+                                                    interactionSource = remember { MutableInteractionSource() },
+                                                    indication = null,
+                                                    onClick = {},
+                                                    onLongClick = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        onLongPressCover()
+                                                    }
+                                                )
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                        .testTag("player_album_cover")
                                 ) {
                                     if (coverUrl != null) {
                                         AsyncImage(
@@ -1475,10 +1567,7 @@ private fun PlayerMainContentView(
                                     TitleAndArtistBlock(Modifier.fillMaxWidth(0.92f))
                                     Spacer(Modifier.height(14.dp))
                                     ProgressBarBlock()
-                                    Spacer(Modifier.height(8.dp))
-                                    ControlsBlock()
-                                    Spacer(Modifier.height(8.dp))
-                                    ToolbarBlock()
+                                    CollapsibleControlsAndToolbarBlock(8.dp)
                                 }
                             }
                         }
@@ -1772,15 +1861,20 @@ private fun PlayerMainContentView(
 
                     Spacer(Modifier.height(14.dp))
                     ProgressBarBlock()
-                    Spacer(Modifier.height(10.dp))
-                    ControlsBlock()
-                    Spacer(Modifier.height(8.dp))
-                    ToolbarBlock()
+                    CollapsibleControlsAndToolbarBlock(10.dp)
+                    val lyricCopyBottomSpacer by animateDpAsState(
+                        targetValue = if (isLyricCopyMode) 8.dp else 0.dp,
+                        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                        label = "LyricCopyBottomSpacer"
+                    )
+                    if (lyricCopyBottomSpacer > 0.dp) {
+                        Spacer(Modifier.height(lyricCopyBottomSpacer))
+                    }
                 }
             }
         }
 
-        // ── 封面覆层 (仅在 Portrait 模式下显示：移除未展开时点击封面展开歌词的触发范围，仅在展开歌词后允许点击顶部小封面收起) ──
+        // ── 封面覆层 (仅在 Portrait 模式下显示：歌单与歌词均未展开时长按封面可全屏查看原图并保存，展开歌词后允许点击顶部小封面收起) ──
         if (!isLandscape && largeCoverSizePx > 0f && miniCoverTopLeft != Offset.Zero) {
             Box(
                 modifier = Modifier
@@ -1791,15 +1885,23 @@ private fun PlayerMainContentView(
                     .clip(RoundedCornerShape(cornerDp))
                     .background(palette.secondaryButtonContainer)
                     .then(
-                        if (p >= 0.5f) {
-                            Modifier.clickable(
+                        when {
+                            p >= 0.5f -> Modifier.clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null
                             ) {
                                 goToCover()
                             }
-                        } else {
-                            Modifier
+                            !isQueueOpen && !coverUrl.isNullOrBlank() -> Modifier.combinedClickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {},
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onLongPressCover()
+                                }
+                            )
+                            else -> Modifier
                         }
                     )
                     .testTag("player_album_cover")
@@ -1818,6 +1920,324 @@ private fun PlayerMainContentView(
                             contentDescription = null,
                             tint = palette.onSecondaryButton,
                             modifier = Modifier.size(with(density) { (coverW * 0.45f).toDp() })
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FullScreenCoverOverlay(
+    visible: Boolean,
+    coverUrl: String?,
+    trackTitle: String?,
+    trackArtist: String?,
+    palette: PlayerExpressivePalette,
+    onDismiss: () -> Unit
+) {
+    AnimatedVisibility(
+        visible = visible && !coverUrl.isNullOrBlank(),
+        enter = fadeIn(tween(220)) + scaleIn(
+            initialScale = 0.94f,
+            animationSpec = tween(220, easing = FastOutSlowInEasing)
+        ),
+        exit = fadeOut(tween(180)) + scaleOut(
+            targetScale = 0.94f,
+            animationSpec = tween(180, easing = FastOutSlowInEasing)
+        )
+    ) {
+        val rawUrl = coverUrl ?: return@AnimatedVisibility
+        val context = LocalContext.current
+        val scope = rememberCoroutineScope()
+        val view = LocalView.current
+        val systemBarController = LocalSystemBarAppearanceController.current
+
+        if (!view.isInEditMode) {
+            if (systemBarController != null) {
+                DisposableEffect(systemBarController) {
+                    systemBarController.setOverride(
+                        key = "player_fullscreen_cover",
+                        isLightStatusBars = false,
+                        isLightNavigationBars = false
+                    )
+                    onDispose {
+                        systemBarController.clearOverride("player_fullscreen_cover")
+                    }
+                }
+            } else {
+                SideEffect {
+                    val window = (view.context as? Activity)?.window ?: return@SideEffect
+                    val insetsController = WindowCompat.getInsetsController(window, view)
+                    insetsController.isAppearanceLightStatusBars = false
+                    insetsController.isAppearanceLightNavigationBars = false
+                }
+            }
+        }
+
+        BackHandler(enabled = true) {
+            onDismiss()
+        }
+
+        val maxResCoverUrl = remember(rawUrl) {
+            CoverImageHelper.resolveMaxResolutionCoverUrl(rawUrl) ?: rawUrl
+        }
+        var isHighResLoading by remember(maxResCoverUrl) { mutableStateOf(true) }
+        var loadedDimensions by remember(maxResCoverUrl) { mutableStateOf<Pair<Int, Int>?>(null) }
+        var isSaving by remember { mutableStateOf(false) }
+        var zoomScale by remember(maxResCoverUrl) { mutableFloatStateOf(1f) }
+        var panOffset by remember(maxResCoverUrl) { mutableStateOf(Offset.Zero) }
+
+        val maxResRequest = remember(context, maxResCoverUrl) {
+            ImageRequest.Builder(context)
+                .data(maxResCoverUrl)
+                .size(Size(4096, 4096))
+                .precision(Precision.INEXACT)
+                .crossfade(true)
+                .build()
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.95f))
+                .pointerInput(maxResCoverUrl) {
+                    detectTapGestures(
+                        onTap = {
+                            if (zoomScale <= 1.05f) {
+                                onDismiss()
+                            } else {
+                                zoomScale = 1f
+                                panOffset = Offset.Zero
+                            }
+                        },
+                        onDoubleTap = {
+                            if (zoomScale > 1.05f) {
+                                zoomScale = 1f
+                                panOffset = Offset.Zero
+                            } else {
+                                zoomScale = 2.2f
+                            }
+                        }
+                    )
+                }
+                .pointerInput(maxResCoverUrl) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        val nextScale = (zoomScale * zoom).coerceIn(1f, 4f)
+                        zoomScale = nextScale
+                        panOffset = if (nextScale > 1.01f) {
+                            Offset(panOffset.x + pan.x, panOffset.y + pan.y)
+                        } else {
+                            Offset.Zero
+                        }
+                    }
+                }
+                .testTag("fullscreen_cover_overlay")
+        ) {
+            // ── 中央全屏封面原图（先显示已缓存封面避免黑屏闪烁，加载完成后切换为最大分辨率原图）──
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = zoomScale
+                        scaleY = zoomScale
+                        translationX = panOffset.x
+                        translationY = panOffset.y
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                if (isHighResLoading && rawUrl != maxResCoverUrl) {
+                    AsyncImage(
+                        model = rawUrl,
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Fit
+                    )
+                }
+                AsyncImage(
+                    model = maxResRequest,
+                    contentDescription = trackTitle?.let { "$it 专辑封面" } ?: "专辑封面",
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("fullscreen_cover_image"),
+                    contentScale = ContentScale.Fit,
+                    onSuccess = { state ->
+                        isHighResLoading = false
+                        val d = state.result.drawable
+                        if (d.intrinsicWidth > 0 && d.intrinsicHeight > 0) {
+                            loadedDimensions = d.intrinsicWidth to d.intrinsicHeight
+                        }
+                    },
+                    onError = {
+                        isHighResLoading = false
+                    }
+                )
+            }
+
+            // ── 顶部信息与关闭栏 ──
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent)
+                        )
+                    )
+                    .statusBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    if (!trackTitle.isNullOrBlank()) {
+                        Text(
+                            text = trackTitle,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    val subtitle = buildString {
+                        if (!trackArtist.isNullOrBlank()) append(trackArtist)
+                        val dim = loadedDimensions
+                        if (dim != null) {
+                            if (isNotEmpty()) append(" · ")
+                            append("${dim.first} × ${dim.second}")
+                        } else if (isHighResLoading) {
+                            if (isNotEmpty()) append(" · ")
+                            append("正在加载原图...")
+                        }
+                    }
+                    if (subtitle.isNotEmpty()) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = subtitle,
+                            fontSize = 12.sp,
+                            color = Color.White.copy(alpha = 0.78f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("fullscreen_cover_resolution_text")
+                        )
+                    }
+                }
+
+                Spacer(Modifier.width(12.dp))
+
+                Surface(
+                    onClick = onDismiss,
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.16f),
+                    modifier = Modifier
+                        .size(44.dp)
+                        .testTag("btn_close_fullscreen_cover")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "关闭封面预览",
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
+
+            // ── 底部操作栏（加载提示 + 保存原图封面按钮）──
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
+                        )
+                    )
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (isHighResLoading) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = Color.White.copy(alpha = 0.85f)
+                        )
+                        Text(
+                            text = "正在加载最高分辨率封面...",
+                            fontSize = 12.sp,
+                            color = Color.White.copy(alpha = 0.85f)
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = {
+                        if (!isSaving) {
+                            isSaving = true
+                            scope.launch {
+                                val result = CoverImageHelper.saveCoverToGallery(
+                                    context = context,
+                                    coverUrl = rawUrl,
+                                    title = trackTitle,
+                                    artist = trackArtist
+                                )
+                                isSaving = false
+                                val toastText = result.fold(
+                                    onSuccess = { info ->
+                                        if (info.width > 0 && info.height > 0) {
+                                            "已保存封面 (${info.width}×${info.height}) 至相册"
+                                        } else {
+                                            "已保存封面至相册"
+                                        }
+                                    },
+                                    onFailure = { err ->
+                                        "保存封面失败: ${err.message ?: "未知错误"}"
+                                    }
+                                )
+                                Toast.makeText(context, toastText, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(24.dp),
+                    color = palette.primaryButtonContainer,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("btn_save_fullscreen_cover")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        if (isSaving) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = palette.onPrimaryButton
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = "保存封面",
+                                tint = palette.onPrimaryButton,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (isSaving) "保存中..." else "保存封面",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.onPrimaryButton
                         )
                     }
                 }
@@ -2778,7 +3198,7 @@ private fun SaltQuickFunctionsView(
                 .statusBarsPadding()
                 .padding(horizontal = 20.dp)
         ) {
-            // ── 顶部可下拉收起区域（提示条 + 当前曲目卡片 + Header）───────────
+            // ── 顶部可下拉收起提示条（保持置顶，便于随时下拉返回播放界面）───────────
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2798,12 +3218,26 @@ private fun SaltQuickFunctionsView(
                     onDismiss = onDismiss
                 )
 
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(4.dp))
+            }
 
+            // ── 快捷功能可滚动区域（顶部歌曲卡片与「快捷功能与外观」标题随菜单一同滚动）────────
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .nestedScroll(nestedScrollConnection)
+                    .padding(top = 4.dp)
+                    .testTag("quick_functions_scroll_container")
+            ) {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = palette.cardSurfaceColor.copy(alpha = 0.90f),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("quick_functions_track_header")
                 ) {
                     Row(
                         modifier = Modifier
@@ -2861,12 +3295,11 @@ private fun SaltQuickFunctionsView(
                     }
                 }
 
-                Spacer(Modifier.height(16.dp))
-
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                        .padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 2.dp)
+                        .testTag("quick_functions_title_row"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -2884,19 +3317,6 @@ private fun SaltQuickFunctionsView(
                     )
                 }
 
-                Spacer(Modifier.height(8.dp))
-            }
-
-            // ── 快捷功能卡片列表（支持内联二级菜单展开，自由延伸进底部导航栏区域）────────
-            Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .nestedScroll(nestedScrollConnection)
-                    .padding(top = 4.dp)
-            ) {
                 QuickFunctionsCards(
                     displayedTrack = displayedTrack,
                     audioFormatInfo = audioFormatInfo,
@@ -3210,7 +3630,7 @@ private fun QuickFunctionsCards(
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("音量均衡 (EBU R128)", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = cardText)
-                    if (loudnessState.isBypassedForUsbExclusive) {
+                    if (loudnessState.isEnabled && loudnessState.isBypassedForUsbExclusive) {
                         Spacer(Modifier.width(6.dp))
                         Surface(
                             shape = RoundedCornerShape(6.dp),
@@ -3240,13 +3660,33 @@ private fun QuickFunctionsCards(
                         }
                     }
                 }
-                Text(
-                    loudnessState.statusSummary,
-                    fontSize = 12.sp,
-                    color = cardSubText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                val offsetDetail = loudnessState.gainOffsetSummary
+                if (loudnessState.isEnabled && loudnessState.isBypassedForUsbExclusive && offsetDetail != null) {
+                    Text(
+                        text = "USB 独占源码旁路 (Bit-Perfect)",
+                        fontSize = 12.sp,
+                        color = cardSubText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = offsetDetail,
+                        fontSize = 12.sp,
+                        color = cardSubText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("quick_card_loudness_offset")
+                    )
+                } else {
+                    Text(
+                        text = loudnessState.statusSummary,
+                        fontSize = 12.sp,
+                        color = cardSubText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("quick_card_loudness_offset")
+                    )
+                }
             }
         }
     }
@@ -3519,6 +3959,13 @@ private fun UsbExclusiveSubMenuContent(
             null
         }
 
+        var isAttenuationExpanded by remember { mutableStateOf(false) }
+        val attenuationChevronRotation by animateFloatAsState(
+            targetValue = if (isAttenuationExpanded) 180f else 0f,
+            animationSpec = tween(220),
+            label = "UsbAttenuationChevronRotation"
+        )
+
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = palette.secondaryButtonContainer.copy(alpha = 0.45f),
@@ -3527,150 +3974,218 @@ private fun UsbExclusiveSubMenuContent(
                 .testTag("quick_usb_pre_attenuation")
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { ThemePrefs.usbPreAttenuationEnabled = !usbPreAttenuationEnabled },
+                        .clickable { isAttenuationExpanded = !isAttenuationExpanded }
+                        .padding(12.dp)
+                        .testTag("quick_usb_pre_attenuation_header"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "USB 独立音量衰减",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = cardText
+                            )
+                            if (usbPreAttenuationEnabled) {
+                                Spacer(Modifier.width(6.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = palette.primaryButtonContainer
+                                ) {
+                                    Text(
+                                        text = "ON",
+                                        fontSize = 10.sp,
+                                        color = palette.onPrimaryButton,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                        }
                         Text(
-                            text = "USB 独立音量衰减",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = cardText
+                            text = if (usbPreAttenuationEnabled) {
+                                String.format("%.1f dB · %s", activeDb, usbAttenuationMatchMode.label)
+                            } else {
+                                "未启用"
+                            },
+                            fontSize = 12.sp,
+                            color = cardSubText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     Spacer(Modifier.width(8.dp))
-                    Switch(
-                        checked = usbPreAttenuationEnabled,
-                        onCheckedChange = { ThemePrefs.usbPreAttenuationEnabled = it },
-                        colors = playerSwitchColors(palette),
-                        modifier = Modifier.testTag("switch_usb_pre_attenuation")
+                    Icon(
+                        imageVector = Icons.Rounded.ExpandMore,
+                        contentDescription = if (isAttenuationExpanded) "收起 USB 独立音量衰减" else "展开 USB 独立音量衰减",
+                        tint = cardSubText,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .graphicsLayer { rotationZ = attenuationChevronRotation }
                     )
                 }
 
                 AnimatedVisibility(
-                    visible = usbPreAttenuationEnabled,
-                    enter = expandVertically(tween(200)) + fadeIn(tween(180)),
+                    visible = isAttenuationExpanded,
+                    enter = expandVertically(tween(220)) + fadeIn(tween(180)),
                     exit = shrinkVertically(tween(180)) + fadeOut(tween(140))
                 ) {
                     Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
+                            .testTag("quick_usb_pre_attenuation_content"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         HorizontalDivider(color = cardSubText.copy(alpha = 0.18f))
 
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                .clickable { ThemePrefs.usbPreAttenuationEnabled = !usbPreAttenuationEnabled },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            UsbAttenuationMatchMode.entries.forEach { mode ->
-                                FilterChip(
-                                    selected = usbAttenuationMatchMode == mode,
-                                    onClick = { ThemePrefs.usbAttenuationMatchMode = mode },
-                                    label = {
-                                        Text(
-                                            text = mode.label,
-                                            fontSize = 12.sp
-                                        )
-                                    },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = palette.primaryButtonContainer,
-                                        selectedLabelColor = palette.onPrimaryButton,
-                                        labelColor = cardText
-                                    )
-                                )
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (sliderTargetLabel != null) {
-                                Text(
-                                    text = sliderTargetLabel,
-                                    fontSize = 12.sp,
-                                    color = cardSubText,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(Modifier.width(8.dp))
-                            } else {
-                                Spacer(Modifier.weight(1f))
-                            }
                             Text(
-                                text = String.format("%.1f dB", activeDb),
+                                text = "启用独立音量衰减",
                                 fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = palette.playedLyricColor,
-                                modifier = Modifier.testTag("text_usb_attenuation_db")
+                                fontWeight = FontWeight.Medium,
+                                color = cardText,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Switch(
+                                checked = usbPreAttenuationEnabled,
+                                onCheckedChange = { ThemePrefs.usbPreAttenuationEnabled = it },
+                                colors = playerSwitchColors(palette),
+                                modifier = Modifier.testTag("switch_usb_pre_attenuation")
                             )
                         }
 
-                        Slider(
-                            value = activeDb,
-                            onValueChange = { raw ->
-                                val snapped = (kotlin.math.round(raw * 2f) / 2f)
-                                    .coerceIn(ThemePrefs.USB_ATTENUATION_DB_MIN, ThemePrefs.USB_ATTENUATION_DB_MAX)
-                                if (usbAttenuationMatchMode != UsbAttenuationMatchMode.GLOBAL && activeDeviceKey != null) {
-                                    ThemePrefs.setUsbDeviceAttenuationDb(activeDeviceKey, snapped)
-                                } else {
-                                    ThemePrefs.usbDefaultAttenuationDb = snapped
-                                }
-                            },
-                            valueRange = ThemePrefs.USB_ATTENUATION_DB_MIN..ThemePrefs.USB_ATTENUATION_DB_MAX,
-                            steps = 47,
-                            colors = SliderDefaults.colors(
-                                thumbColor = palette.primaryButtonContainer,
-                                activeTrackColor = palette.primaryButtonContainer,
-                                inactiveTrackColor = cardSubText.copy(alpha = 0.25f)
-                            ),
-                            modifier = Modifier.testTag("slider_usb_pre_attenuation")
-                        )
+                        AnimatedVisibility(
+                            visible = usbPreAttenuationEnabled,
+                            enter = expandVertically(tween(200)) + fadeIn(tween(180)),
+                            exit = shrinkVertically(tween(180)) + fadeOut(tween(140))
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                HorizontalDivider(color = cardSubText.copy(alpha = 0.18f))
 
-                        if (usbAttenuationMatchMode != UsbAttenuationMatchMode.GLOBAL && usbDeviceAttenuationMap.isNotEmpty()) {
-                            Text(
-                                text = "已保存的 USB 设备衰减配置",
-                                fontSize = 11.sp,
-                                color = cardSubText
-                            )
-                            usbDeviceAttenuationMap.entries.forEach { (key, db) ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(vertical = 2.dp),
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    UsbAttenuationMatchMode.entries.forEach { mode ->
+                                        FilterChip(
+                                            selected = usbAttenuationMatchMode == mode,
+                                            onClick = { ThemePrefs.usbAttenuationMatchMode = mode },
+                                            label = {
+                                                Text(
+                                                    text = mode.label,
+                                                    fontSize = 12.sp
+                                                )
+                                            },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = palette.primaryButtonContainer,
+                                                selectedLabelColor = palette.onPrimaryButton,
+                                                labelColor = cardText
+                                            )
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    if (sliderTargetLabel != null) {
+                                        Text(
+                                            text = sliderTargetLabel,
+                                            fontSize = 12.sp,
+                                            color = cardSubText,
+                                            modifier = Modifier.weight(1f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                    } else {
+                                        Spacer(Modifier.weight(1f))
+                                    }
                                     Text(
-                                        text = key,
-                                        fontSize = 12.sp,
-                                        color = cardText,
-                                        modifier = Modifier.weight(1f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        text = String.format("%.1f dB", activeDb),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.playedLyricColor,
+                                        modifier = Modifier.testTag("text_usb_attenuation_db")
                                     )
+                                }
+
+                                Slider(
+                                    value = activeDb,
+                                    onValueChange = { raw ->
+                                        val snapped = (kotlin.math.round(raw * 2f) / 2f)
+                                            .coerceIn(ThemePrefs.USB_ATTENUATION_DB_MIN, ThemePrefs.USB_ATTENUATION_DB_MAX)
+                                        if (usbAttenuationMatchMode != UsbAttenuationMatchMode.GLOBAL && activeDeviceKey != null) {
+                                            ThemePrefs.setUsbDeviceAttenuationDb(activeDeviceKey, snapped)
+                                        } else {
+                                            ThemePrefs.usbDefaultAttenuationDb = snapped
+                                        }
+                                    },
+                                    valueRange = ThemePrefs.USB_ATTENUATION_DB_MIN..ThemePrefs.USB_ATTENUATION_DB_MAX,
+                                    steps = 47,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = palette.primaryButtonContainer,
+                                        activeTrackColor = palette.primaryButtonContainer,
+                                        inactiveTrackColor = cardSubText.copy(alpha = 0.25f)
+                                    ),
+                                    modifier = Modifier.testTag("slider_usb_pre_attenuation")
+                                )
+
+                                if (usbAttenuationMatchMode != UsbAttenuationMatchMode.GLOBAL && usbDeviceAttenuationMap.isNotEmpty()) {
                                     Text(
-                                        text = String.format("%.1f dB", db),
-                                        fontSize = 12.sp,
-                                        color = palette.playedLyricColor
+                                        text = "已保存的 USB 设备衰减配置",
+                                        fontSize = 11.sp,
+                                        color = cardSubText
                                     )
-                                    TextButton(
-                                        onClick = { ThemePrefs.removeUsbDeviceAttenuation(key) },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                                    ) {
-                                        Text("移除", fontSize = 11.sp, color = cardSubText)
+                                    usbDeviceAttenuationMap.entries.forEach { (key, db) ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = key,
+                                                fontSize = 12.sp,
+                                                color = cardText,
+                                                modifier = Modifier.weight(1f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = String.format("%.1f dB", db),
+                                                fontSize = 12.sp,
+                                                color = palette.playedLyricColor
+                                            )
+                                            TextButton(
+                                                onClick = { ThemePrefs.removeUsbDeviceAttenuation(key) },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                            ) {
+                                                Text("移除", fontSize = 11.sp, color = cardSubText)
+                                            }
+                                        }
                                     }
                                 }
                             }

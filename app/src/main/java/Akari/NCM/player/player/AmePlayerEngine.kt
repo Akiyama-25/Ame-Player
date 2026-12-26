@@ -1605,8 +1605,6 @@ class AmePlayerEngine @Inject constructor(
         activeTier2ScanMediaId = media.id
         scanJob = scope.launch(Dispatchers.IO) {
             try {
-            if (isUsbBitPerfectActive()) return@launch
-
             val platform: String
             var qualityLevel = ""
             var fileSignature = ""
@@ -1635,8 +1633,7 @@ class AmePlayerEngine @Inject constructor(
                         if (registered != null) {
                             withContext(Dispatchers.Main) {
                                 if (_currentMedia.value?.id == media.id &&
-                                    ThemePrefs.volumeNormalizationEnabled &&
-                                    !isUsbBitPerfectActive()
+                                    ThemePrefs.volumeNormalizationEnabled
                                 ) {
                                     applyLoudnessNormalization(media)
                                 }
@@ -1650,7 +1647,8 @@ class AmePlayerEngine @Inject constructor(
                 }
             }
 
-            if (dataSource.isNullOrBlank() || !isActive || loudnessAudioProcessor.isFinalLocked) return@launch
+            val alreadyLocked = !isUsbBitPerfectActive() && loudnessAudioProcessor.isFinalLocked
+            if (dataSource.isNullOrBlank() || !isActive || alreadyLocked) return@launch
 
             // 在线首帧缓冲优先策略（改善计划 §4.1）：优先保证播放缓冲区前 5 秒下载完成，
             // 再以 3–4 并发 HTTP Range 请求拉取其余稀疏切片，避免阻塞首帧起播（最长等待 2.5s 防卡死）。
@@ -1668,16 +1666,20 @@ class AmePlayerEngine @Inject constructor(
                     delay(120L)
                 }
             }
-            if (!isActive || loudnessAudioProcessor.isFinalLocked || isUsbBitPerfectActive()) return@launch
+            if (!isActive || (!isUsbBitPerfectActive() && loudnessAudioProcessor.isFinalLocked)) return@launch
 
             val sparseAnalysis = Akari.NCM.player.core.loudness.TrackLoudnessScanner.scanTrackSparse11x3s(
                 context = context,
                 dataSource = dataSource,
                 onMidSegmentsReady = { midPreview ->
-                    if (!loudnessAudioProcessor.isFinalLocked &&
-                        !isUsbBitPerfectActive() &&
-                        midPreview.source.priority >= loudnessAudioProcessor.currentSource.priority
-                    ) {
+                    val bypassNow = isUsbBitPerfectActive()
+                    val allowUpdate = if (bypassNow) {
+                        true
+                    } else {
+                        !loudnessAudioProcessor.isFinalLocked &&
+                            midPreview.source.priority >= loudnessAudioProcessor.currentSource.priority
+                    }
+                    if (allowUpdate) {
                         loudnessManager.saveLoudness(
                             mediaId = media.id,
                             data = midPreview,
@@ -1686,12 +1688,12 @@ class AmePlayerEngine @Inject constructor(
                             fileSignature = fileSignature
                         )
                         scope.launch(Dispatchers.Main) {
-                            if (_currentMedia.value?.id == media.id &&
+                            val usbBypassMain = isUsbBitPerfectActive()
+                            val canApplyUi = _currentMedia.value?.id == media.id &&
                                 ThemePrefs.volumeNormalizationEnabled &&
-                                !isUsbBitPerfectActive() &&
-                                !loudnessAudioProcessor.isFinalLocked &&
-                                midPreview.source.priority >= loudnessAudioProcessor.currentSource.priority
-                            ) {
+                                (usbBypassMain || (!loudnessAudioProcessor.isFinalLocked &&
+                                    midPreview.source.priority >= loudnessAudioProcessor.currentSource.priority))
+                            if (canApplyUi) {
                                 val target = ThemePrefs.effectiveTargetLoudnessLufs
                                 val negOnly = ThemePrefs.loudnessNegativeGainOnly
                                 val gain = EbuR128Calculator.computeGain(
@@ -1700,13 +1702,15 @@ class AmePlayerEngine @Inject constructor(
                                     peakLimitEnabled = ThemePrefs.loudnessPeakLimitEnabled,
                                     negativeGainOnly = negOnly
                                 )
-                                loudnessAudioProcessor.setStaticGain(
-                                    gain.effectiveGainDb,
-                                    gain.linearMultiplier,
-                                    isFinal = false,
-                                    smoothSec = 0.5,
-                                    source = midPreview.source
-                                )
+                                if (!usbBypassMain) {
+                                    loudnessAudioProcessor.setStaticGain(
+                                        gain.effectiveGainDb,
+                                        gain.linearMultiplier,
+                                        isFinal = false,
+                                        smoothSec = 0.5,
+                                        source = midPreview.source
+                                    )
+                                }
                                 _loudnessState.value = LoudnessNormalizationState(
                                     isEnabled = true,
                                     targetLufs = target,
@@ -1714,10 +1718,10 @@ class AmePlayerEngine @Inject constructor(
                                     sourceLoudnessLufs = midPreview.integratedLufs,
                                     sourcePeakDb = midPreview.peakDb,
                                     appliedGainDb = gain.effectiveGainDb,
-                                    linearMultiplier = gain.linearMultiplier,
+                                    linearMultiplier = if (usbBypassMain) 1f else gain.linearMultiplier,
                                     isPeakLimited = gain.isPeakLimited,
                                     isNegativeGainOnly = negOnly,
-                                    isBypassedForUsbExclusive = false,
+                                    isBypassedForUsbExclusive = usbBypassMain,
                                     source = midPreview.source,
                                     upcomingAverageLufs = upcomingAverageLufs,
                                     prefetchedCount = upcomingPrefetchedCount,
@@ -1730,7 +1734,7 @@ class AmePlayerEngine @Inject constructor(
                 }
             )
 
-            if (sparseAnalysis != null && isActive && !isUsbBitPerfectActive()) {
+            if (sparseAnalysis != null && isActive) {
                 val finalData = sparseAnalysis.loudnessData
                 loudnessManager.saveLoudness(
                     mediaId = media.id,
@@ -1753,16 +1757,25 @@ class AmePlayerEngine @Inject constructor(
                 }
                 withContext(Dispatchers.Main) {
                     if (_currentMedia.value?.id == media.id &&
-                        ThemePrefs.volumeNormalizationEnabled &&
-                        !isUsbBitPerfectActive()
+                        ThemePrefs.volumeNormalizationEnabled
                     ) {
+                        val usbBypassMain = isUsbBitPerfectActive()
                         val target = ThemePrefs.effectiveTargetLoudnessLufs
                         val negOnly = ThemePrefs.loudnessNegativeGainOnly
-                        // 1.2s 对数斜坡无缝交接至锁定静态增益
-                        val gain = loudnessAudioProcessor.handoffToStaticGain(
-                            loudness = finalData,
-                            rampDurationSec = LoudnessAudioProcessor.HANDOFF_RAMP_SEC
-                        )
+                        val gain = if (usbBypassMain) {
+                            EbuR128Calculator.computeGain(
+                                loudness = finalData,
+                                targetLufs = target,
+                                peakLimitEnabled = ThemePrefs.loudnessPeakLimitEnabled,
+                                negativeGainOnly = negOnly
+                            )
+                        } else {
+                            // 1.2s 对数斜坡无缝交接至锁定静态增益
+                            loudnessAudioProcessor.handoffToStaticGain(
+                                loudness = finalData,
+                                rampDurationSec = LoudnessAudioProcessor.HANDOFF_RAMP_SEC
+                            )
+                        }
                         _loudnessState.value = LoudnessNormalizationState(
                             isEnabled = true,
                             targetLufs = target,
@@ -1770,10 +1783,10 @@ class AmePlayerEngine @Inject constructor(
                             sourceLoudnessLufs = finalData.integratedLufs,
                             sourcePeakDb = finalData.peakDb,
                             appliedGainDb = gain.effectiveGainDb,
-                            linearMultiplier = gain.linearMultiplier,
+                            linearMultiplier = if (usbBypassMain) 1f else gain.linearMultiplier,
                             isPeakLimited = gain.isPeakLimited,
                             isNegativeGainOnly = negOnly,
-                            isBypassedForUsbExclusive = false,
+                            isBypassedForUsbExclusive = usbBypassMain,
                             source = finalData.source,
                             upcomingAverageLufs = upcomingAverageLufs,
                             prefetchedCount = upcomingPrefetchedCount,
@@ -1783,7 +1796,7 @@ class AmePlayerEngine @Inject constructor(
                         val totalSegs = sparseAnalysis.keptSegmentIndices.size + sparseAnalysis.filteredSegmentIndices.size
                         AppLogger.i(
                             "[AME_LOUDNESS]",
-                            "Tier 2 handoff locked (${finalData.source.label}): '${media.title}', " +
+                            "Tier 2 handoff locked (${finalData.source.label}, usbBypass=$usbBypassMain): '${media.title}', " +
                                 "lufs=${finalData.integratedLufs} (keptSeg=${sparseAnalysis.keptSegmentIndices.size}/$totalSegs, LRA=${sparseAnalysis.estimatedLraLu} LU), " +
                                 "peak=${finalData.peakDb} dBTP, gain=${gain.effectiveGainDb} dB"
                         )
@@ -1830,18 +1843,15 @@ class AmePlayerEngine @Inject constructor(
             usbExclusiveBypass = usbBypass
         )
 
-        if (usbBypass) {
+        if (media == null || !isEnabled) {
             scanJob?.cancel()
             loudnessJob?.cancel()
             _loudnessState.value = LoudnessNormalizationState(
                 isEnabled = isEnabled,
                 targetLufs = targetLufs,
                 currentMediaTitle = media?.title,
-                appliedGainDb = 0f,
-                linearMultiplier = 1f,
-                isPeakLimited = false,
                 isNegativeGainOnly = negativeGainOnly,
-                isBypassedForUsbExclusive = true,
+                isBypassedForUsbExclusive = usbBypass,
                 upcomingAverageLufs = upcomingAverageLufs,
                 prefetchedCount = upcomingPrefetchedCount,
                 prefetchedTotalCount = upcomingPrefetchedTotalCount,
@@ -1850,20 +1860,37 @@ class AmePlayerEngine @Inject constructor(
             return
         }
 
-        if (media == null || !isEnabled) {
-            scanJob?.cancel()
-            _loudnessState.value = LoudnessNormalizationState(
-                isEnabled = isEnabled,
-                targetLufs = targetLufs,
-                currentMediaTitle = media?.title,
-                isNegativeGainOnly = negativeGainOnly,
-                isBypassedForUsbExclusive = false,
-                upcomingAverageLufs = upcomingAverageLufs,
-                prefetchedCount = upcomingPrefetchedCount,
-                prefetchedTotalCount = upcomingPrefetchedTotalCount,
-                isInterTrackWaiting = isInterTrackWaiting
-            )
-            return
+        if (usbBypass) {
+            val prev = _loudnessState.value
+            val preserveSameTrack = prev.currentMediaTitle == media.title && prev.sourceLoudnessLufs != null
+            _loudnessState.value = if (preserveSameTrack) {
+                prev.copy(
+                    isEnabled = true,
+                    targetLufs = targetLufs,
+                    linearMultiplier = 1f,
+                    isNegativeGainOnly = negativeGainOnly,
+                    isBypassedForUsbExclusive = true,
+                    upcomingAverageLufs = upcomingAverageLufs,
+                    prefetchedCount = upcomingPrefetchedCount,
+                    prefetchedTotalCount = upcomingPrefetchedTotalCount,
+                    isInterTrackWaiting = isInterTrackWaiting
+                )
+            } else {
+                LoudnessNormalizationState(
+                    isEnabled = true,
+                    targetLufs = targetLufs,
+                    currentMediaTitle = media.title,
+                    appliedGainDb = 0f,
+                    linearMultiplier = 1f,
+                    isPeakLimited = false,
+                    isNegativeGainOnly = negativeGainOnly,
+                    isBypassedForUsbExclusive = true,
+                    upcomingAverageLufs = upcomingAverageLufs,
+                    prefetchedCount = upcomingPrefetchedCount,
+                    prefetchedTotalCount = upcomingPrefetchedTotalCount,
+                    isInterTrackWaiting = isInterTrackWaiting
+                )
+            }
         }
 
         loudnessJob?.cancel()
@@ -1879,6 +1906,7 @@ class AmePlayerEngine @Inject constructor(
                 sourceType = sourceType
             )
 
+            val activeUsbBypass = isUsbBitPerfectActive()
             if (loudnessData != null && loudnessData.source != LoudnessSource.DEFAULT_FALLBACK) {
                 val gainResult = EbuR128Calculator.computeGain(
                     loudness = loudnessData,
@@ -1888,16 +1916,18 @@ class AmePlayerEngine @Inject constructor(
                 )
 
                 val isLocked = loudnessData.source.isFinalLocked
-                if (loudnessAudioProcessor.currentMediaId != media.id || loudnessAudioProcessor.staticGainDb == null) {
-                    loudnessAudioProcessor.resetForTrack(media.id, loudnessData)
-                } else {
-                    loudnessAudioProcessor.setStaticGain(
-                        gainResult.effectiveGainDb,
-                        gainResult.linearMultiplier,
-                        isFinal = isLocked,
-                        smoothSec = 0.25,
-                        source = loudnessData.source
-                    )
+                if (!activeUsbBypass) {
+                    if (loudnessAudioProcessor.currentMediaId != media.id || loudnessAudioProcessor.staticGainDb == null) {
+                        loudnessAudioProcessor.resetForTrack(media.id, loudnessData)
+                    } else {
+                        loudnessAudioProcessor.setStaticGain(
+                            gainResult.effectiveGainDb,
+                            gainResult.linearMultiplier,
+                            isFinal = isLocked,
+                            smoothSec = 0.25,
+                            source = loudnessData.source
+                        )
+                    }
                 }
 
                 _loudnessState.value = LoudnessNormalizationState(
@@ -1907,10 +1937,10 @@ class AmePlayerEngine @Inject constructor(
                     sourceLoudnessLufs = loudnessData.integratedLufs,
                     sourcePeakDb = loudnessData.peakDb,
                     appliedGainDb = gainResult.effectiveGainDb,
-                    linearMultiplier = gainResult.linearMultiplier,
+                    linearMultiplier = if (activeUsbBypass) 1f else gainResult.linearMultiplier,
                     isPeakLimited = gainResult.isPeakLimited,
                     isNegativeGainOnly = negativeGainOnly,
-                    isBypassedForUsbExclusive = false,
+                    isBypassedForUsbExclusive = activeUsbBypass,
                     source = loudnessData.source,
                     upcomingAverageLufs = upcomingAverageLufs,
                     prefetchedCount = upcomingPrefetchedCount,
@@ -1919,7 +1949,7 @@ class AmePlayerEngine @Inject constructor(
                 )
                 AppLogger.i(
                     "[AME_LOUDNESS]",
-                    "Applied ${loudnessData.source.tierLabel} (${loudnessData.source.label}): track='${media.title}', " +
+                    "Applied ${loudnessData.source.tierLabel} (${loudnessData.source.label}, usbBypass=$activeUsbBypass): track='${media.title}', " +
                         "source=${loudnessData.integratedLufs} LUFS, target=$targetLufs LUFS, gain=${gainResult.effectiveGainDb} dB, negOnly=$negativeGainOnly"
                 )
 
@@ -1937,7 +1967,9 @@ class AmePlayerEngine @Inject constructor(
                         peakLimitEnabled = peakLimitEnabled,
                         negativeGainOnly = negativeGainOnly
                     )
-                    loudnessAudioProcessor.resetForTrack(media.id, prior)
+                    if (!activeUsbBypass) {
+                        loudnessAudioProcessor.resetForTrack(media.id, prior)
+                    }
                     _loudnessState.value = LoudnessNormalizationState(
                         isEnabled = true,
                         targetLufs = targetLufs,
@@ -1945,12 +1977,27 @@ class AmePlayerEngine @Inject constructor(
                         sourceLoudnessLufs = prior.integratedLufs,
                         sourcePeakDb = null,
                         appliedGainDb = priorGain.effectiveGainDb,
-                        linearMultiplier = priorGain.linearMultiplier,
+                        linearMultiplier = if (activeUsbBypass) 1f else priorGain.linearMultiplier,
                         isPeakLimited = priorGain.isPeakLimited,
                         isNegativeGainOnly = negativeGainOnly,
-                        isBypassedForUsbExclusive = false,
+                        isBypassedForUsbExclusive = activeUsbBypass,
                         source = LoudnessSource.QUEUE_AVERAGE,
                         upcomingAverageLufs = avg,
+                        prefetchedCount = upcomingPrefetchedCount,
+                        prefetchedTotalCount = upcomingPrefetchedTotalCount,
+                        isInterTrackWaiting = isInterTrackWaiting
+                    )
+                } else if (activeUsbBypass) {
+                    _loudnessState.value = LoudnessNormalizationState(
+                        isEnabled = true,
+                        targetLufs = targetLufs,
+                        currentMediaTitle = media.title,
+                        appliedGainDb = 0f,
+                        linearMultiplier = 1f,
+                        isNegativeGainOnly = negativeGainOnly,
+                        isBypassedForUsbExclusive = true,
+                        source = LoudnessSource.DEFAULT_FALLBACK,
+                        upcomingAverageLufs = upcomingAverageLufs,
                         prefetchedCount = upcomingPrefetchedCount,
                         prefetchedTotalCount = upcomingPrefetchedTotalCount,
                         isInterTrackWaiting = isInterTrackWaiting
@@ -1976,7 +2023,7 @@ class AmePlayerEngine @Inject constructor(
                         isInterTrackWaiting = isInterTrackWaiting
                     )
                 }
-                AppLogger.i("[AME_LOUDNESS]", "P0/Tier 1 miss for '${media.title}', launching Tier 2 11x3s sparse scan with Tier 3 Look-ahead AGC active")
+                AppLogger.i("[AME_LOUDNESS]", "P0/Tier 1 miss for '${media.title}' (usbBypass=$activeUsbBypass), launching Tier 2 11x3s sparse scan")
                 scanTrackLoudnessTier2(media, deferForFirstFrame = media is PlayableMedia.Online)
             }
         }
