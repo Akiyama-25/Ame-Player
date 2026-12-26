@@ -88,6 +88,10 @@ class NcmApi @Inject constructor(
 
     // 歌单/搜索/详情接口返回的基础档位 vd 机会缓存 (songId -> (field -> rawVd))，零额外请求提升 Tier 1 命中率
     private val songDetailVdCache = java.util.concurrent.ConcurrentHashMap<String, Map<String, Double>>()
+    private val songMvIdCache = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val songDynamicCoverCache = java.util.concurrent.ConcurrentHashMap<String, OptionalDynamicCover>()
+
+    private data class OptionalDynamicCover(val value: SongDynamicCover?)
 
     @OptIn(DelicateCoroutinesApi::class)
     private val client = HttpClient(OkHttp) {
@@ -3796,6 +3800,320 @@ data class NcmPlaylistDetailResult(
         }
     }
 
+
+    // ── MV 详情 / 直链 / 相似 MV / 动态封面 ───────────────────────────────────
+
+    suspend fun getMvDetail(mvId: Long): MvDetail? {
+        if (mvId <= 0L) return null
+        if (isDirectMode) {
+            try {
+                val payload = buildJsonObject {
+                    put("id", mvId)
+                }.toString()
+                val body = directClient.postEapi(
+                    client,
+                    NeteaseEndpoints.URL_EAPI_MV_DETAIL,
+                    NeteaseEndpoints.PATH_EAPI_MV_DETAIL,
+                    payload
+                )
+                parseMvDetailJson(Json.parseToJsonElement(body).asJsonObjectOrNull)?.let { return it }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                AppLogger.w("AME_MV", "Direct EAPI getMvDetail failed: ${e.message}")
+            }
+
+            try {
+                val payload = buildJsonObject {
+                    put("id", mvId)
+                    put("csrf_token", "")
+                }.toString()
+                val (body, _) = directClient.postWeapi(
+                    client,
+                    NeteaseEndpoints.URL_WEAPI_MV_DETAIL,
+                    payload
+                )
+                parseMvDetailJson(Json.parseToJsonElement(body).asJsonObjectOrNull)?.let { return it }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                AppLogger.w("AME_MV", "Direct WEAPI getMvDetail failed: ${e.message}")
+            }
+        }
+
+        return try {
+            val response = client.get("$baseUrl/mv/detail") {
+                parameter("mvid", mvId)
+            }
+            val body = response.bodyAsText()
+            parseMvDetailJson(Json.parseToJsonElement(body).asJsonObjectOrNull)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            AppLogger.w("AME_MV", "Fallback getMvDetail failed: ${e.message}")
+            null
+        }
+    }
+
+    suspend fun getMvUrl(mvId: Long, resolution: Int = MvResolution.P1080.value): MvStreamUrl? {
+        if (mvId <= 0L) return null
+        if (isDirectMode) {
+            try {
+                val payload = buildJsonObject {
+                    put("id", mvId)
+                    put("r", resolution)
+                }.toString()
+                val body = directClient.postEapi(
+                    client,
+                    NeteaseEndpoints.URL_EAPI_MV_URL,
+                    NeteaseEndpoints.PATH_EAPI_MV_URL,
+                    payload
+                )
+                parseMvUrlJson(mvId, resolution, Json.parseToJsonElement(body).asJsonObjectOrNull)?.let { return it }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                AppLogger.w("AME_MV", "Direct EAPI getMvUrl failed: ${e.message}")
+            }
+
+            try {
+                val payload = buildJsonObject {
+                    put("id", mvId)
+                    put("r", resolution)
+                    put("csrf_token", "")
+                }.toString()
+                val (body, _) = directClient.postWeapi(
+                    client,
+                    NeteaseEndpoints.URL_WEAPI_MV_URL,
+                    payload
+                )
+                parseMvUrlJson(mvId, resolution, Json.parseToJsonElement(body).asJsonObjectOrNull)?.let { return it }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                AppLogger.w("AME_MV", "Direct WEAPI getMvUrl failed: ${e.message}")
+            }
+        }
+
+        return try {
+            val response = client.get("$baseUrl/mv/url") {
+                parameter("id", mvId)
+                parameter("r", resolution)
+            }
+            val body = response.bodyAsText()
+            parseMvUrlJson(mvId, resolution, Json.parseToJsonElement(body).asJsonObjectOrNull)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            AppLogger.w("AME_MV", "Fallback getMvUrl failed: ${e.message}")
+            null
+        }
+    }
+
+    suspend fun getSimiMvs(mvId: Long): List<MvDetail> {
+        if (mvId <= 0L) return emptyList()
+        if (isDirectMode) {
+            try {
+                val payload = buildJsonObject {
+                    put("mvid", mvId)
+                }.toString()
+                val body = directClient.postEapi(
+                    client,
+                    NeteaseEndpoints.URL_EAPI_SIMI_MV,
+                    NeteaseEndpoints.PATH_EAPI_SIMI_MV,
+                    payload
+                )
+                val parsed = parseSimiMvsJson(Json.parseToJsonElement(body).asJsonObjectOrNull)
+                if (parsed.isNotEmpty()) return parsed
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                AppLogger.w("AME_MV", "Direct EAPI getSimiMvs failed: ${e.message}")
+            }
+
+            try {
+                val payload = buildJsonObject {
+                    put("mvid", mvId)
+                    put("csrf_token", "")
+                }.toString()
+                val (body, _) = directClient.postWeapi(
+                    client,
+                    NeteaseEndpoints.URL_WEAPI_SIMI_MV,
+                    payload
+                )
+                val parsed = parseSimiMvsJson(Json.parseToJsonElement(body).asJsonObjectOrNull)
+                if (parsed.isNotEmpty()) return parsed
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                AppLogger.w("AME_MV", "Direct WEAPI getSimiMvs failed: ${e.message}")
+            }
+        }
+
+        return try {
+            val response = client.get("$baseUrl/simi/mv") {
+                parameter("mvid", mvId)
+            }
+            val body = response.bodyAsText()
+            parseSimiMvsJson(Json.parseToJsonElement(body).asJsonObjectOrNull)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            emptyList()
+        }
+    }
+
+    suspend fun getSongDynamicCover(songId: String): SongDynamicCover? {
+        if (songId.isBlank()) return null
+        songDynamicCoverCache[songId]?.let { return it.value }
+
+        var result: SongDynamicCover? = null
+        if (isDirectMode) {
+            try {
+                val payload = buildJsonObject {
+                    put("songId", songId)
+                }.toString()
+                val body = directClient.postEapi(
+                    client,
+                    NeteaseEndpoints.URL_EAPI_SONG_DYNAMIC_COVER,
+                    NeteaseEndpoints.PATH_EAPI_SONG_DYNAMIC_COVER,
+                    payload
+                )
+                result = parseSongDynamicCoverJson(songId, Json.parseToJsonElement(body).asJsonObjectOrNull)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+            }
+
+            if (result == null) {
+                try {
+                    val payload = buildJsonObject {
+                        put("songId", songId)
+                        put("csrf_token", "")
+                    }.toString()
+                    val (body, _) = directClient.postWeapi(
+                        client,
+                        NeteaseEndpoints.URL_WEAPI_SONG_DYNAMIC_COVER,
+                        payload
+                    )
+                    result = parseSongDynamicCoverJson(songId, Json.parseToJsonElement(body).asJsonObjectOrNull)
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                }
+            }
+        }
+
+        if (result == null) {
+            result = try {
+                val response = client.get("$baseUrl/song/dynamic/cover") {
+                    parameter("id", songId)
+                }
+                val body = response.bodyAsText()
+                parseSongDynamicCoverJson(songId, Json.parseToJsonElement(body).asJsonObjectOrNull)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                null
+            }
+        }
+
+        if (songDynamicCoverCache.size > 1000) songDynamicCoverCache.clear()
+        songDynamicCoverCache[songId] = OptionalDynamicCover(result)
+        return result
+    }
+
+    /**
+     * 针对历史本地歌单缓存中 mvId == 0L 的在线曲目，按需通过 song/detail 补查一次并做内存缓存。
+     */
+    suspend fun resolveMvIdForSong(songId: String): Long {
+        if (songId.isBlank()) return 0L
+        songMvIdCache[songId]?.let { return it }
+        val details = runCatching { getSongDetails(listOf(songId)) }.getOrDefault(emptyList())
+        val resolved = details.firstOrNull()?.mvId ?: 0L
+        if (songMvIdCache.size > 4000) songMvIdCache.clear()
+        songMvIdCache[songId] = resolved
+        return resolved
+    }
+
+    internal fun parseMvDetailJson(json: JsonObject?): MvDetail? {
+        if (json == null) return null
+        val data = json["data"]?.asJsonObjectOrNull ?: json
+        val id = data["id"]?.jsonPrimitive?.longOrNull ?: return null
+        if (id <= 0L) return null
+        val name = data["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        val artistName = data["artistName"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: data["artists"]?.asJsonArrayOrNull
+                ?.mapNotNull { it.asJsonObjectOrNull?.get("name")?.jsonPrimitive?.contentOrNull }
+                ?.filter { it.isNotBlank() }
+                ?.joinToString("/")
+            ?: ""
+        val artistId = data["artistId"]?.jsonPrimitive?.longOrNull
+            ?: data["artists"]?.asJsonArrayOrNull?.firstOrNull()?.asJsonObjectOrNull?.get("id")?.jsonPrimitive?.longOrNull
+            ?: 0L
+        val coverUrl = data["cover"]?.jsonPrimitive?.contentOrNull
+            ?: data["imgurl"]?.jsonPrimitive?.contentOrNull
+            ?: data["imgurl16v9"]?.jsonPrimitive?.contentOrNull
+        val durationMs = data["duration"]?.jsonPrimitive?.longOrNull ?: 0L
+        val playCount = data["playCount"]?.jsonPrimitive?.longOrNull ?: 0L
+        val publishTime = data["publishTime"]?.jsonPrimitive?.contentOrNull ?: ""
+        val description = data["desc"]?.jsonPrimitive?.contentOrNull
+            ?: data["briefDesc"]?.jsonPrimitive?.contentOrNull
+            ?: ""
+
+        val brList = buildList {
+            data["brs"]?.asJsonArrayOrNull?.forEach { el ->
+                val br = el.asJsonObjectOrNull?.get("br")?.jsonPrimitive?.intOrNull
+                if (br != null && br > 0) add(br)
+            }
+            data["brs"]?.asJsonObjectOrNull?.keys?.forEach { key ->
+                val br = key.toIntOrNull()
+                if (br != null && br > 0) add(br)
+            }
+        }.distinct().sortedDescending()
+
+        return MvDetail(
+            id = id,
+            name = name,
+            artistName = artistName,
+            artistId = artistId,
+            coverUrl = coverUrl,
+            durationMs = durationMs,
+            playCount = playCount,
+            publishTime = publishTime,
+            description = description,
+            availableResolutions = brList
+        )
+    }
+
+    internal fun parseMvUrlJson(mvId: Long, fallbackBr: Int, json: JsonObject?): MvStreamUrl? {
+        if (json == null) return null
+        val data = json["data"]?.asJsonObjectOrNull ?: json
+        val url = data["url"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        if (url.isBlank()) return null
+        val resolvedId = data["id"]?.jsonPrimitive?.longOrNull?.takeIf { it > 0L } ?: mvId
+        val resolution = data["r"]?.jsonPrimitive?.intOrNull?.takeIf { it > 0 } ?: fallbackBr
+        val sizeBytes = data["size"]?.jsonPrimitive?.longOrNull ?: 0L
+        val fee = data["fee"]?.jsonPrimitive?.intOrNull ?: 0
+        return MvStreamUrl(
+            mvId = resolvedId,
+            url = url,
+            resolution = resolution,
+            sizeBytes = sizeBytes,
+            fee = fee
+        )
+    }
+
+    internal fun parseSimiMvsJson(json: JsonObject?): List<MvDetail> {
+        if (json == null) return emptyList()
+        val mvs = json["mvs"]?.asJsonArrayOrNull ?: return emptyList()
+        return mvs.mapNotNull { el ->
+            parseMvDetailJson(el.asJsonObjectOrNull)
+        }
+    }
+
+    internal fun parseSongDynamicCoverJson(songId: String, json: JsonObject?): SongDynamicCover? {
+        if (json == null) return null
+        val data = json["data"]?.asJsonObjectOrNull ?: return null
+        val url = data["videoPlayUrl"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: data["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: return null
+        val durationMs = data["duration"]?.jsonPrimitive?.longOrNull ?: 0L
+        return SongDynamicCover(
+            songId = songId,
+            videoUrl = url,
+            durationMs = durationMs
+        )
+    }
+
     private fun parseSong(json: JsonObject?, matchedLyric: String? = null): PlayableMedia.Online? {
         if (json == null) return null
         return try {
@@ -3835,6 +4153,14 @@ data class NcmPlaylistDetailResult(
                 songDetailVdCache[id.toString()] = vds
             }
 
+            val mvId = json["mv"]?.jsonPrimitive?.longOrNull
+                ?: json["mvid"]?.jsonPrimitive?.longOrNull
+                ?: 0L
+            if (mvId > 0L) {
+                if (songMvIdCache.size > 4000) songMvIdCache.clear()
+                songMvIdCache[id.toString()] = mvId
+            }
+
             PlayableMedia.Online(
                 id = id.toString(),
                 title = name,
@@ -3848,7 +4174,8 @@ data class NcmPlaylistDetailResult(
                 transName = transName,
                 matchedLyric = matchedLyric,
                 albumId = albumId,
-                artistsList = artistsList
+                artistsList = artistsList,
+                mvId = mvId
             )
         } catch (_: Exception) {
             null

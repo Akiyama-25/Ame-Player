@@ -5,7 +5,13 @@ import Akari.NCM.player.core.PlayableMedia
 import Akari.NCM.player.core.PlayerController
 import Akari.NCM.player.core.PlayerState
 import Akari.NCM.player.core.RepeatMode
+import Akari.NCM.player.data.DynamicBgFillMode
+import Akari.NCM.player.data.PlayerBackgroundMode
 import Akari.NCM.player.data.ThemePrefs
+import Akari.NCM.player.player.video.PlayerDynamicBgController
+import android.graphics.Matrix
+import android.view.TextureView
+import androidx.compose.ui.viewinterop.AndroidView
 import Akari.NCM.player.ui.theme.LocalSystemBarAppearanceController
 import Akari.NCM.player.ui.theme.PlayerExpressivePalette
 import Akari.NCM.player.ui.theme.blend
@@ -380,15 +386,21 @@ private fun animatePlayerExpressivePalette(
 fun PlayerBackgroundLayer(
     coverUrl: String?,
     blurCoverBg: Boolean,
-    palette: PlayerExpressivePalette
+    palette: PlayerExpressivePalette,
+    dynamicBgController: PlayerDynamicBgController? = null,
+    backgroundMode: PlayerBackgroundMode = if (blurCoverBg) PlayerBackgroundMode.BLUR_COVER else PlayerBackgroundMode.SOLID_THEME,
+    dynamicBgFillMode: DynamicBgFillMode = DynamicBgFillMode.CROP_FILL
 ) {
     var retainedCoverUrl by remember { mutableStateOf(coverUrl) }
     if (coverUrl != null) {
         retainedCoverUrl = coverUrl
     }
 
+    val isDynamicVideoMode = backgroundMode == PlayerBackgroundMode.DYNAMIC_VIDEO && dynamicBgController != null
+    val showBlurBase = (blurCoverBg || isDynamicVideoMode) && coverUrl != null
+
     val blurOverlayAlpha by animateFloatAsState(
-        targetValue = if (blurCoverBg && coverUrl != null) 1f else 0f,
+        targetValue = if (showBlurBase) 1f else 0f,
         animationSpec = tween(
             durationMillis = PLAYER_BLUR_BG_TRANSITION_MS,
             easing = FastOutSlowInEasing
@@ -402,6 +414,13 @@ fun PlayerBackgroundLayer(
             easing = FastOutSlowInEasing
         ),
         label = "PlayerBackgroundLayerBaseColor"
+    )
+
+    val dynamicBgState = dynamicBgController?.uiState?.collectAsState()?.value
+    val videoOverlayAlpha by animateFloatAsState(
+        targetValue = if (isDynamicVideoMode && dynamicBgState?.isFirstFrameRendered == true) 1f else 0f,
+        animationSpec = tween(durationMillis = 400, easing = FastOutSlowInEasing),
+        label = "PlayerDynamicVideoBgAlpha"
     )
 
     val effectiveCoverUrl = coverUrl ?: retainedCoverUrl
@@ -435,22 +454,88 @@ fun PlayerBackgroundLayer(
                     contentScale = ContentScale.Crop,
                     alpha = 0.82f
                 )
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color(0x4D06060A),
-                                    Color(0x7306060A),
-                                    Color(0x9E06060A)
-                                )
+            }
+        }
+
+        if (isDynamicVideoMode && dynamicBgController != null) {
+            var textureRef by remember { mutableStateOf<TextureView?>(null) }
+            DisposableEffect(dynamicBgController) {
+                onDispose {
+                    textureRef?.let { dynamicBgController.detachTextureView(it) }
+                }
+            }
+            AndroidView(
+                factory = { ctx ->
+                    TextureView(ctx).also { tv ->
+                        tv.isOpaque = false
+                        textureRef = tv
+                        dynamicBgController.attachTextureView(tv)
+                    }
+                },
+                update = { tv ->
+                    val vw = dynamicBgState?.videoWidth ?: 0
+                    val vh = dynamicBgState?.videoHeight ?: 0
+                    if (vw > 0 && vh > 0 && tv.width > 0 && tv.height > 0) {
+                        applyDynamicBgMatrix(tv, vw, vh, dynamicBgFillMode)
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = videoOverlayAlpha }
+                    .testTag("player_dynamic_video_overlay")
+            )
+        }
+
+        if (blurOverlayAlpha > 0.001f || videoOverlayAlpha > 0.001f) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color(0x5206060A),
+                                Color(0x7806060A),
+                                Color(0xA606060A)
                             )
                         )
-                )
+                    )
+            )
+        }
+    }
+}
+
+private fun applyDynamicBgMatrix(
+    textureView: TextureView,
+    videoWidth: Int,
+    videoHeight: Int,
+    fillMode: DynamicBgFillMode
+) {
+    val viewWidth = textureView.width.toFloat()
+    val viewHeight = textureView.height.toFloat()
+    if (viewWidth <= 0f || viewHeight <= 0f || videoWidth <= 0 || videoHeight <= 0) return
+    val videoRatio = videoWidth.toFloat() / videoHeight.toFloat()
+    val viewRatio = viewWidth / viewHeight
+    var scaleX = 1f
+    var scaleY = 1f
+    when (fillMode) {
+        DynamicBgFillMode.CROP_FILL -> {
+            if (videoRatio > viewRatio) {
+                scaleX = videoRatio / viewRatio
+            } else {
+                scaleY = viewRatio / videoRatio
+            }
+        }
+        DynamicBgFillMode.FIT_WITH_BLUR -> {
+            if (videoRatio > viewRatio) {
+                scaleY = viewRatio / videoRatio
+            } else {
+                scaleX = videoRatio / viewRatio
             }
         }
     }
+    val matrix = Matrix()
+    matrix.setScale(scaleX, scaleY, viewWidth / 2f, viewHeight / 2f)
+    textureView.setTransform(matrix)
 }
 
 class PullDownDrawerState(

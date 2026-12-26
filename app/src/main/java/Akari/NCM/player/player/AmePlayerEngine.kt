@@ -360,6 +360,9 @@ class AmePlayerEngine @Inject constructor(
             syncIslandState()
         }
 
+    @Volatile
+    var isFloatingLyricActive: Boolean = false
+
     private val _currentLyricState = MutableStateFlow<LyricLine?>(null)
     val currentLyricState: StateFlow<LyricLine?> = _currentLyricState.asStateFlow()
 
@@ -1194,7 +1197,7 @@ class AmePlayerEngine @Inject constructor(
                         _durationMs.value = dur
                     }
                     val currentMedia = _currentMedia.value
-                    val needLyricTick = isInteractive || isLiveIslandEnabled
+                    val needLyricTick = isInteractive || isLiveIslandEnabled || (isInteractive && isFloatingLyricActive)
                     val lyricChanged = if (needLyricTick) updateCurrentLyricForPosition(pos) else false
                     islandTickCounter++
                     if (isInteractive &&

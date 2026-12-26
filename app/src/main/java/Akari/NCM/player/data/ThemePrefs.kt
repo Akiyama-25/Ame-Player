@@ -33,6 +33,53 @@ enum class UsbAttenuationMatchMode(val key: String, val label: String) {
     }
 }
 
+enum class PlayerBackgroundMode(val key: String, val label: String) {
+    SOLID_THEME("solid_theme", "纯主题色"),
+    BLUR_COVER("blur_cover", "专辑封面模糊"),
+    DYNAMIC_VIDEO("dynamic_video", "动态视频背景");
+
+    companion object {
+        fun fromKey(key: String?): PlayerBackgroundMode {
+            return entries.firstOrNull { it.key == key } ?: BLUR_COVER
+        }
+    }
+}
+
+enum class DynamicBgFillMode(val key: String, val label: String) {
+    CROP_FILL("crop_fill", "全屏铺满（裁切）"),
+    FIT_WITH_BLUR("fit_with_blur", "完整画面（模糊衬底）");
+
+    companion object {
+        fun fromKey(key: String?): DynamicBgFillMode {
+            return entries.firstOrNull { it.key == key } ?: CROP_FILL
+        }
+    }
+}
+
+enum class DynamicBgSourcePriority(val key: String, val label: String) {
+    DYNAMIC_COVER_THEN_MV("cover_then_mv", "优先动态封面，无则回退 MV"),
+    DYNAMIC_COVER_ONLY("cover_only", "仅使用动态封面"),
+    MV_ONLY("mv_only", "仅使用官方 MV");
+
+    companion object {
+        fun fromKey(key: String?): DynamicBgSourcePriority {
+            return entries.firstOrNull { it.key == key } ?: DYNAMIC_COVER_THEN_MV
+        }
+    }
+}
+
+enum class FloatingLyricAlignment(val key: String, val label: String) {
+    START("start", "左对齐"),
+    CENTER("center", "居中"),
+    END("end", "右对齐");
+
+    companion object {
+        fun fromKey(key: String?): FloatingLyricAlignment {
+            return entries.firstOrNull { it.key == key } ?: CENTER
+        }
+    }
+}
+
 object ThemePrefs {
     private const val NAME = "ame_theme_prefs"
     private const val KEY_THEME_MODE = "theme_mode"
@@ -94,7 +141,35 @@ object ThemePrefs {
     private const val KEY_LAST_PLAYBACK_SOURCE_TYPE = "last_playback_source_type"
     private const val KEY_LYRIC_SHOW_TRANSLATION = "lyric_show_translation"
     private const val KEY_LYRIC_SHOW_ROMAJI = "lyric_show_romaji"
-    private const val KEY_NETEASE_SCROBBLE_ENABLED = "netease_scrobble_enabled"
+        private const val KEY_NETEASE_SCROBBLE_ENABLED = "netease_scrobble_enabled"
+    private const val KEY_PLAYER_BACKGROUND_MODE = "player_background_mode"
+    private const val KEY_DYNAMIC_BG_FILL_MODE = "dynamic_bg_fill_mode"
+    private const val KEY_DYNAMIC_BG_SOURCE_PRIORITY = "dynamic_bg_source_priority"
+    private const val KEY_DYNAMIC_BG_ALLOW_CELLULAR = "dynamic_bg_allow_cellular"
+
+    // ── 桌面歌词悬浮窗配置键 ──
+    private const val KEY_FLOATING_LYRIC_ENABLED = "floating_lyric_enabled"
+    private const val KEY_FLOATING_LYRIC_LOCKED = "floating_lyric_locked"
+    private const val KEY_FLOATING_LYRIC_EXPANDED = "floating_lyric_expanded"
+    private const val KEY_FLOATING_LYRIC_FONT_SIZE_SP = "floating_lyric_font_size_sp"
+    private const val KEY_FLOATING_LYRIC_FONT_WEIGHT = "floating_lyric_font_weight"
+    private const val KEY_FLOATING_LYRIC_STROKE_ENABLED = "floating_lyric_stroke_enabled"
+    private const val KEY_FLOATING_LYRIC_STROKE_WIDTH_DP = "floating_lyric_stroke_width_dp"
+    private const val KEY_FLOATING_LYRIC_BG_ALPHA = "floating_lyric_bg_alpha"
+    private const val KEY_FLOATING_LYRIC_TEXT_ALIGNMENT = "floating_lyric_text_alignment"
+    private const val KEY_FLOATING_LYRIC_SHOW_TRANSLATION = "floating_lyric_show_translation"
+    private const val KEY_FLOATING_LYRIC_SHOW_ROMAJI = "floating_lyric_show_romaji"
+    private const val KEY_FLOATING_LYRIC_FOLLOW_COVER_COLOR = "floating_lyric_follow_cover_color"
+    private const val KEY_FLOATING_LYRIC_CUSTOM_ACTIVE_COLOR = "floating_lyric_custom_active_color"
+    private const val KEY_FLOATING_LYRIC_CUSTOM_INACTIVE_COLOR = "floating_lyric_custom_inactive_color"
+    private const val KEY_FLOATING_LYRIC_CUSTOM_STROKE_COLOR = "floating_lyric_custom_stroke_color"
+    private const val KEY_FLOATING_LYRIC_PORTRAIT_Y_FRACTION = "floating_lyric_portrait_y_fraction"
+    private const val KEY_FLOATING_LYRIC_LANDSCAPE_Y_FRACTION = "floating_lyric_landscape_y_fraction"
+    private const val KEY_FLOATING_LYRIC_COMPACT_WIDTH_DP = "floating_lyric_compact_width_dp"
+    private const val KEY_FLOATING_LYRIC_COMPACT_HEIGHT_DP = "floating_lyric_compact_height_dp"
+    private const val KEY_FLOATING_LYRIC_EXPANDED_HEIGHT_DP = "floating_lyric_expanded_height_dp"
+    private const val KEY_FLOATING_LYRIC_AUTO_HIDE_ON_PAUSE = "floating_lyric_auto_hide_on_pause"
+    private const val KEY_FLOATING_LYRIC_AUTO_HIDE_IN_PLAYER = "floating_lyric_auto_hide_in_player_screen" 
 
     const val DEFAULT_LYRIC_SHOW_TRANSLATION = true
     const val DEFAULT_LYRIC_SHOW_ROMAJI = false
@@ -229,6 +304,84 @@ object ThemePrefs {
     private val _lyricShowRomajiFlow = MutableStateFlow(DEFAULT_LYRIC_SHOW_ROMAJI)
     val lyricShowRomajiFlow: StateFlow<Boolean> = _lyricShowRomajiFlow.asStateFlow()
 
+    private val _playerBackgroundModeFlow = MutableStateFlow(PlayerBackgroundMode.BLUR_COVER)
+    val playerBackgroundModeFlow: StateFlow<PlayerBackgroundMode> = _playerBackgroundModeFlow.asStateFlow()
+
+    private val _dynamicBgFillModeFlow = MutableStateFlow(DynamicBgFillMode.CROP_FILL)
+    val dynamicBgFillModeFlow: StateFlow<DynamicBgFillMode> = _dynamicBgFillModeFlow.asStateFlow()
+
+    private val _dynamicBgSourcePriorityFlow = MutableStateFlow(DynamicBgSourcePriority.DYNAMIC_COVER_THEN_MV)
+    val dynamicBgSourcePriorityFlow: StateFlow<DynamicBgSourcePriority> = _dynamicBgSourcePriorityFlow.asStateFlow()
+
+    private val _dynamicBgAllowCellularFlow = MutableStateFlow(true)
+    val dynamicBgAllowCellularFlow: StateFlow<Boolean> = _dynamicBgAllowCellularFlow.asStateFlow()
+
+    private val _floatingLyricEnabledFlow = MutableStateFlow(false)
+    val floatingLyricEnabledFlow: StateFlow<Boolean> = _floatingLyricEnabledFlow.asStateFlow()
+
+    private val _floatingLyricLockedFlow = MutableStateFlow(false)
+    val floatingLyricLockedFlow: StateFlow<Boolean> = _floatingLyricLockedFlow.asStateFlow()
+
+    private val _floatingLyricExpandedFlow = MutableStateFlow(false)
+    val floatingLyricExpandedFlow: StateFlow<Boolean> = _floatingLyricExpandedFlow.asStateFlow()
+
+    private val _floatingLyricFontSizeSpFlow = MutableStateFlow(18f)
+    val floatingLyricFontSizeSpFlow: StateFlow<Float> = _floatingLyricFontSizeSpFlow.asStateFlow()
+
+    private val _floatingLyricFontWeightFlow = MutableStateFlow(700)
+    val floatingLyricFontWeightFlow: StateFlow<Int> = _floatingLyricFontWeightFlow.asStateFlow()
+
+    private val _floatingLyricStrokeEnabledFlow = MutableStateFlow(true)
+    val floatingLyricStrokeEnabledFlow: StateFlow<Boolean> = _floatingLyricStrokeEnabledFlow.asStateFlow()
+
+    private val _floatingLyricStrokeWidthDpFlow = MutableStateFlow(2.2f)
+    val floatingLyricStrokeWidthDpFlow: StateFlow<Float> = _floatingLyricStrokeWidthDpFlow.asStateFlow()
+
+    private val _floatingLyricBgAlphaFlow = MutableStateFlow(0.0f)
+    val floatingLyricBgAlphaFlow: StateFlow<Float> = _floatingLyricBgAlphaFlow.asStateFlow()
+
+    private val _floatingLyricTextAlignmentFlow = MutableStateFlow(FloatingLyricAlignment.CENTER)
+    val floatingLyricTextAlignmentFlow: StateFlow<FloatingLyricAlignment> = _floatingLyricTextAlignmentFlow.asStateFlow()
+
+    private val _floatingLyricShowTranslationFlow = MutableStateFlow(true)
+    val floatingLyricShowTranslationFlow: StateFlow<Boolean> = _floatingLyricShowTranslationFlow.asStateFlow()
+
+    private val _floatingLyricShowRomajiFlow = MutableStateFlow(true)
+    val floatingLyricShowRomajiFlow: StateFlow<Boolean> = _floatingLyricShowRomajiFlow.asStateFlow()
+
+    private val _floatingLyricFollowCoverColorFlow = MutableStateFlow(true)
+    val floatingLyricFollowCoverColorFlow: StateFlow<Boolean> = _floatingLyricFollowCoverColorFlow.asStateFlow()
+
+    private val _floatingLyricCustomActiveColorFlow = MutableStateFlow(0xFFCFBCFFL)
+    val floatingLyricCustomActiveColorFlow: StateFlow<Long> = _floatingLyricCustomActiveColorFlow.asStateFlow()
+
+    private val _floatingLyricCustomInactiveColorFlow = MutableStateFlow(0xFFFFFFFFL)
+    val floatingLyricCustomInactiveColorFlow: StateFlow<Long> = _floatingLyricCustomInactiveColorFlow.asStateFlow()
+
+    private val _floatingLyricCustomStrokeColorFlow = MutableStateFlow(0xCC121218L)
+    val floatingLyricCustomStrokeColorFlow: StateFlow<Long> = _floatingLyricCustomStrokeColorFlow.asStateFlow()
+
+    private val _floatingLyricPortraitYFractionFlow = MutableStateFlow(0.12f)
+    val floatingLyricPortraitYFractionFlow: StateFlow<Float> = _floatingLyricPortraitYFractionFlow.asStateFlow()
+
+    private val _floatingLyricLandscapeYFractionFlow = MutableStateFlow(0.08f)
+    val floatingLyricLandscapeYFractionFlow: StateFlow<Float> = _floatingLyricLandscapeYFractionFlow.asStateFlow()
+
+    private val _floatingLyricCompactWidthDpFlow = MutableStateFlow(310f)
+    val floatingLyricCompactWidthDpFlow: StateFlow<Float> = _floatingLyricCompactWidthDpFlow.asStateFlow()
+
+    private val _floatingLyricCompactHeightDpFlow = MutableStateFlow(96f)
+    val floatingLyricCompactHeightDpFlow: StateFlow<Float> = _floatingLyricCompactHeightDpFlow.asStateFlow()
+
+    private val _floatingLyricExpandedHeightDpFlow = MutableStateFlow(320f)
+    val floatingLyricExpandedHeightDpFlow: StateFlow<Float> = _floatingLyricExpandedHeightDpFlow.asStateFlow()
+
+    private val _floatingLyricAutoHideOnPauseFlow = MutableStateFlow(true)
+    val floatingLyricAutoHideOnPauseFlow: StateFlow<Boolean> = _floatingLyricAutoHideOnPauseFlow.asStateFlow()
+
+    private val _floatingLyricAutoHideInPlayerScreenFlow = MutableStateFlow(true)
+    val floatingLyricAutoHideInPlayerScreenFlow: StateFlow<Boolean> = _floatingLyricAutoHideInPlayerScreenFlow.asStateFlow()
+
     fun init(context: Context) {
         prefs = context.getSharedPreferences(NAME, Context.MODE_PRIVATE)
         _themeFlow.value = themeMode
@@ -271,6 +424,33 @@ object ThemePrefs {
         _lyricShowTranslationFlow.value = lyricShowTranslation
         _lyricShowRomajiFlow.value = lyricShowRomaji
         _neteaseScrobbleEnabledFlow.value = neteaseScrobbleEnabled
+        _playerBackgroundModeFlow.value = playerBackgroundMode
+        _playerBlurCoverBgFlow.value = playerBlurCoverBackground
+        _dynamicBgFillModeFlow.value = dynamicBgFillMode
+        _dynamicBgSourcePriorityFlow.value = dynamicBgSourcePriority
+        _dynamicBgAllowCellularFlow.value = dynamicBgAllowCellular
+        _floatingLyricEnabledFlow.value = floatingLyricEnabled
+        _floatingLyricLockedFlow.value = floatingLyricLocked
+        _floatingLyricExpandedFlow.value = floatingLyricExpanded
+        _floatingLyricFontSizeSpFlow.value = floatingLyricFontSizeSp
+        _floatingLyricFontWeightFlow.value = floatingLyricFontWeight
+        _floatingLyricStrokeEnabledFlow.value = floatingLyricStrokeEnabled
+        _floatingLyricStrokeWidthDpFlow.value = floatingLyricStrokeWidthDp
+        _floatingLyricBgAlphaFlow.value = floatingLyricBgAlpha
+        _floatingLyricTextAlignmentFlow.value = floatingLyricTextAlignment
+        _floatingLyricShowTranslationFlow.value = floatingLyricShowTranslation
+        _floatingLyricShowRomajiFlow.value = floatingLyricShowRomaji
+        _floatingLyricFollowCoverColorFlow.value = floatingLyricFollowCoverColor
+        _floatingLyricCustomActiveColorFlow.value = floatingLyricCustomActiveColor
+        _floatingLyricCustomInactiveColorFlow.value = floatingLyricCustomInactiveColor
+        _floatingLyricCustomStrokeColorFlow.value = floatingLyricCustomStrokeColor
+        _floatingLyricPortraitYFractionFlow.value = floatingLyricPortraitYFraction
+        _floatingLyricLandscapeYFractionFlow.value = floatingLyricLandscapeYFraction
+        _floatingLyricCompactWidthDpFlow.value = floatingLyricCompactWidthDp
+        _floatingLyricCompactHeightDpFlow.value = floatingLyricCompactHeightDp
+        _floatingLyricExpandedHeightDpFlow.value = floatingLyricExpandedHeightDp
+        _floatingLyricAutoHideOnPauseFlow.value = floatingLyricAutoHideOnPause
+        _floatingLyricAutoHideInPlayerScreenFlow.value = floatingLyricAutoHideInPlayerScreen
     }
 
     var themeMode: String
@@ -322,13 +502,49 @@ object ThemePrefs {
             _useMaterialBgFlow.value = value
         }
 
-    var playerBlurCoverBackground: Boolean
-        get() = if (::prefs.isInitialized) prefs.getBoolean(KEY_PLAYER_BLUR_COVER_BG, true) else _playerBlurCoverBgFlow.value
+    var playerBackgroundMode: PlayerBackgroundMode
+        get() = if (::prefs.isInitialized) {
+            if (prefs.contains(KEY_PLAYER_BACKGROUND_MODE)) {
+                PlayerBackgroundMode.fromKey(prefs.getString(KEY_PLAYER_BACKGROUND_MODE, PlayerBackgroundMode.BLUR_COVER.key))
+            } else {
+                val legacyBlur = prefs.getBoolean(KEY_PLAYER_BLUR_COVER_BG, true)
+                if (legacyBlur) PlayerBackgroundMode.BLUR_COVER else PlayerBackgroundMode.SOLID_THEME
+            }
+        } else {
+            _playerBackgroundModeFlow.value
+        }
         set(value) {
+            val blurEffective = value != PlayerBackgroundMode.SOLID_THEME
             if (::prefs.isInitialized) {
-                prefs.edit().putBoolean(KEY_PLAYER_BLUR_COVER_BG, value).apply()
+                prefs.edit()
+                    .putString(KEY_PLAYER_BACKGROUND_MODE, value.key)
+                    .putBoolean(KEY_PLAYER_BLUR_COVER_BG, blurEffective)
+                    .apply()
+            }
+            _playerBackgroundModeFlow.value = value
+            _playerBlurCoverBgFlow.value = blurEffective
+        }
+
+    var playerBlurCoverBackground: Boolean
+        get() = if (::prefs.isInitialized) {
+            if (prefs.contains(KEY_PLAYER_BACKGROUND_MODE)) {
+                playerBackgroundMode != PlayerBackgroundMode.SOLID_THEME
+            } else {
+                prefs.getBoolean(KEY_PLAYER_BLUR_COVER_BG, true)
+            }
+        } else {
+            _playerBlurCoverBgFlow.value
+        }
+        set(value) {
+            val mappedMode = if (value) PlayerBackgroundMode.BLUR_COVER else PlayerBackgroundMode.SOLID_THEME
+            if (::prefs.isInitialized) {
+                prefs.edit()
+                    .putBoolean(KEY_PLAYER_BLUR_COVER_BG, value)
+                    .putString(KEY_PLAYER_BACKGROUND_MODE, mappedMode.key)
+                    .apply()
             }
             _playerBlurCoverBgFlow.value = value
+            _playerBackgroundModeFlow.value = mappedMode
         }
 
     var customAccentColor: Long
@@ -822,6 +1038,198 @@ object ThemePrefs {
                 prefs.edit().putBoolean(KEY_NETEASE_SCROBBLE_ENABLED, value).apply()
             }
             _neteaseScrobbleEnabledFlow.value = value
+        }
+
+    var dynamicBgFillMode: DynamicBgFillMode
+        get() = if (::prefs.isInitialized) {
+            DynamicBgFillMode.fromKey(prefs.getString(KEY_DYNAMIC_BG_FILL_MODE, DynamicBgFillMode.CROP_FILL.key))
+        } else _dynamicBgFillModeFlow.value
+        set(value) {
+            if (::prefs.isInitialized) prefs.edit().putString(KEY_DYNAMIC_BG_FILL_MODE, value.key).apply()
+            _dynamicBgFillModeFlow.value = value
+        }
+
+    var dynamicBgSourcePriority: DynamicBgSourcePriority
+        get() = if (::prefs.isInitialized) {
+            DynamicBgSourcePriority.fromKey(prefs.getString(KEY_DYNAMIC_BG_SOURCE_PRIORITY, DynamicBgSourcePriority.DYNAMIC_COVER_THEN_MV.key))
+        } else _dynamicBgSourcePriorityFlow.value
+        set(value) {
+            if (::prefs.isInitialized) prefs.edit().putString(KEY_DYNAMIC_BG_SOURCE_PRIORITY, value.key).apply()
+            _dynamicBgSourcePriorityFlow.value = value
+        }
+
+    var dynamicBgAllowCellular: Boolean
+        get() = if (::prefs.isInitialized) prefs.getBoolean(KEY_DYNAMIC_BG_ALLOW_CELLULAR, true) else _dynamicBgAllowCellularFlow.value
+        set(value) {
+            if (::prefs.isInitialized) prefs.edit().putBoolean(KEY_DYNAMIC_BG_ALLOW_CELLULAR, value).apply()
+            _dynamicBgAllowCellularFlow.value = value
+        }
+
+    // ── 桌面歌词悬浮窗属性 ──
+
+    var floatingLyricEnabled: Boolean
+        get() = if (::prefs.isInitialized) prefs.getBoolean(KEY_FLOATING_LYRIC_ENABLED, false) else _floatingLyricEnabledFlow.value
+        set(value) {
+            if (::prefs.isInitialized) prefs.edit().putBoolean(KEY_FLOATING_LYRIC_ENABLED, value).apply()
+            _floatingLyricEnabledFlow.value = value
+        }
+
+    var floatingLyricLocked: Boolean
+        get() = if (::prefs.isInitialized) prefs.getBoolean(KEY_FLOATING_LYRIC_LOCKED, false) else _floatingLyricLockedFlow.value
+        set(value) {
+            if (::prefs.isInitialized) prefs.edit().putBoolean(KEY_FLOATING_LYRIC_LOCKED, value).apply()
+            _floatingLyricLockedFlow.value = value
+        }
+
+    var floatingLyricExpanded: Boolean
+        get() = if (::prefs.isInitialized) prefs.getBoolean(KEY_FLOATING_LYRIC_EXPANDED, false) else _floatingLyricExpandedFlow.value
+        set(value) {
+            if (::prefs.isInitialized) prefs.edit().putBoolean(KEY_FLOATING_LYRIC_EXPANDED, value).apply()
+            _floatingLyricExpandedFlow.value = value
+        }
+
+    var floatingLyricFontSizeSp: Float
+        get() = (if (::prefs.isInitialized) prefs.getFloat(KEY_FLOATING_LYRIC_FONT_SIZE_SP, 18f) else _floatingLyricFontSizeSpFlow.value).coerceIn(12f, 32f)
+        set(value) {
+            val clamped = value.coerceIn(12f, 32f)
+            if (::prefs.isInitialized) prefs.edit().putFloat(KEY_FLOATING_LYRIC_FONT_SIZE_SP, clamped).apply()
+            _floatingLyricFontSizeSpFlow.value = clamped
+        }
+
+    var floatingLyricFontWeight: Int
+        get() = (if (::prefs.isInitialized) prefs.getInt(KEY_FLOATING_LYRIC_FONT_WEIGHT, 700) else _floatingLyricFontWeightFlow.value).coerceIn(400, 900)
+        set(value) {
+            val clamped = value.coerceIn(400, 900)
+            if (::prefs.isInitialized) prefs.edit().putInt(KEY_FLOATING_LYRIC_FONT_WEIGHT, clamped).apply()
+            _floatingLyricFontWeightFlow.value = clamped
+        }
+
+    var floatingLyricStrokeEnabled: Boolean
+        get() = if (::prefs.isInitialized) prefs.getBoolean(KEY_FLOATING_LYRIC_STROKE_ENABLED, true) else _floatingLyricStrokeEnabledFlow.value
+        set(value) {
+            if (::prefs.isInitialized) prefs.edit().putBoolean(KEY_FLOATING_LYRIC_STROKE_ENABLED, value).apply()
+            _floatingLyricStrokeEnabledFlow.value = value
+        }
+
+    var floatingLyricStrokeWidthDp: Float
+        get() = (if (::prefs.isInitialized) prefs.getFloat(KEY_FLOATING_LYRIC_STROKE_WIDTH_DP, 2.2f) else _floatingLyricStrokeWidthDpFlow.value).coerceIn(0.5f, 5f)
+        set(value) {
+            val clamped = value.coerceIn(0.5f, 5f)
+            if (::prefs.isInitialized) prefs.edit().putFloat(KEY_FLOATING_LYRIC_STROKE_WIDTH_DP, clamped).apply()
+            _floatingLyricStrokeWidthDpFlow.value = clamped
+        }
+
+    var floatingLyricBgAlpha: Float
+        get() = (if (::prefs.isInitialized) prefs.getFloat(KEY_FLOATING_LYRIC_BG_ALPHA, 0.0f) else _floatingLyricBgAlphaFlow.value).coerceIn(0f, 0.9f)
+        set(value) {
+            val clamped = value.coerceIn(0f, 0.9f)
+            if (::prefs.isInitialized) prefs.edit().putFloat(KEY_FLOATING_LYRIC_BG_ALPHA, clamped).apply()
+            _floatingLyricBgAlphaFlow.value = clamped
+        }
+
+    var floatingLyricTextAlignment: FloatingLyricAlignment
+        get() = if (::prefs.isInitialized) {
+            FloatingLyricAlignment.fromKey(prefs.getString(KEY_FLOATING_LYRIC_TEXT_ALIGNMENT, FloatingLyricAlignment.CENTER.key))
+        } else _floatingLyricTextAlignmentFlow.value
+        set(value) {
+            if (::prefs.isInitialized) prefs.edit().putString(KEY_FLOATING_LYRIC_TEXT_ALIGNMENT, value.key).apply()
+            _floatingLyricTextAlignmentFlow.value = value
+        }
+
+    var floatingLyricShowTranslation: Boolean
+        get() = if (::prefs.isInitialized) prefs.getBoolean(KEY_FLOATING_LYRIC_SHOW_TRANSLATION, true) else _floatingLyricShowTranslationFlow.value
+        set(value) {
+            if (::prefs.isInitialized) prefs.edit().putBoolean(KEY_FLOATING_LYRIC_SHOW_TRANSLATION, value).apply()
+            _floatingLyricShowTranslationFlow.value = value
+        }
+
+    var floatingLyricShowRomaji: Boolean
+        get() = if (::prefs.isInitialized) prefs.getBoolean(KEY_FLOATING_LYRIC_SHOW_ROMAJI, true) else _floatingLyricShowRomajiFlow.value
+        set(value) {
+            if (::prefs.isInitialized) prefs.edit().putBoolean(KEY_FLOATING_LYRIC_SHOW_ROMAJI, value).apply()
+            _floatingLyricShowRomajiFlow.value = value
+        }
+
+    var floatingLyricFollowCoverColor: Boolean
+        get() = if (::prefs.isInitialized) prefs.getBoolean(KEY_FLOATING_LYRIC_FOLLOW_COVER_COLOR, true) else _floatingLyricFollowCoverColorFlow.value
+        set(value) {
+            if (::prefs.isInitialized) prefs.edit().putBoolean(KEY_FLOATING_LYRIC_FOLLOW_COVER_COLOR, value).apply()
+            _floatingLyricFollowCoverColorFlow.value = value
+        }
+
+    var floatingLyricCustomActiveColor: Long
+        get() = if (::prefs.isInitialized) prefs.getLong(KEY_FLOATING_LYRIC_CUSTOM_ACTIVE_COLOR, 0xFFCFBCFFL) else _floatingLyricCustomActiveColorFlow.value
+        set(value) {
+            if (::prefs.isInitialized) prefs.edit().putLong(KEY_FLOATING_LYRIC_CUSTOM_ACTIVE_COLOR, value).apply()
+            _floatingLyricCustomActiveColorFlow.value = value
+        }
+
+    var floatingLyricCustomInactiveColor: Long
+        get() = if (::prefs.isInitialized) prefs.getLong(KEY_FLOATING_LYRIC_CUSTOM_INACTIVE_COLOR, 0xFFFFFFFFL) else _floatingLyricCustomInactiveColorFlow.value
+        set(value) {
+            if (::prefs.isInitialized) prefs.edit().putLong(KEY_FLOATING_LYRIC_CUSTOM_INACTIVE_COLOR, value).apply()
+            _floatingLyricCustomInactiveColorFlow.value = value
+        }
+
+    var floatingLyricCustomStrokeColor: Long
+        get() = if (::prefs.isInitialized) prefs.getLong(KEY_FLOATING_LYRIC_CUSTOM_STROKE_COLOR, 0xCC121218L) else _floatingLyricCustomStrokeColorFlow.value
+        set(value) {
+            if (::prefs.isInitialized) prefs.edit().putLong(KEY_FLOATING_LYRIC_CUSTOM_STROKE_COLOR, value).apply()
+            _floatingLyricCustomStrokeColorFlow.value = value
+        }
+
+    var floatingLyricPortraitYFraction: Float
+        get() = (if (::prefs.isInitialized) prefs.getFloat(KEY_FLOATING_LYRIC_PORTRAIT_Y_FRACTION, 0.12f) else _floatingLyricPortraitYFractionFlow.value).coerceIn(0.02f, 0.85f)
+        set(value) {
+            val clamped = value.coerceIn(0.02f, 0.85f)
+            if (::prefs.isInitialized) prefs.edit().putFloat(KEY_FLOATING_LYRIC_PORTRAIT_Y_FRACTION, clamped).apply()
+            _floatingLyricPortraitYFractionFlow.value = clamped
+        }
+
+    var floatingLyricLandscapeYFraction: Float
+        get() = (if (::prefs.isInitialized) prefs.getFloat(KEY_FLOATING_LYRIC_LANDSCAPE_Y_FRACTION, 0.08f) else _floatingLyricLandscapeYFractionFlow.value).coerceIn(0.02f, 0.85f)
+        set(value) {
+            val clamped = value.coerceIn(0.02f, 0.85f)
+            if (::prefs.isInitialized) prefs.edit().putFloat(KEY_FLOATING_LYRIC_LANDSCAPE_Y_FRACTION, clamped).apply()
+            _floatingLyricLandscapeYFractionFlow.value = clamped
+        }
+
+    var floatingLyricCompactWidthDp: Float
+        get() = (if (::prefs.isInitialized) prefs.getFloat(KEY_FLOATING_LYRIC_COMPACT_WIDTH_DP, 310f) else _floatingLyricCompactWidthDpFlow.value).coerceIn(200f, 440f)
+        set(value) {
+            val clamped = value.coerceIn(200f, 440f)
+            if (::prefs.isInitialized) prefs.edit().putFloat(KEY_FLOATING_LYRIC_COMPACT_WIDTH_DP, clamped).apply()
+            _floatingLyricCompactWidthDpFlow.value = clamped
+        }
+
+    var floatingLyricCompactHeightDp: Float
+        get() = (if (::prefs.isInitialized) prefs.getFloat(KEY_FLOATING_LYRIC_COMPACT_HEIGHT_DP, 96f) else _floatingLyricCompactHeightDpFlow.value).coerceIn(44f, 180f)
+        set(value) {
+            val clamped = value.coerceIn(44f, 180f)
+            if (::prefs.isInitialized) prefs.edit().putFloat(KEY_FLOATING_LYRIC_COMPACT_HEIGHT_DP, clamped).apply()
+            _floatingLyricCompactHeightDpFlow.value = clamped
+        }
+
+    var floatingLyricExpandedHeightDp: Float
+        get() = (if (::prefs.isInitialized) prefs.getFloat(KEY_FLOATING_LYRIC_EXPANDED_HEIGHT_DP, 320f) else _floatingLyricExpandedHeightDpFlow.value).coerceIn(220f, 520f)
+        set(value) {
+            val clamped = value.coerceIn(220f, 520f)
+            if (::prefs.isInitialized) prefs.edit().putFloat(KEY_FLOATING_LYRIC_EXPANDED_HEIGHT_DP, clamped).apply()
+            _floatingLyricExpandedHeightDpFlow.value = clamped
+        }
+
+    var floatingLyricAutoHideOnPause: Boolean
+        get() = if (::prefs.isInitialized) prefs.getBoolean(KEY_FLOATING_LYRIC_AUTO_HIDE_ON_PAUSE, true) else _floatingLyricAutoHideOnPauseFlow.value
+        set(value) {
+            if (::prefs.isInitialized) prefs.edit().putBoolean(KEY_FLOATING_LYRIC_AUTO_HIDE_ON_PAUSE, value).apply()
+            _floatingLyricAutoHideOnPauseFlow.value = value
+        }
+
+    var floatingLyricAutoHideInPlayerScreen: Boolean
+        get() = if (::prefs.isInitialized) prefs.getBoolean(KEY_FLOATING_LYRIC_AUTO_HIDE_IN_PLAYER, true) else _floatingLyricAutoHideInPlayerScreenFlow.value
+        set(value) {
+            if (::prefs.isInitialized) prefs.edit().putBoolean(KEY_FLOATING_LYRIC_AUTO_HIDE_IN_PLAYER, value).apply()
+            _floatingLyricAutoHideInPlayerScreenFlow.value = value
         }
 }
 

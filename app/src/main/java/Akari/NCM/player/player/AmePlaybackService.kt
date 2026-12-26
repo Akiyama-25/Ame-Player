@@ -4,6 +4,7 @@ import Akari.NCM.player.MainActivity
 import Akari.NCM.player.R
 import Akari.NCM.player.core.AppLogger
 import Akari.NCM.player.data.ThemePrefs
+import Akari.NCM.player.player.floating.FloatingLyricController
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -50,6 +51,9 @@ class AmePlaybackService : MediaSessionService() {
 
     @Inject
     lateinit var playerEngine: AmePlayerEngine
+
+    @Inject
+    lateinit var floatingLyricController: FloatingLyricController
 
     private var mediaSession: MediaSession? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -159,6 +163,7 @@ class AmePlaybackService : MediaSessionService() {
         mediaSession = session
         // 显式注册 MediaSession，确保 MediaNotificationManager 与系统媒体控制器（超级岛/流体云/实况窗）立即生效
         addSession(session)
+        floatingLyricController.bindHost()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -248,6 +253,7 @@ class AmePlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        floatingLyricController.unbindHost()
         serviceScope.cancel()
         // 只释放 MediaSession，不释放 ExoPlayer（由 AmePlayerEngine 管理）
         mediaSession?.let {

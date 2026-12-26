@@ -1,6 +1,7 @@
 package Akari.NCM.player.data
 
 import Akari.NCM.player.core.HomepageMode
+import Akari.NCM.player.core.MvResolution
 import Akari.NCM.player.core.QualityLevel
 import Akari.NCM.player.core.UserProfile
 import Akari.NCM.player.core.UserProfileValidator
@@ -69,6 +70,36 @@ class UserSessionManager @Inject constructor(
 
     private val _homepageModeState = MutableStateFlow(getHomepageMode())
     val homepageModeState: StateFlow<HomepageMode> = _homepageModeState.asStateFlow()
+
+    private val _mvNetworkResolutionIsolationState = MutableStateFlow(isMvNetworkResolutionIsolationEnabled())
+    val mvNetworkResolutionIsolationState: StateFlow<Boolean> = _mvNetworkResolutionIsolationState.asStateFlow()
+
+    private val _mvResolutionState = MutableStateFlow(getMvResolution())
+    val mvResolutionState: StateFlow<MvResolution> = _mvResolutionState.asStateFlow()
+
+    private val _mvWifiResolutionState = MutableStateFlow(getMvWifiResolution())
+    val mvWifiResolutionState: StateFlow<MvResolution> = _mvWifiResolutionState.asStateFlow()
+
+    private val _mvCellularResolutionState = MutableStateFlow(getMvCellularResolution())
+    val mvCellularResolutionState: StateFlow<MvResolution> = _mvCellularResolutionState.asStateFlow()
+
+    private val _bgVideoResolutionSeparatedState = MutableStateFlow(isBgVideoResolutionSeparated())
+    val bgVideoResolutionSeparatedState: StateFlow<Boolean> = _bgVideoResolutionSeparatedState.asStateFlow()
+
+    private val _bgVideoResolutionState = MutableStateFlow(getBgVideoResolution())
+    val bgVideoResolutionState: StateFlow<MvResolution> = _bgVideoResolutionState.asStateFlow()
+
+    private val _bgVideoWifiResolutionState = MutableStateFlow(getBgVideoWifiResolution())
+    val bgVideoWifiResolutionState: StateFlow<MvResolution> = _bgVideoWifiResolutionState.asStateFlow()
+
+    private val _bgVideoCellularResolutionState = MutableStateFlow(getBgVideoCellularResolution())
+    val bgVideoCellularResolutionState: StateFlow<MvResolution> = _bgVideoCellularResolutionState.asStateFlow()
+
+    private val _videoCacheMaxMbState = MutableStateFlow(getVideoCacheMaxMb())
+    val videoCacheMaxMbState: StateFlow<Int> = _videoCacheMaxMbState.asStateFlow()
+
+    private val _mvAutoResumeMusicOnExitState = MutableStateFlow(isMvAutoResumeMusicOnExitEnabled())
+    val mvAutoResumeMusicOnExitState: StateFlow<Boolean> = _mvAutoResumeMusicOnExitState.asStateFlow()
 
     init {
         // 自动净化历史残留的脏 Cookie（移除 Path, Expires, Max-Age 等服务端指示）
@@ -396,6 +427,141 @@ class UserSessionManager @Inject constructor(
         _homepageModeState.value = mode
     }
 
+    // ── MV 清晰度与动态背景清晰度分离策略 ──────────────────────────────────────
+
+    fun isMvNetworkResolutionIsolationEnabled(): Boolean {
+        return prefs.getBoolean(KEY_MV_NETWORK_RESOLUTION_ISOLATION, false)
+    }
+
+    fun setMvNetworkResolutionIsolationEnabled(enabled: Boolean) {
+        val editor = prefs.edit().putBoolean(KEY_MV_NETWORK_RESOLUTION_ISOLATION, enabled)
+        if (enabled && !prefs.contains(KEY_MV_WIFI_RESOLUTION)) {
+            val currentUnified = getMvResolution()
+            editor.putInt(KEY_MV_WIFI_RESOLUTION, currentUnified.value)
+            _mvWifiResolutionState.value = currentUnified
+        }
+        editor.apply()
+        _mvNetworkResolutionIsolationState.value = enabled
+    }
+
+    fun getMvResolution(): MvResolution {
+        return MvResolution.fromValue(prefs.getInt(KEY_MV_RESOLUTION, MvResolution.P1080.value))
+    }
+
+    fun saveMvResolution(resolution: MvResolution) {
+        prefs.edit().putInt(KEY_MV_RESOLUTION, resolution.value).apply()
+        _mvResolutionState.value = resolution
+    }
+
+    fun getMvWifiResolution(): MvResolution {
+        return if (prefs.contains(KEY_MV_WIFI_RESOLUTION)) {
+            MvResolution.fromValue(prefs.getInt(KEY_MV_WIFI_RESOLUTION, MvResolution.P1080.value))
+        } else {
+            getMvResolution()
+        }
+    }
+
+    fun saveMvWifiResolution(resolution: MvResolution) {
+        prefs.edit().putInt(KEY_MV_WIFI_RESOLUTION, resolution.value).apply()
+        _mvWifiResolutionState.value = resolution
+    }
+
+    fun getMvCellularResolution(): MvResolution {
+        return MvResolution.fromValue(prefs.getInt(KEY_MV_CELLULAR_RESOLUTION, MvResolution.P720.value))
+    }
+
+    fun saveMvCellularResolution(resolution: MvResolution) {
+        prefs.edit().putInt(KEY_MV_CELLULAR_RESOLUTION, resolution.value).apply()
+        _mvCellularResolutionState.value = resolution
+    }
+
+    fun getActiveMvResolution(isWifi: Boolean = isWifiConnected()): MvResolution {
+        return if (isMvNetworkResolutionIsolationEnabled()) {
+            if (isWifi) getMvWifiResolution() else getMvCellularResolution()
+        } else {
+            getMvResolution()
+        }
+    }
+
+    fun saveActiveMvResolution(resolution: MvResolution, isWifi: Boolean = isWifiConnected()) {
+        if (isMvNetworkResolutionIsolationEnabled()) {
+            if (isWifi) saveMvWifiResolution(resolution) else saveMvCellularResolution(resolution)
+        } else {
+            saveMvResolution(resolution)
+        }
+    }
+
+    fun isBgVideoResolutionSeparated(): Boolean {
+        return prefs.getBoolean(KEY_BG_VIDEO_RESOLUTION_SEPARATED, false)
+    }
+
+    fun setBgVideoResolutionSeparated(separated: Boolean) {
+        prefs.edit().putBoolean(KEY_BG_VIDEO_RESOLUTION_SEPARATED, separated).apply()
+        _bgVideoResolutionSeparatedState.value = separated
+    }
+
+    fun getBgVideoResolution(): MvResolution {
+        return MvResolution.fromValue(prefs.getInt(KEY_BG_VIDEO_RESOLUTION, MvResolution.P720.value))
+    }
+
+    fun saveBgVideoResolution(resolution: MvResolution) {
+        prefs.edit().putInt(KEY_BG_VIDEO_RESOLUTION, resolution.value).apply()
+        _bgVideoResolutionState.value = resolution
+    }
+
+    fun getBgVideoWifiResolution(): MvResolution {
+        return if (prefs.contains(KEY_BG_VIDEO_WIFI_RESOLUTION)) {
+            MvResolution.fromValue(prefs.getInt(KEY_BG_VIDEO_WIFI_RESOLUTION, MvResolution.P720.value))
+        } else {
+            getBgVideoResolution()
+        }
+    }
+
+    fun saveBgVideoWifiResolution(resolution: MvResolution) {
+        prefs.edit().putInt(KEY_BG_VIDEO_WIFI_RESOLUTION, resolution.value).apply()
+        _bgVideoWifiResolutionState.value = resolution
+    }
+
+    fun getBgVideoCellularResolution(): MvResolution {
+        return MvResolution.fromValue(prefs.getInt(KEY_BG_VIDEO_CELLULAR_RESOLUTION, MvResolution.P480.value))
+    }
+
+    fun saveBgVideoCellularResolution(resolution: MvResolution) {
+        prefs.edit().putInt(KEY_BG_VIDEO_CELLULAR_RESOLUTION, resolution.value).apply()
+        _bgVideoCellularResolutionState.value = resolution
+    }
+
+    fun getActiveDynamicBgResolution(isWifi: Boolean = isWifiConnected()): MvResolution {
+        if (!isBgVideoResolutionSeparated()) {
+            return getActiveMvResolution(isWifi)
+        }
+        return if (isMvNetworkResolutionIsolationEnabled()) {
+            if (isWifi) getBgVideoWifiResolution() else getBgVideoCellularResolution()
+        } else {
+            getBgVideoResolution()
+        }
+    }
+
+    fun getVideoCacheMaxMb(): Int {
+        return prefs.getInt(KEY_VIDEO_CACHE_MAX_MB, VideoCacheManager.DEFAULT_CACHE_MAX_MB)
+            .coerceIn(50, 2048)
+    }
+
+    fun saveVideoCacheMaxMb(mb: Int) {
+        val clamped = mb.coerceIn(50, 2048)
+        prefs.edit().putInt(KEY_VIDEO_CACHE_MAX_MB, clamped).apply()
+        _videoCacheMaxMbState.value = clamped
+    }
+
+    fun isMvAutoResumeMusicOnExitEnabled(): Boolean {
+        return prefs.getBoolean(KEY_MV_AUTO_RESUME_MUSIC_ON_EXIT, true)
+    }
+
+    fun setMvAutoResumeMusicOnExitEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_MV_AUTO_RESUME_MUSIC_ON_EXIT, enabled).apply()
+        _mvAutoResumeMusicOnExitState.value = enabled
+    }
+
     companion object {
         private const val PREF_NAME = "ncm_user_session"
         private const val KEY_COOKIE = "user_cookie"
@@ -412,6 +578,16 @@ class UserSessionManager @Inject constructor(
         private const val KEY_GUEST_PROFILE = "guest_user_profile"
         private const val KEY_API_BASE_URL = "api_base_url"
         private const val KEY_HOMEPAGE_MODE = "homepage_mode"
+        private const val KEY_MV_NETWORK_RESOLUTION_ISOLATION = "mv_network_resolution_isolation"
+        private const val KEY_MV_RESOLUTION = "mv_resolution"
+        private const val KEY_MV_WIFI_RESOLUTION = "mv_wifi_resolution"
+        private const val KEY_MV_CELLULAR_RESOLUTION = "mv_cellular_resolution"
+        private const val KEY_BG_VIDEO_RESOLUTION_SEPARATED = "bg_video_resolution_separated"
+        private const val KEY_BG_VIDEO_RESOLUTION = "bg_video_resolution"
+        private const val KEY_BG_VIDEO_WIFI_RESOLUTION = "bg_video_wifi_resolution"
+        private const val KEY_BG_VIDEO_CELLULAR_RESOLUTION = "bg_video_cellular_resolution"
+        private const val KEY_VIDEO_CACHE_MAX_MB = "video_cache_max_mb"
+        private const val KEY_MV_AUTO_RESUME_MUSIC_ON_EXIT = "mv_auto_resume_music_on_exit"
         const val DEFAULT_API_BASE_URL = "https://interface.music.163.com"
         const val DEFAULT_DOWNLOAD_PATH = "/storage/emulated/0/Download/netease/cloudmusic/Music/"
         const val GUEST_AVATAR_FILENAME = "guest_avatar.jpg"

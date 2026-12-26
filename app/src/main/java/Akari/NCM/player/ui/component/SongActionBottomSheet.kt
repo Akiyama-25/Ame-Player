@@ -15,6 +15,7 @@ import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.ManageSearch
+import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -47,6 +48,7 @@ fun SongActionBottomSheet(
     onAddToPlaylist: () -> Unit,
     onDownloadClick: (() -> Unit)? = null,
     onEmbedMetadataClick: (() -> Unit)? = null,
+    onWatchMv: (() -> Unit)? = null,
     onRemoveFromCurrentPlaylist: (() -> Unit)? = null
 ) {
     ModalBottomSheet(
@@ -71,6 +73,7 @@ fun SongActionBottomSheet(
             onAddToPlaylist = onAddToPlaylist,
             onDownloadClick = onDownloadClick,
             onEmbedMetadataClick = onEmbedMetadataClick,
+            onWatchMv = onWatchMv,
             onRemoveFromCurrentPlaylist = onRemoveFromCurrentPlaylist
         )
     }
@@ -93,6 +96,7 @@ internal fun SongActionSheetContent(
     onAddToPlaylist: () -> Unit,
     onDownloadClick: (() -> Unit)? = null,
     onEmbedMetadataClick: (() -> Unit)? = null,
+    onWatchMv: (() -> Unit)? = null,
     onRemoveFromCurrentPlaylist: (() -> Unit)? = null
 ) {
     Column(
@@ -203,6 +207,18 @@ internal fun SongActionSheetContent(
             )
         }
 
+
+        if (onWatchMv != null && media is PlayableMedia.Online && media.mvId > 0L) {
+            SongActionItem(
+                icon = Icons.Rounded.SmartDisplay,
+                title = "观看 MV",
+                modifier = Modifier.testTag("song_action_watch_mv"),
+                onClick = {
+                    onDismiss()
+                    onWatchMv()
+                }
+            )
+        }
 
         if (showEmbedMetadataAction && onEmbedMetadataClick != null) {
             SongActionItem(

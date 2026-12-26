@@ -23,6 +23,10 @@ import Akari.NCM.player.data.PlaylistSortMode
 import Akari.NCM.player.data.SearchHistoryManager
 import Akari.NCM.player.data.ThemePrefs
 import Akari.NCM.player.data.UserSessionManager
+import Akari.NCM.player.data.VideoCacheManager
+import Akari.NCM.player.player.floating.FloatingLyricController
+import Akari.NCM.player.player.video.PlayerDynamicBgController
+import Akari.NCM.player.ui.mv.MvPlayerActivity
 import Akari.NCM.player.player.AmePlayerEngine
 import Akari.NCM.player.ui.component.AdaptiveButtonGroup
 import Akari.NCM.player.ui.component.AdaptiveButtonSpec
@@ -149,7 +153,10 @@ enum class TopLevelScreen {
 fun MainScreen(
     playerEngine: AmePlayerEngine,
     openPlayerRequests: kotlinx.coroutines.flow.StateFlow<Int> = kotlinx.coroutines.flow.MutableStateFlow(0),
-    openRecognitionRequests: kotlinx.coroutines.flow.StateFlow<Int> = kotlinx.coroutines.flow.MutableStateFlow(0)
+    openRecognitionRequests: kotlinx.coroutines.flow.StateFlow<Int> = kotlinx.coroutines.flow.MutableStateFlow(0),
+    dynamicBgController: PlayerDynamicBgController? = null,
+    floatingLyricController: FloatingLyricController? = null,
+    videoCacheManager: VideoCacheManager? = null
 ) {
     val currentMedia by playerEngine.currentMedia.collectAsState()
     val isPlaying by playerEngine.isPlaying.collectAsState()
@@ -1924,7 +1931,9 @@ fun MainScreen(
                         )
                     },
                     sharedCoverPalette = Triple(queueActiveTrack, queuePalette, queueBlurCoverBg),
-                    isSystemBarOverrideActive = showPlayerScreen
+                    isSystemBarOverrideActive = showPlayerScreen,
+                    dynamicBgController = dynamicBgController,
+                    floatingLyricController = floatingLyricController
                 )
             }
         }
@@ -1965,6 +1974,8 @@ fun MainScreen(
                     audioDownloadManager = audioDownloadManager,
                     onOpenLog = { showLogScreen = true },
                     onOpenWebLogin = { showWebLoginScreen = true },
+                    floatingLyricController = floatingLyricController,
+                    videoCacheManager = videoCacheManager,
                     backHandlerEnabled = !showLogScreen && !showWebLoginScreen,
                     onBack = { showSettingsScreen = false }
                 )
@@ -2184,6 +2195,18 @@ fun MainScreen(
             onAddToPlaylist = {
                 songToAddToPlaylist = targetActionMedia
             },
+            onWatchMv = if (targetActionMedia is PlayableMedia.Online && targetActionMedia.mvId > 0L) {
+                {
+                    context.startActivity(
+                        MvPlayerActivity.createIntent(
+                            context = context,
+                            mvId = targetActionMedia.mvId,
+                            title = targetActionMedia.title,
+                            artist = targetActionMedia.artist
+                        )
+                    )
+                }
+            } else null,
             onDownloadClick = {
                 downloadableMedia?.let { pendingDownloadSong = it }
             },
