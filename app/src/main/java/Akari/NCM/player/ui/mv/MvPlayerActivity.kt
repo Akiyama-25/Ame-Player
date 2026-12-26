@@ -505,7 +505,7 @@ private fun MvPlayerScreen(
                 }
 
                 // 覆盖控制栏（PiP 时完全隐藏）
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = controlsVisible && !isInPip,
                     enter = fadeIn(),
                     exit = fadeOut(),
