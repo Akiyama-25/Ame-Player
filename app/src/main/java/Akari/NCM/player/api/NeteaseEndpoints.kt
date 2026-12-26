@@ -108,5 +108,22 @@ internal object NeteaseEndpoints {
     // Audio recognition (Shazam v2 audio fingerprint match)
     const val URL_AUDIO_MATCH = "$HOST_SERVICE/api/music/audio/match"
 
+    // MV & Dynamic Cover endpoints
+    const val PATH_EAPI_MV_DETAIL = "/api/v1/mv/detail"
+    const val URL_EAPI_MV_DETAIL = "$HOST_SERVICE/eapi/v1/mv/detail"
+    const val URL_WEAPI_MV_DETAIL = "$HOST_DEFAULT/weapi/v1/mv/detail"
+
+    const val PATH_EAPI_MV_URL = "/api/song/enhance/play/mv/url"
+    const val URL_EAPI_MV_URL = "$HOST_SERVICE/eapi/song/enhance/play/mv/url"
+    const val URL_WEAPI_MV_URL = "$HOST_DEFAULT/weapi/song/enhance/play/mv/url"
+
+    const val PATH_EAPI_SIMI_MV = "/api/discovery/simiMV"
+    const val URL_EAPI_SIMI_MV = "$HOST_SERVICE/eapi/discovery/simiMV"
+    const val URL_WEAPI_SIMI_MV = "$HOST_DEFAULT/weapi/discovery/simiMV"
+
+    const val PATH_EAPI_SONG_DYNAMIC_COVER = "/api/song/dynamic/cover"
+    const val URL_EAPI_SONG_DYNAMIC_COVER = "$HOST_SERVICE/eapi/song/dynamic/cover"
+    const val URL_WEAPI_SONG_DYNAMIC_COVER = "$HOST_DEFAULT/weapi/song/dynamic/cover"
+
     const val QR_LOGIN_URL_PREFIX = "https://music.163.com/login?codekey="
 }

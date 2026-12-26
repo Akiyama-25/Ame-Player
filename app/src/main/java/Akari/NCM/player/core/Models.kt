@@ -41,7 +41,8 @@ sealed class PlayableMedia {
         val transName: String? = null,
         val matchedLyric: String? = null,
         val albumId: Long = 0L,
-        val artistsList: List<NcmArtistBrief> = emptyList()
+        val artistsList: List<NcmArtistBrief> = emptyList(),
+        val mvId: Long = 0L
     ) : PlayableMedia()
 
     val isLocal: Boolean get() = this is LocalNcm

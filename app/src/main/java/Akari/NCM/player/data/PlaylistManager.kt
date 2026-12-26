@@ -43,7 +43,8 @@ data class PlayableMediaDTO(
     val albumId: Long = 0L,
     val artistsList: List<NcmArtistBrief> = emptyList(),
     val hasEmbeddedNcmMetadata: Boolean = false,
-    val cloudSongId: Long? = null
+    val cloudSongId: Long? = null,
+    val mvId: Long = 0L
 ) {
     fun toPlayableMedia(): PlayableMedia {
         val resolvedId = cloudSongId?.takeIf { it > 0L }?.toString() ?: id
@@ -74,7 +75,8 @@ data class PlayableMediaDTO(
                 alias = alias,
                 transName = transName,
                 albumId = albumId,
-                artistsList = artistsList
+                artistsList = artistsList,
+                mvId = mvId
             )
         }
     }
@@ -111,7 +113,8 @@ data class PlayableMediaDTO(
                     transName = media.transName,
                     albumId = media.albumId,
                     artistsList = media.artistsList,
-                    cloudSongId = effectiveCloudId ?: media.id.toLongOrNull()?.takeIf { it > 0L }
+                    cloudSongId = effectiveCloudId ?: media.id.toLongOrNull()?.takeIf { it > 0L },
+                    mvId = media.mvId
                 )
             }
         }

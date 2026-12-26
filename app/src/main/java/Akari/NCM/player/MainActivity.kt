@@ -2,7 +2,10 @@ package Akari.NCM.player
 
 import Akari.NCM.player.data.AppUpdateManager
 import Akari.NCM.player.player.AmePlayerEngine
+import Akari.NCM.player.data.VideoCacheManager
 import Akari.NCM.player.player.AmePlaybackService
+import Akari.NCM.player.player.floating.FloatingLyricController
+import Akari.NCM.player.player.video.PlayerDynamicBgController
 import Akari.NCM.player.ui.screen.MainScreen
 import Akari.NCM.player.ui.theme.AmePlayerTheme
 import android.content.ComponentName
@@ -25,6 +28,15 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var playerEngine: AmePlayerEngine
+
+    @Inject
+    lateinit var dynamicBgController: PlayerDynamicBgController
+
+    @Inject
+    lateinit var floatingLyricController: FloatingLyricController
+
+    @Inject
+    lateinit var videoCacheManager: VideoCacheManager
 
     private val openPlayerRequests = kotlinx.coroutines.flow.MutableStateFlow(0)
     private val openRecognitionRequests = kotlinx.coroutines.flow.MutableStateFlow(0)
@@ -86,7 +98,10 @@ class MainActivity : ComponentActivity() {
                 MainScreen(
                     playerEngine = playerEngine,
                     openPlayerRequests = openPlayerRequests,
-                    openRecognitionRequests = openRecognitionRequests
+                    openRecognitionRequests = openRecognitionRequests,
+                    dynamicBgController = dynamicBgController,
+                    floatingLyricController = floatingLyricController,
+                    videoCacheManager = videoCacheManager
                 )
             }
         }

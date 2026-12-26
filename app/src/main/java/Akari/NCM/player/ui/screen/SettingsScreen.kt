@@ -18,7 +18,14 @@ import Akari.NCM.player.data.LoudnessOffsetMode
 import Akari.NCM.player.data.ThemePrefs
 import Akari.NCM.player.data.UpdateChannel
 import Akari.NCM.player.data.UpdateCheckResult
+import Akari.NCM.player.core.MvResolution
+import Akari.NCM.player.data.DynamicBgFillMode
+import Akari.NCM.player.data.DynamicBgSourcePriority
+import Akari.NCM.player.data.PlayerBackgroundMode
 import Akari.NCM.player.data.UserSessionManager
+import Akari.NCM.player.data.VideoCacheManager
+import Akari.NCM.player.player.floating.FloatingLyricController
+import Akari.NCM.player.ui.component.FloatingLyricSettingsSheet
 import Akari.NCM.player.ui.component.AdaptiveButtonGroup
 import Akari.NCM.player.ui.component.AdaptiveButtonSpec
 import Akari.NCM.player.ui.component.ExpressiveButtonStyle
@@ -117,6 +124,8 @@ fun SettingsScreen(
     audioDownloadManager: Akari.NCM.player.data.AudioDownloadManager? = null,
     onOpenLog: () -> Unit = {},
     onOpenWebLogin: (() -> Unit)? = null,
+    floatingLyricController: FloatingLyricController? = null,
+    videoCacheManager: VideoCacheManager? = null,
     initialCategory: SettingsCategory? = null,
     backHandlerEnabled: Boolean = true,
     onBack: () -> Unit
@@ -267,6 +276,27 @@ fun SettingsScreen(
     val contrastLevel by ThemePrefs.contrastLevelFlow.collectAsState()
     val useMaterialBg by ThemePrefs.useMaterialBgFlow.collectAsState()
     val playerBlurCoverBg by ThemePrefs.playerBlurCoverBgFlow.collectAsState()
+    val playerBackgroundMode by ThemePrefs.playerBackgroundModeFlow.collectAsState()
+    val dynamicBgFillMode by ThemePrefs.dynamicBgFillModeFlow.collectAsState()
+    val dynamicBgSourcePriority by ThemePrefs.dynamicBgSourcePriorityFlow.collectAsState()
+    val dynamicBgAllowCellular by ThemePrefs.dynamicBgAllowCellularFlow.collectAsState()
+    val mvNetworkIsolation by sessionManager.mvNetworkResolutionIsolationState.collectAsState()
+    val mvResolution by sessionManager.mvResolutionState.collectAsState()
+    val mvWifiResolution by sessionManager.mvWifiResolutionState.collectAsState()
+    val mvCellularResolution by sessionManager.mvCellularResolutionState.collectAsState()
+    val bgVideoResSeparated by sessionManager.bgVideoResolutionSeparatedState.collectAsState()
+    val bgVideoResolution by sessionManager.bgVideoResolutionState.collectAsState()
+    val bgVideoWifiResolution by sessionManager.bgVideoWifiResolutionState.collectAsState()
+    val bgVideoCellularResolution by sessionManager.bgVideoCellularResolutionState.collectAsState()
+    val mvAutoResumeMusic by sessionManager.mvAutoResumeMusicOnExitState.collectAsState()
+    val floatingLyricEnabled by ThemePrefs.floatingLyricEnabledFlow.collectAsState()
+    val floatingLyricLocked by ThemePrefs.floatingLyricLockedFlow.collectAsState()
+    var showMvResPickerMode by remember { mutableStateOf<String?>(null) }
+    var showBgModeDialog by remember { mutableStateOf(false) }
+    var showBgFillDialog by remember { mutableStateOf(false) }
+    var showBgSourceDialog by remember { mutableStateOf(false) }
+    var showFloatingLyricSheet by remember { mutableStateOf(false) }
+    var videoCacheBytes by remember { mutableStateOf(videoCacheManager?.getCacheSizeBytes() ?: 0L) }
     val accentColorLong by ThemePrefs.accentColorFlow.collectAsState()
 
     val currentLogLevel by AppLogger.currentLevel.collectAsState()
@@ -281,6 +311,7 @@ fun SettingsScreen(
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                 canPostPromoted = islandManager.canPostLiveUpdates()
+                videoCacheBytes = videoCacheManager?.getCacheSizeBytes() ?: 0L
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -794,6 +825,158 @@ fun SettingsScreen(
                                                 onClick = { showSpecialFallbackDialog = true },
                                                 modifier = Modifier.testTag("setting_special_quality_fallback")
                                             )
+
+                                            SettingsInnerDivider()
+
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable {
+                                                        sessionManager.setMvNetworkResolutionIsolationEnabled(!mvNetworkIsolation)
+                                                    }
+                                                    .padding(horizontal = 18.dp, vertical = 12.dp)
+                                                    .testTag("setting_mv_network_isolation"),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "Wi-Fi / 移动数据 MV 清晰度隔离",
+                                                    style = MaterialTheme.typography.bodyLarge,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    fontWeight = FontWeight.Medium,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                Switch(
+                                                    checked = mvNetworkIsolation,
+                                                    onCheckedChange = { sessionManager.setMvNetworkResolutionIsolationEnabled(it) }
+                                                )
+                                            }
+
+                                            SettingsInnerDivider()
+
+                                            if (!mvNetworkIsolation) {
+                                                SettingItem(
+                                                    title = "默认 MV 清晰度",
+                                                    subtitle = mvResolution.label,
+                                                    onClick = { showMvResPickerMode = "mv_unified" },
+                                                    modifier = Modifier.testTag("setting_mv_resolution")
+                                                )
+                                            } else {
+                                                SettingItem(
+                                                    title = "Wi-Fi 默认 MV 清晰度",
+                                                    subtitle = mvWifiResolution.label,
+                                                    onClick = { showMvResPickerMode = "mv_wifi" },
+                                                    modifier = Modifier.testTag("setting_mv_wifi_resolution")
+                                                )
+                                                SettingsInnerDivider()
+                                                SettingItem(
+                                                    title = "移动数据默认 MV 清晰度",
+                                                    subtitle = mvCellularResolution.label,
+                                                    onClick = { showMvResPickerMode = "mv_cellular" },
+                                                    modifier = Modifier.testTag("setting_mv_cellular_resolution")
+                                                )
+                                            }
+
+                                            SettingsInnerDivider()
+
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable {
+                                                        sessionManager.setBgVideoResolutionSeparated(!bgVideoResSeparated)
+                                                    }
+                                                    .padding(horizontal = 18.dp, vertical = 12.dp)
+                                                    .testTag("setting_bg_video_res_separated"),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "动态背景清晰度独立设置",
+                                                    style = MaterialTheme.typography.bodyLarge,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    fontWeight = FontWeight.Medium,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                Switch(
+                                                    checked = bgVideoResSeparated,
+                                                    onCheckedChange = { sessionManager.setBgVideoResolutionSeparated(it) }
+                                                )
+                                            }
+
+                                            if (bgVideoResSeparated) {
+                                                SettingsInnerDivider()
+                                                if (!mvNetworkIsolation) {
+                                                    SettingItem(
+                                                        title = "动态背景清晰度",
+                                                        subtitle = bgVideoResolution.label,
+                                                        onClick = { showMvResPickerMode = "bg_unified" },
+                                                        modifier = Modifier.testTag("setting_bg_video_resolution")
+                                                    )
+                                                } else {
+                                                    SettingItem(
+                                                        title = "Wi-Fi 动态背景清晰度",
+                                                        subtitle = bgVideoWifiResolution.label,
+                                                        onClick = { showMvResPickerMode = "bg_wifi" },
+                                                        modifier = Modifier.testTag("setting_bg_video_wifi_resolution")
+                                                    )
+                                                    SettingsInnerDivider()
+                                                    SettingItem(
+                                                        title = "移动数据动态背景清晰度",
+                                                        subtitle = bgVideoCellularResolution.label,
+                                                        onClick = { showMvResPickerMode = "bg_cellular" },
+                                                        modifier = Modifier.testTag("setting_bg_video_cellular_resolution")
+                                                    )
+                                                }
+                                            }
+
+                                            SettingsInnerDivider()
+
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable {
+                                                        sessionManager.setMvAutoResumeMusicOnExitEnabled(!mvAutoResumeMusic)
+                                                    }
+                                                    .padding(horizontal = 18.dp, vertical = 12.dp)
+                                                    .testTag("setting_mv_auto_resume_music"),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "退出 MV 自动续播音乐",
+                                                    style = MaterialTheme.typography.bodyLarge,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    fontWeight = FontWeight.Medium,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                Switch(
+                                                    checked = mvAutoResumeMusic,
+                                                    onCheckedChange = { sessionManager.setMvAutoResumeMusicOnExitEnabled(it) }
+                                                )
+                                            }
+
+                                            if (videoCacheManager != null) {
+                                                SettingsInnerDivider()
+                                                val cacheSizeLabel = remember(videoCacheBytes) {
+                                                    val mb = videoCacheBytes / (1024.0 * 1024.0)
+                                                    String.format("%.1f MB", mb)
+                                                }
+                                                SettingItem(
+                                                    title = "清理视频缓存",
+                                                    subtitle = cacheSizeLabel,
+                                                    onClick = {
+                                                        scope.launch(Dispatchers.IO) {
+                                                            videoCacheManager.clearCache()
+                                                            val after = videoCacheManager.getCacheSizeBytes()
+                                                            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                                                                videoCacheBytes = after
+                                                                Toast.makeText(context, "视频缓存已清理", Toast.LENGTH_SHORT).show()
+                                                            }
+                                                        }
+                                                    },
+                                                    modifier = Modifier.testTag("setting_clear_video_cache")
+                                                )
+                                            }
 
                                             SettingsInnerDivider()
 
@@ -1461,6 +1644,54 @@ fun SettingsScreen(
                                                     modifier = Modifier.testTag("switch_setting_player_blur_cover_bg")
                                                 )
                                             }
+
+                                            SettingsInnerDivider()
+
+                                            SettingItem(
+                                                title = "播放界面背景模式",
+                                                subtitle = playerBackgroundMode.label,
+                                                onClick = { showBgModeDialog = true },
+                                                modifier = Modifier.testTag("setting_player_background_mode")
+                                            )
+
+                                            if (playerBackgroundMode == PlayerBackgroundMode.DYNAMIC_VIDEO) {
+                                                SettingsInnerDivider()
+                                                SettingItem(
+                                                    title = "动态背景填充方式",
+                                                    subtitle = dynamicBgFillMode.label,
+                                                    onClick = { showBgFillDialog = true },
+                                                    modifier = Modifier.testTag("setting_dynamic_bg_fill_mode")
+                                                )
+                                                SettingsInnerDivider()
+                                                SettingItem(
+                                                    title = "动态背景片源策略",
+                                                    subtitle = dynamicBgSourcePriority.label,
+                                                    onClick = { showBgSourceDialog = true },
+                                                    modifier = Modifier.testTag("setting_dynamic_bg_source_priority")
+                                                )
+                                                SettingsInnerDivider()
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clickable { ThemePrefs.dynamicBgAllowCellular = !dynamicBgAllowCellular }
+                                                        .padding(horizontal = 18.dp, vertical = 12.dp)
+                                                        .testTag("setting_dynamic_bg_allow_cellular"),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = "移动网络加载动态背景",
+                                                        style = MaterialTheme.typography.bodyLarge,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        fontWeight = FontWeight.Medium,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(12.dp))
+                                                    Switch(
+                                                        checked = dynamicBgAllowCellular,
+                                                        onCheckedChange = { ThemePrefs.dynamicBgAllowCellular = it }
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1672,6 +1903,19 @@ fun SettingsScreen(
                                                     modifier = Modifier.testTag("switch_live_island")
                                                 )
                                             }
+
+                                            SettingsInnerDivider()
+
+                                            SettingItem(
+                                                title = "桌面歌词悬浮窗",
+                                                subtitle = when {
+                                                    !floatingLyricEnabled -> "已关闭"
+                                                    floatingLyricLocked -> "已开启 · 已锁定"
+                                                    else -> "已开启"
+                                                },
+                                                onClick = { showFloatingLyricSheet = true },
+                                                modifier = Modifier.testTag("setting_floating_lyric")
+                                            )
 
                                             SettingsInnerDivider()
 
@@ -2383,6 +2627,188 @@ fun SettingsScreen(
                 showDownloadQualityDialog = false
             },
             onDismiss = { showDownloadQualityDialog = false }
+        )
+    }
+
+    val pickerMode = showMvResPickerMode
+    if (pickerMode != null) {
+        val currentSelection = when (pickerMode) {
+            "mv_wifi" -> mvWifiResolution
+            "mv_cellular" -> mvCellularResolution
+            "bg_unified" -> bgVideoResolution
+            "bg_wifi" -> bgVideoWifiResolution
+            "bg_cellular" -> bgVideoCellularResolution
+            else -> mvResolution
+        }
+        val dialogTitle = when (pickerMode) {
+            "mv_wifi" -> "Wi-Fi 默认 MV 清晰度"
+            "mv_cellular" -> "移动数据默认 MV 清晰度"
+            "bg_unified" -> "动态背景清晰度"
+            "bg_wifi" -> "Wi-Fi 动态背景清晰度"
+            "bg_cellular" -> "移动数据动态背景清晰度"
+            else -> "默认 MV 清晰度"
+        }
+        AlertDialog(
+            onDismissRequest = { showMvResPickerMode = null },
+            title = { Text(dialogTitle, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    MvResolution.ORDERED_DESC.forEach { res ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    when (pickerMode) {
+                                        "mv_wifi" -> sessionManager.saveMvWifiResolution(res)
+                                        "mv_cellular" -> sessionManager.saveMvCellularResolution(res)
+                                        "bg_unified" -> sessionManager.saveBgVideoResolution(res)
+                                        "bg_wifi" -> sessionManager.saveBgVideoWifiResolution(res)
+                                        "bg_cellular" -> sessionManager.saveBgVideoCellularResolution(res)
+                                        else -> sessionManager.saveMvResolution(res)
+                                    }
+                                    showMvResPickerMode = null
+                                }
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = currentSelection == res, onClick = null)
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(res.label, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showMvResPickerMode = null }) { Text("关闭") }
+            }
+        )
+    }
+
+    if (showBgModeDialog) {
+        AlertDialog(
+            onDismissRequest = { showBgModeDialog = false },
+            title = { Text("播放界面背景模式", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    PlayerBackgroundMode.entries.forEach { mode ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    ThemePrefs.playerBackgroundMode = mode
+                                    showBgModeDialog = false
+                                }
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = playerBackgroundMode == mode, onClick = null)
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(mode.label, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showBgModeDialog = false }) { Text("关闭") }
+            }
+        )
+    }
+
+    if (showBgFillDialog) {
+        AlertDialog(
+            onDismissRequest = { showBgFillDialog = false },
+            title = { Text("动态背景填充方式", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    DynamicBgFillMode.entries.forEach { fill ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    ThemePrefs.dynamicBgFillMode = fill
+                                    showBgFillDialog = false
+                                }
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = dynamicBgFillMode == fill, onClick = null)
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(fill.label, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showBgFillDialog = false }) { Text("关闭") }
+            }
+        )
+    }
+
+    if (showBgSourceDialog) {
+        AlertDialog(
+            onDismissRequest = { showBgSourceDialog = false },
+            title = { Text("动态背景片源策略", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    DynamicBgSourcePriority.entries.forEach { priority ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    ThemePrefs.dynamicBgSourcePriority = priority
+                                    showBgSourceDialog = false
+                                }
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = dynamicBgSourcePriority == priority, onClick = null)
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(priority.label, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showBgSourceDialog = false }) { Text("关闭") }
+            }
+        )
+    }
+
+    if (showFloatingLyricSheet) {
+        val hasPerm = floatingLyricController?.hasOverlayPermission()
+            ?: runCatching { android.provider.Settings.canDrawOverlays(context) }.getOrDefault(false)
+        FloatingLyricSettingsSheet(
+            hasOverlayPermission = hasPerm,
+            onRequestOverlayPermission = {
+                val intent = floatingLyricController?.createOverlayPermissionIntent()
+                    ?: android.content.Intent(
+                        android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        android.net.Uri.parse("package:${context.packageName}")
+                    ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                runCatching { context.startActivity(intent) }
+            },
+            onToggleEnabled = { wantEnabled ->
+                if (wantEnabled && !hasPerm) {
+                    val intent = floatingLyricController?.createOverlayPermissionIntent()
+                        ?: android.content.Intent(
+                            android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            android.net.Uri.parse("package:${context.packageName}")
+                        ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    runCatching { context.startActivity(intent) }
+                } else if (floatingLyricController != null) {
+                    floatingLyricController.setEnabled(wantEnabled)
+                } else {
+                    ThemePrefs.floatingLyricEnabled = wantEnabled
+                }
+            },
+            onToggleLocked = { wantLocked ->
+                if (floatingLyricController != null) {
+                    floatingLyricController.setLocked(wantLocked)
+                } else {
+                    ThemePrefs.floatingLyricLocked = wantLocked
+                }
+            },
+            onDismiss = { showFloatingLyricSheet = false }
         )
     }
 

@@ -33,7 +33,15 @@ import Akari.NCM.player.ui.component.DownloadQualitySelectionDialog
 import Akari.NCM.player.ui.component.ExpressiveButtonStyle
 import Akari.NCM.player.ui.component.DrawerPullHandle
 import Akari.NCM.player.ui.component.PlaybackQualitySelectionDialog
+import Akari.NCM.player.data.DynamicBgFillMode
+import Akari.NCM.player.data.PlayerBackgroundMode
+import Akari.NCM.player.player.floating.FloatingLyricController
+import Akari.NCM.player.player.video.PlayerDynamicBgController
 import Akari.NCM.player.ui.component.PlayerBackgroundLayer
+import Akari.NCM.player.ui.mv.MvPlayerActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import Akari.NCM.player.ui.component.PortraitPullDownDrawerOverlay
 import Akari.NCM.player.ui.component.PREDICTIVE_BACK_COMMIT_DURATION_MS
 import Akari.NCM.player.ui.component.PredictiveBackEasing
@@ -167,7 +175,9 @@ fun PlayerScreen(
     onNavigateToArtist: ((NcmArtistBrief) -> Unit)? = null,
     onNavigateToAlbum: ((albumId: Long, albumName: String, artistName: String, coverUrl: String?) -> Unit)? = null,
     sharedCoverPalette: Triple<PlayableMedia?, PlayerExpressivePalette, Boolean>? = null,
-    isSystemBarOverrideActive: Boolean = true
+    isSystemBarOverrideActive: Boolean = true,
+    dynamicBgController: PlayerDynamicBgController? = null,
+    floatingLyricController: FloatingLyricController? = null
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -219,6 +229,68 @@ fun PlayerScreen(
     }
 
     val coverUrl = activeTrack?.coverUrl
+    val playerBackgroundMode by ThemePrefs.playerBackgroundModeFlow.collectAsState()
+    val dynamicBgFillMode by ThemePrefs.dynamicBgFillModeFlow.collectAsState()
+    val dynamicBgSourcePriority by ThemePrefs.dynamicBgSourcePriorityFlow.collectAsState()
+    val dynamicBgAllowCellular by ThemePrefs.dynamicBgAllowCellularFlow.collectAsState()
+    val bgResSeparated by effectiveSessionManager.bgVideoResolutionSeparatedState.collectAsState()
+    val bgResValue by effectiveSessionManager.bgVideoResolutionState.collectAsState()
+    val mvResValue by effectiveSessionManager.mvResolutionState.collectAsState()
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, dynamicBgController, floatingLyricController) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    dynamicBgController?.setPlayerScreenVisible(true)
+                    floatingLyricController?.setPlayerScreenVisible(true)
+                }
+                Lifecycle.Event.ON_STOP, Lifecycle.Event.ON_PAUSE -> {
+                    dynamicBgController?.setPlayerScreenVisible(false)
+                    floatingLyricController?.setPlayerScreenVisible(false)
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            dynamicBgController?.setPlayerScreenVisible(true)
+            floatingLyricController?.setPlayerScreenVisible(true)
+        }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            dynamicBgController?.setPlayerScreenVisible(false)
+            floatingLyricController?.setPlayerScreenVisible(false)
+        }
+    }
+
+    LaunchedEffect(
+        activeTrack?.id,
+        playerBackgroundMode,
+        dynamicBgSourcePriority,
+        dynamicBgAllowCellular,
+        bgResSeparated,
+        bgResValue,
+        mvResValue
+    ) {
+        dynamicBgController?.onTrackOrSettingsChanged(activeTrack)
+    }
+
+    var resolvedMvId by remember(activeTrack?.id) {
+        mutableStateOf((activeTrack as? PlayableMedia.Online)?.mvId ?: 0L)
+    }
+    LaunchedEffect(activeTrack?.id) {
+        val online = activeTrack as? PlayableMedia.Online
+        if (online == null) {
+            resolvedMvId = 0L
+        } else if (online.mvId > 0L) {
+            resolvedMvId = online.mvId
+        } else {
+            resolvedMvId = withContext(Dispatchers.IO) {
+                ncmApi.resolveMvIdForSong(online.id)
+            }
+        }
+    }
 
     var showPlayQueuePage by remember { mutableStateOf(false) }
     var showQuickFunctionsPage by remember { mutableStateOf(false) }
@@ -370,7 +442,10 @@ fun PlayerScreen(
         PlayerBackgroundLayer(
             coverUrl = coverUrl,
             blurCoverBg = blurCoverBg,
-            palette = palette
+            palette = palette,
+            dynamicBgController = dynamicBgController,
+            backgroundMode = playerBackgroundMode,
+            dynamicBgFillMode = dynamicBgFillMode
         )
 
         // ── 2. 主播放界面（带有 3D 视差推退与微缩放效果）────────
@@ -404,6 +479,22 @@ fun PlayerScreen(
                 onQualityBadgeClick = {
                     if (qualityControlTargetSong != null) {
                         showPlaybackQualityDialog = true
+                    }
+                },
+                activeMvId = resolvedMvId,
+                onWatchMvClick = {
+                    val mvId = resolvedMvId
+                    val track = activeTrack
+                    if (mvId > 0L && track != null) {
+                        context.startActivity(
+                            MvPlayerActivity.createIntent(
+                                context = context,
+                                mvId = mvId,
+                                title = track.title,
+                                artist = track.artist,
+                                initialPositionMs = playerState.currentPositionMs.value
+                            )
+                        )
                     }
                 },
                 onBackClick = onBackClick,
@@ -699,6 +790,8 @@ private fun PlayerMainContentView(
     matchedQualityBadge: AudioQualityBadge? = null,
     canControlQuality: Boolean = false,
     onQualityBadgeClick: () -> Unit = {},
+    activeMvId: Long = 0L,
+    onWatchMvClick: () -> Unit = {},
     onBackClick: () -> Unit,
     onOpenQueueClick: () -> Unit,
     onOpenQuickFunctionsClick: () -> Unit,
@@ -1053,7 +1146,9 @@ private fun PlayerMainContentView(
                 palette = palette,
                 matchedQualityBadge = matchedQualityBadge,
                 canControlQuality = canControlQuality,
-                onQualityBadgeClick = onQualityBadgeClick
+                onQualityBadgeClick = onQualityBadgeClick,
+                activeMvId = activeMvId,
+                onWatchMvClick = onWatchMvClick
             )
         }
 
@@ -2259,7 +2354,9 @@ private fun PlayerProgressBarSection(
     palette: PlayerExpressivePalette,
     matchedQualityBadge: AudioQualityBadge? = null,
     canControlQuality: Boolean = false,
-    onQualityBadgeClick: () -> Unit = {}
+    onQualityBadgeClick: () -> Unit = {},
+    activeMvId: Long = 0L,
+    onWatchMvClick: () -> Unit = {}
 ) {
     val positionMs by playerState.currentPositionMs.collectAsState()
     val audioFormatInfo by playerState.audioFormatInfo.collectAsState()
@@ -2327,41 +2424,64 @@ private fun PlayerProgressBarSection(
                     .padding(horizontal = 8.dp),
                 contentAlignment = Alignment.Center
             ) {
-                if (badgeLabel != null) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = palette.secondaryButtonContainer.copy(alpha = 0.65f),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .then(
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (badgeLabel != null) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = palette.secondaryButtonContainer.copy(alpha = 0.65f),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .then(
+                                    if (canControlQuality) {
+                                        Modifier.clickable(onClick = onQualityBadgeClick)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .testTag("player_progress_quality_badge")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = badgeLabel,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.secondaryTextColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                                 if (canControlQuality) {
-                                    Modifier.clickable(onClick = onQualityBadgeClick)
-                                } else {
-                                    Modifier
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = "切换播放音质",
+                                        tint = palette.secondaryTextColor,
+                                        modifier = Modifier.size(12.dp)
+                                    )
                                 }
-                            )
-                            .testTag("player_progress_quality_badge")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            }
+                        }
+                    }
+                    if (activeMvId > 0L) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = palette.secondaryButtonContainer.copy(alpha = 0.72f),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(onClick = onWatchMvClick)
+                                .testTag("player_progress_mv_badge")
                         ) {
                             Text(
-                                text = badgeLabel,
+                                text = "MV",
                                 fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.ExtraBold,
                                 color = palette.secondaryTextColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                             )
-                            if (canControlQuality) {
-                                Icon(
-                                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                                    contentDescription = "切换播放音质",
-                                    tint = palette.secondaryTextColor,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                            }
                         }
                     }
                 }

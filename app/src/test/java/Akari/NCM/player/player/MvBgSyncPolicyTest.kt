@@ -1,0 +1,87 @@
+package Akari.NCM.player.player
+
+import Akari.NCM.player.player.video.BgSyncAction
+import Akari.NCM.player.player.video.DynamicBgSourceType
+import Akari.NCM.player.player.video.MvBgSyncPolicy
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class MvBgSyncPolicyTest {
+
+    @Test
+    fun dynamicCover_neverForcesTimelineSync() {
+        assertFalse(MvBgSyncPolicy.isSyncEligible(DynamicBgSourceType.DYNAMIC_COVER, 8_000L, 210_000L))
+        val action = MvBgSyncPolicy.computeBgSyncAction(
+            sourceType = DynamicBgSourceType.DYNAMIC_COVER,
+            songPositionMs = 50_000L,
+            videoPositionMs = 2_000L,
+            songDurationMs = 210_000L,
+            videoDurationMs = 8_000L
+        )
+        assertEquals(BgSyncAction.NoOp, action)
+    }
+
+    @Test
+    fun officialMv_within20sDurationDiff_appliesHardSeekSpeedAdjustAndRestore() {
+        assertTrue(MvBgSyncPolicy.isSyncEligible(DynamicBgSourceType.OFFICIAL_MV, 215_000L, 200_000L))
+
+        // Drift > 2000ms → hard seek
+        val hardSeek = MvBgSyncPolicy.computeBgSyncAction(
+            sourceType = DynamicBgSourceType.OFFICIAL_MV,
+            songPositionMs = 60_000L,
+            videoPositionMs = 55_000L,
+            songDurationMs = 200_000L,
+            videoDurationMs = 215_000L
+        )
+        assertEquals(BgSyncAction.SeekTo(60_000L), hardSeek)
+
+        // Video behind by 800ms → catch up 1.05x
+        val catchUp = MvBgSyncPolicy.computeBgSyncAction(
+            sourceType = DynamicBgSourceType.OFFICIAL_MV,
+            songPositionMs = 60_800L,
+            videoPositionMs = 60_000L,
+            songDurationMs = 200_000L,
+            videoDurationMs = 215_000L,
+            currentVideoSpeed = 1.0f
+        )
+        assertEquals(BgSyncAction.AdjustSpeed(MvBgSyncPolicy.CATCH_UP_SPEED), catchUp)
+
+        // Video ahead by 700ms → slow down 0.95x
+        val slowDown = MvBgSyncPolicy.computeBgSyncAction(
+            sourceType = DynamicBgSourceType.OFFICIAL_MV,
+            songPositionMs = 60_000L,
+            videoPositionMs = 60_700L,
+            songDurationMs = 200_000L,
+            videoDurationMs = 215_000L,
+            currentVideoSpeed = 1.0f
+        )
+        assertEquals(BgSyncAction.AdjustSpeed(MvBgSyncPolicy.SLOW_DOWN_SPEED), slowDown)
+
+        // Drift <= 100ms while speed != 1.0f → restore 1.0f
+        val restore = MvBgSyncPolicy.computeBgSyncAction(
+            sourceType = DynamicBgSourceType.OFFICIAL_MV,
+            songPositionMs = 60_050L,
+            videoPositionMs = 60_000L,
+            songDurationMs = 200_000L,
+            videoDurationMs = 215_000L,
+            currentVideoSpeed = 1.05f
+        )
+        assertEquals(BgSyncAction.RestoreNormalSpeed, restore)
+    }
+
+    @Test
+    fun officialMv_exceeding20sDurationDiff_skipsSyncAndRestoresSpeed() {
+        assertFalse(MvBgSyncPolicy.isSyncEligible(DynamicBgSourceType.OFFICIAL_MV, 260_000L, 200_000L))
+        val action = MvBgSyncPolicy.computeBgSyncAction(
+            sourceType = DynamicBgSourceType.OFFICIAL_MV,
+            songPositionMs = 120_000L,
+            videoPositionMs = 10_000L,
+            songDurationMs = 200_000L,
+            videoDurationMs = 260_000L,
+            currentVideoSpeed = 1.05f
+        )
+        assertEquals(BgSyncAction.RestoreNormalSpeed, action)
+    }
+}
