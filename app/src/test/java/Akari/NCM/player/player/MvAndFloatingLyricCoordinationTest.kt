@@ -4,6 +4,7 @@ import Akari.NCM.player.player.floating.computeFloatingLyricWindowFlags
 import Akari.NCM.player.player.floating.shouldShowFloatingLyricOverlay
 import Akari.NCM.player.ui.floating.resolveCompactVisibleLayers
 import Akari.NCM.player.ui.mv.MvEngineCoordinator
+import Akari.NCM.player.ui.mv.computeMvGestureSeekTargetMs
 import android.view.WindowManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -133,6 +134,50 @@ class MvAndFloatingLyricCoordinationTest {
                 isInPlayerScreen = false,
                 autoHideInPlayerScreen = true,
                 isHiddenByPauseTimeout = false
+            )
+        )
+    }
+
+    @Test
+    fun mvGestureSeekTarget_computesAndClampsSeekOffsetCorrectly() {
+        // Full width drag = +90s; half width right from 10s = 55s
+        assertEquals(
+            55_000L,
+            computeMvGestureSeekTargetMs(
+                startPositionMs = 10_000L,
+                durationMs = 303_000L,
+                dragDeltaX = 500f,
+                containerWidthPx = 1000
+            )
+        )
+        // Dragging past beginning clamps to 0
+        assertEquals(
+            0L,
+            computeMvGestureSeekTargetMs(
+                startPositionMs = 5_000L,
+                durationMs = 303_000L,
+                dragDeltaX = -300f,
+                containerWidthPx = 1000
+            )
+        )
+        // Dragging past end clamps to durationMs
+        assertEquals(
+            303_000L,
+            computeMvGestureSeekTargetMs(
+                startPositionMs = 280_000L,
+                durationMs = 303_000L,
+                dragDeltaX = 600f,
+                containerWidthPx = 1000
+            )
+        )
+        // Unknown duration returns 0
+        assertEquals(
+            0L,
+            computeMvGestureSeekTargetMs(
+                startPositionMs = 10_000L,
+                durationMs = 0L,
+                dragDeltaX = 200f,
+                containerWidthPx = 1000
             )
         )
     }

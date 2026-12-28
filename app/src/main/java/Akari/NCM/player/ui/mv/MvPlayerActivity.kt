@@ -78,6 +78,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -165,8 +166,10 @@ class MvPlayerActivity : ComponentActivity() {
                     },
                     onToggleFullscreen = { toggleOrientation() },
                     onEnterPip = { enterPipIfPossible() },
-                    onAdjustBrightness = { delta -> adjustBrightness(delta) },
-                    onAdjustVolume = { delta -> adjustMediaVolume(delta) },
+                    onGetBrightnessFraction = { currentBrightnessFraction() },
+                    onSetBrightnessFraction = { fraction -> setBrightnessFraction(fraction) },
+                    onGetVolumeFraction = { currentMediaVolumeFraction() },
+                    onSetVolumeFraction = { fraction -> setMediaVolumeFraction(fraction) },
                     onSelectSimiMv = { mv ->
                         viewModel.loadMv(
                             mvId = mv.id,
@@ -282,22 +285,31 @@ class MvPlayerActivity : ComponentActivity() {
             .build()
     }
 
-    private fun adjustBrightness(deltaFraction: Float): Int {
+    private fun currentBrightnessFraction(): Float {
+        val current = window.attributes.screenBrightness
+        return if (current < 0f) 0.5f else current.coerceIn(0.05f, 1.0f)
+    }
+
+    private fun setBrightnessFraction(targetFraction: Float): Int {
         val lp = window.attributes
-        val current = if (lp.screenBrightness < 0f) 0.5f else lp.screenBrightness
-        val next = (current + deltaFraction).coerceIn(0.05f, 1.0f)
+        val next = targetFraction.coerceIn(0.05f, 1.0f)
         lp.screenBrightness = next
         window.attributes = lp
         return (next * 100f).toInt()
     }
 
-    private fun adjustMediaVolume(deltaFraction: Float): Int {
-        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return 50
+    private fun currentMediaVolumeFraction(): Float {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return 0.5f
         val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
         val current = am.getStreamVolume(AudioManager.STREAM_MUSIC)
-        val step = (deltaFraction * max).toInt()
-        val next = (current + step).coerceIn(0, max)
-        if (next != current) {
+        return (current.toFloat() / max.toFloat()).coerceIn(0f, 1f)
+    }
+
+    private fun setMediaVolumeFraction(targetFraction: Float): Int {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return 50
+        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val next = kotlin.math.round(targetFraction.coerceIn(0f, 1f) * max).toInt().coerceIn(0, max)
+        if (next != am.getStreamVolume(AudioManager.STREAM_MUSIC)) {
             am.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
         }
         return (next * 100) / max
@@ -341,22 +353,35 @@ private fun MvPlayerScreen(
     onSwitchResolution: (Int, Boolean) -> Unit,
     onToggleFullscreen: () -> Unit,
     onEnterPip: () -> Unit,
-    onAdjustBrightness: (Float) -> Int,
-    onAdjustVolume: (Float) -> Int,
+    onGetBrightnessFraction: () -> Float,
+    onSetBrightnessFraction: (Float) -> Int,
+    onGetVolumeFraction: () -> Float,
+    onSetVolumeFraction: (Float) -> Int,
     onSelectSimiMv: (MvDetail) -> Unit
 ) {
     var controlsVisible by remember { mutableStateOf(true) }
     var interactionTick by remember { mutableIntStateOf(0) }
+    var isSliderDragging by remember { mutableStateOf(false) }
     var showResolutionSheet by remember { mutableStateOf(false) }
     var descExpanded by remember { mutableStateOf(false) }
     var gestureHintText by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(controlsVisible, interactionTick, state.isPlaying, isInPip) {
+    // pointerInput 仅按横竖屏/画中画重建，避免播放进度每 250ms 刷新时取消正在进行的拖动手势
+    val latestPositionMs by rememberUpdatedState(state.currentPositionMs)
+    val latestDurationMs by rememberUpdatedState(state.durationMs)
+    val latestOnTogglePlayPause by rememberUpdatedState(onTogglePlayPause)
+    val latestOnSeekTo by rememberUpdatedState(onSeekTo)
+    val latestGetBrightnessFraction by rememberUpdatedState(onGetBrightnessFraction)
+    val latestSetBrightnessFraction by rememberUpdatedState(onSetBrightnessFraction)
+    val latestGetVolumeFraction by rememberUpdatedState(onGetVolumeFraction)
+    val latestSetVolumeFraction by rememberUpdatedState(onSetVolumeFraction)
+
+    LaunchedEffect(controlsVisible, interactionTick, state.isPlaying, isInPip, isSliderDragging) {
         if (isInPip) {
             controlsVisible = false
             return@LaunchedEffect
         }
-        if (controlsVisible && state.isPlaying) {
+        if (controlsVisible && state.isPlaying && !isSliderDragging) {
             delay(3000L)
             controlsVisible = false
         }
@@ -387,68 +412,98 @@ private fun MvPlayerScreen(
                                 interactionTick++
                             },
                             onDoubleTap = {
-                                onTogglePlayPause()
+                                latestOnTogglePlayPause()
                                 interactionTick++
                             }
                         )
                     }
-                    .pointerInput(isLandscape, isInPip, state.durationMs, state.currentPositionMs) {
+                    .pointerInput(isLandscape, isInPip) {
                         if (!isLandscape || isInPip) return@pointerInput
                         var mode = 0 // 0=none, 1=seek, 2=brightness, 3=volume
                         var accumX = 0f
                         var accumY = 0f
                         var seekStartPos = 0L
-                        detectDragGestures(
-                            onDragStart = { offset ->
-                                mode = 0
-                                accumX = 0f
-                                accumY = 0f
-                                seekStartPos = state.currentPositionMs
-                            },
-                            onDragEnd = {
-                                if (mode == 1 && state.durationMs > 0L) {
-                                    val deltaMs = (accumX / size.width.coerceAtLeast(1) * 90_000L).toLong()
-                                    onSeekTo((seekStartPos + deltaMs).coerceIn(0L, state.durationMs))
-                                }
-                                gestureHintText = null
-                                mode = 0
-                            },
-                            onDragCancel = {
-                                gestureHintText = null
-                                mode = 0
-                            },
-                            onDrag = { change, dragAmount ->
-                                change.consume()
-                                accumX += dragAmount.x
-                                accumY += dragAmount.y
-                                if (mode == 0) {
-                                    if (abs(accumX) > 24f || abs(accumY) > 24f) {
-                                        mode = if (abs(accumX) >= abs(accumY)) {
-                                            1
-                                        } else if (change.position.x < size.width / 2f) {
-                                            2
+                        var pendingSeekTargetMs = -1L
+                        var startBrightness = 0.5f
+                        var startVolume = 0.5f
+                        try {
+                            detectDragGestures(
+                                onDragStart = {
+                                    mode = 0
+                                    accumX = 0f
+                                    accumY = 0f
+                                    seekStartPos = latestPositionMs
+                                    pendingSeekTargetMs = -1L
+                                    startBrightness = latestGetBrightnessFraction()
+                                    startVolume = latestGetVolumeFraction()
+                                },
+                                onDragEnd = {
+                                    if (mode == 1 && latestDurationMs > 0L) {
+                                        val targetMs = if (pendingSeekTargetMs >= 0L) {
+                                            pendingSeekTargetMs
                                         } else {
-                                            3
+                                            computeMvGestureSeekTargetMs(
+                                                startPositionMs = seekStartPos,
+                                                durationMs = latestDurationMs,
+                                                dragDeltaX = accumX,
+                                                containerWidthPx = size.width
+                                            )
+                                        }
+                                        latestOnSeekTo(targetMs)
+                                        interactionTick++
+                                    }
+                                    gestureHintText = null
+                                    pendingSeekTargetMs = -1L
+                                    mode = 0
+                                },
+                                onDragCancel = {
+                                    gestureHintText = null
+                                    pendingSeekTargetMs = -1L
+                                    mode = 0
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    accumX += dragAmount.x
+                                    accumY += dragAmount.y
+                                    if (mode == 0) {
+                                        if (abs(accumX) > 24f || abs(accumY) > 24f) {
+                                            mode = if (abs(accumX) >= abs(accumY)) {
+                                                1
+                                            } else if (change.position.x < size.width / 2f) {
+                                                2
+                                            } else {
+                                                3
+                                            }
+                                        }
+                                    }
+                                    when (mode) {
+                                        1 -> {
+                                            val duration = latestDurationMs
+                                            val preview = computeMvGestureSeekTargetMs(
+                                                startPositionMs = seekStartPos,
+                                                durationMs = duration,
+                                                dragDeltaX = accumX,
+                                                containerWidthPx = size.width
+                                            )
+                                            pendingSeekTargetMs = preview
+                                            gestureHintText = "${formatMvTime(preview)} / ${formatMvTime(duration)}"
+                                        }
+                                        2 -> {
+                                            val target = startBrightness + (-accumY / size.height.coerceAtLeast(1))
+                                            val pct = latestSetBrightnessFraction(target)
+                                            gestureHintText = "亮度 $pct%"
+                                        }
+                                        3 -> {
+                                            val target = startVolume + (-accumY / size.height.coerceAtLeast(1))
+                                            val pct = latestSetVolumeFraction(target)
+                                            gestureHintText = "音量 $pct%"
                                         }
                                     }
                                 }
-                                when (mode) {
-                                    1 -> {
-                                        val deltaMs = (accumX / size.width.coerceAtLeast(1) * 90_000L).toLong()
-                                        val preview = (seekStartPos + deltaMs).coerceIn(0L, state.durationMs.coerceAtLeast(1L))
-                                        gestureHintText = "${formatMvTime(preview)} / ${formatMvTime(state.durationMs)}"
-                                    }
-                                    2 -> {
-                                        val pct = onAdjustBrightness(-dragAmount.y / size.height.coerceAtLeast(1))
-                                        gestureHintText = "亮度 $pct%"
-                                    }
-                                    3 -> {
-                                        val pct = onAdjustVolume(-dragAmount.y / size.height.coerceAtLeast(1))
-                                        gestureHintText = "音量 $pct%"
-                                    }
-                                }
-                            }
-                        )
+                            )
+                        } finally {
+                            gestureHintText = null
+                        }
                     },
                 contentAlignment = Alignment.Center
             ) {
@@ -522,6 +577,10 @@ private fun MvPlayerScreen(
                         onSeekTo = {
                             interactionTick++
                             onSeekTo(it)
+                        },
+                        onScrubbingChanged = { dragging ->
+                            isSliderDragging = dragging
+                            if (!dragging) interactionTick++
                         },
                         onOpenResolutionSheet = {
                             interactionTick++
@@ -677,11 +736,15 @@ private fun MvVideoOverlayControls(
     onBack: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSeekTo: (Long) -> Unit,
+    onScrubbingChanged: (Boolean) -> Unit,
     onOpenResolutionSheet: () -> Unit,
     onToggleFullscreen: () -> Unit,
     onEnterPip: () -> Unit
 ) {
     var draggingProgress by remember { mutableFloatStateOf(-1f) }
+    DisposableEffect(Unit) {
+        onDispose { onScrubbingChanged(false) }
+    }
 
     Box(
         modifier = Modifier
@@ -771,12 +834,18 @@ private fun MvVideoOverlayControls(
             )
             Slider(
                 value = displayFraction,
-                onValueChange = { draggingProgress = it },
+                onValueChange = {
+                    if (draggingProgress < 0f) {
+                        onScrubbingChanged(true)
+                    }
+                    draggingProgress = it
+                },
                 onValueChangeFinished = {
                     if (draggingProgress >= 0f) {
                         onSeekTo((draggingProgress * safeDuration).toLong())
                         draggingProgress = -1f
                     }
+                    onScrubbingChanged(false)
                 },
                 colors = SliderDefaults.colors(
                     thumbColor = Color.White,
@@ -861,6 +930,20 @@ private fun SimiMvRow(mv: MvDetail, onClick: () -> Unit) {
             )
         }
     }
+}
+
+internal fun computeMvGestureSeekTargetMs(
+    startPositionMs: Long,
+    durationMs: Long,
+    dragDeltaX: Float,
+    containerWidthPx: Int,
+    fullWidthSpanMs: Long = 90_000L
+): Long {
+    val safeDuration = durationMs.coerceAtLeast(0L)
+    if (safeDuration <= 0L) return 0L
+    val safeWidth = containerWidthPx.coerceAtLeast(1)
+    val deltaMs = (dragDeltaX / safeWidth.toFloat() * fullWidthSpanMs.toFloat()).toLong()
+    return (startPositionMs + deltaMs).coerceIn(0L, safeDuration)
 }
 
 private fun formatMvTime(ms: Long): String {

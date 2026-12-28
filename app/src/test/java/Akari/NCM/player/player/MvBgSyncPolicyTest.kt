@@ -1,10 +1,14 @@
 package Akari.NCM.player.player
 
+import Akari.NCM.player.core.PlayableMedia
+import Akari.NCM.player.core.PlaylistSourceType
 import Akari.NCM.player.player.video.BgSyncAction
 import Akari.NCM.player.player.video.DynamicBgSourceType
 import Akari.NCM.player.player.video.MvBgSyncPolicy
+import Akari.NCM.player.player.video.resolveDynamicBgTrackTarget
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -83,5 +87,57 @@ class MvBgSyncPolicyTest {
             currentVideoSpeed = 1.05f
         )
         assertEquals(BgSyncAction.RestoreNormalSpeed, action)
+    }
+
+    @Test
+    fun resolveDynamicBgTrackTarget_supportsOnlineAndDownloadedCloudLocalNcmTracks() {
+        val onlineWithMv = PlayableMedia.Online(
+            id = "2013921197",
+            title = "テレパス",
+            artist = "ヨルシカ",
+            album = "テレパス",
+            coverUrl = null,
+            durationMs = 303_000L,
+            mvId = 14635061L
+        )
+        val onlineTarget = resolveDynamicBgTrackTarget(onlineWithMv, PlaylistSourceType.ONLINE)
+        assertEquals("2013921197", onlineTarget?.songId)
+        assertEquals(14635061L, onlineTarget?.knownMvId)
+
+        val downloadedCloudTrack = PlayableMedia.LocalNcm(
+            id = "2013921197",
+            title = "テレパス",
+            artist = "ヨルシカ",
+            album = "テレパス",
+            coverUrl = null,
+            durationMs = 303_000L,
+            uri = "file:///storage/emulated/0/Music/telepath.flac",
+            isNcm = false,
+            hasEmbeddedNcmMetadata = false
+        )
+        val downloadedTarget = resolveDynamicBgTrackTarget(downloadedCloudTrack, PlaylistSourceType.ONLINE)
+        assertEquals("2013921197", downloadedTarget?.songId)
+        assertEquals(0L, downloadedTarget?.knownMvId)
+
+        val plainLocalUri = "content://media/external/audio/media/42"
+        val plainLocalTrack = PlayableMedia.LocalNcm(
+            id = plainLocalUri.hashCode().toString(),
+            title = "Local Demo",
+            artist = "Unknown",
+            album = "",
+            coverUrl = null,
+            durationMs = 180_000L,
+            uri = plainLocalUri,
+            isNcm = false,
+            hasEmbeddedNcmMetadata = false
+        )
+        assertNull(resolveDynamicBgTrackTarget(plainLocalTrack, PlaylistSourceType.LOCAL))
+
+        val fallbackTarget = resolveDynamicBgTrackTarget(
+            media = plainLocalTrack,
+            playlistSourceType = PlaylistSourceType.LOCAL,
+            fallbackSongId = "2013921197"
+        )
+        assertEquals("2013921197", fallbackTarget?.songId)
     }
 }

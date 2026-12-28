@@ -264,34 +264,6 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(
-        activeTrack?.id,
-        playerBackgroundMode,
-        dynamicBgSourcePriority,
-        dynamicBgAllowCellular,
-        bgResSeparated,
-        bgResValue,
-        mvResValue
-    ) {
-        dynamicBgController?.onTrackOrSettingsChanged(activeTrack)
-    }
-
-    var resolvedMvId by remember(activeTrack?.id) {
-        mutableStateOf((activeTrack as? PlayableMedia.Online)?.mvId ?: 0L)
-    }
-    LaunchedEffect(activeTrack?.id) {
-        val online = activeTrack as? PlayableMedia.Online
-        if (online == null) {
-            resolvedMvId = 0L
-        } else if (online.mvId > 0L) {
-            resolvedMvId = online.mvId
-        } else {
-            resolvedMvId = withContext(Dispatchers.IO) {
-                ncmApi.resolveMvIdForSong(online.id)
-            }
-        }
-    }
-
     var showPlayQueuePage by remember { mutableStateOf(false) }
     var showQuickFunctionsPage by remember { mutableStateOf(false) }
     var showPlaybackQualityDialog by remember { mutableStateOf(false) }
@@ -332,6 +304,36 @@ fun PlayerScreen(
             playlistSourceType = playlistSourceType,
             downloadedSongId = matchedDownloadRecord?.songId
         )
+    }
+
+    LaunchedEffect(
+        activeTrack?.id,
+        candidateNcmSongId,
+        playlistSourceType,
+        playerBackgroundMode,
+        dynamicBgSourcePriority,
+        dynamicBgAllowCellular,
+        bgResSeparated,
+        bgResValue,
+        mvResValue
+    ) {
+        dynamicBgController?.onTrackOrSettingsChanged(activeTrack, resolvedSongId = candidateNcmSongId)
+    }
+
+    var resolvedMvId by remember(activeTrack?.id, candidateNcmSongId) {
+        mutableStateOf((activeTrack as? PlayableMedia.Online)?.mvId ?: 0L)
+    }
+    LaunchedEffect(activeTrack?.id, candidateNcmSongId) {
+        val knownMvId = (activeTrack as? PlayableMedia.Online)?.mvId ?: 0L
+        if (knownMvId > 0L) {
+            resolvedMvId = knownMvId
+        } else if (!candidateNcmSongId.isNullOrBlank()) {
+            resolvedMvId = withContext(Dispatchers.IO) {
+                ncmApi.resolveMvIdForSong(candidateNcmSongId)
+            }
+        } else {
+            resolvedMvId = 0L
+        }
     }
     val candidateControlSong = remember(activeTrack, candidateNcmSongId) {
         val validId = candidateNcmSongId ?: return@remember null
@@ -438,14 +440,11 @@ fun PlayerScreen(
                 indication = null
             ) {}
     ) {
-        // ── 1. 全局背景层：根据开关选择模糊歌曲封面或纯色/Material取色背景 ──
+        // ── 1. 全局背景层：队列/快捷功能抽屉展开时的底层模糊/纯色背景 ──
         PlayerBackgroundLayer(
             coverUrl = coverUrl,
             blurCoverBg = blurCoverBg,
-            palette = palette,
-            dynamicBgController = dynamicBgController,
-            backgroundMode = playerBackgroundMode,
-            dynamicBgFillMode = dynamicBgFillMode
+            palette = palette
         )
 
         // ── 2. 主播放界面（带有 3D 视差推退与微缩放效果）────────
@@ -473,6 +472,9 @@ fun PlayerScreen(
                 audioDownloadManager = effectiveDownloadManager,
                 palette = palette,
                 blurCoverBg = blurCoverBg,
+                dynamicBgController = dynamicBgController,
+                playerBackgroundMode = playerBackgroundMode,
+                dynamicBgFillMode = dynamicBgFillMode,
                 isQueueOpen = showPlayQueuePage || showQuickFunctionsPage || showFullScreenCover,
                 matchedQualityBadge = matchedQualityBadge,
                 canControlQuality = qualityControlTargetSong != null,
@@ -786,6 +788,9 @@ private fun PlayerMainContentView(
     audioDownloadManager: AudioDownloadManager,
     palette: PlayerExpressivePalette,
     blurCoverBg: Boolean,
+    dynamicBgController: PlayerDynamicBgController? = null,
+    playerBackgroundMode: PlayerBackgroundMode = if (blurCoverBg) PlayerBackgroundMode.BLUR_COVER else PlayerBackgroundMode.SOLID_THEME,
+    dynamicBgFillMode: DynamicBgFillMode = DynamicBgFillMode.CROP_FILL,
     isQueueOpen: Boolean = false,
     matchedQualityBadge: AudioQualityBadge? = null,
     canControlQuality: Boolean = false,
@@ -940,11 +945,14 @@ private fun PlayerMainContentView(
             }
         }
 
-        // ── 播放页背景层 ──
+        // ── 播放页背景层（支持动态视频背景与模糊封面兜底） ──
         PlayerBackgroundLayer(
             coverUrl = coverUrl,
             blurCoverBg = blurCoverBg,
-            palette = palette
+            palette = palette,
+            dynamicBgController = dynamicBgController,
+            backgroundMode = playerBackgroundMode,
+            dynamicBgFillMode = dynamicBgFillMode
         )
 
         val TitleAndArtistBlock: @Composable (Modifier) -> Unit = { modifier ->

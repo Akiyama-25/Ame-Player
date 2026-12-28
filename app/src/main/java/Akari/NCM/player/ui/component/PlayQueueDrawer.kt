@@ -459,6 +459,8 @@ fun PlayerBackgroundLayer(
 
         if (isDynamicVideoMode && dynamicBgController != null) {
             var textureRef by remember { mutableStateOf<TextureView?>(null) }
+            var textureViewWidth by remember { mutableStateOf(0) }
+            var textureViewHeight by remember { mutableStateOf(0) }
             DisposableEffect(dynamicBgController) {
                 onDispose {
                     textureRef?.let { dynamicBgController.detachTextureView(it) }
@@ -475,12 +477,18 @@ fun PlayerBackgroundLayer(
                 update = { tv ->
                     val vw = dynamicBgState?.videoWidth ?: 0
                     val vh = dynamicBgState?.videoHeight ?: 0
-                    if (vw > 0 && vh > 0 && tv.width > 0 && tv.height > 0) {
-                        applyDynamicBgMatrix(tv, vw, vh, dynamicBgFillMode)
+                    val w = tv.width.takeIf { it > 0 } ?: textureViewWidth
+                    val h = tv.height.takeIf { it > 0 } ?: textureViewHeight
+                    if (vw > 0 && vh > 0 && w > 0 && h > 0) {
+                        applyDynamicBgMatrix(tv, vw, vh, w, h, dynamicBgFillMode)
                     }
                 },
                 modifier = Modifier
                     .fillMaxSize()
+                    .onSizeChanged { sz ->
+                        textureViewWidth = sz.width
+                        textureViewHeight = sz.height
+                    }
                     .graphicsLayer { alpha = videoOverlayAlpha }
                     .testTag("player_dynamic_video_overlay")
             )
@@ -508,10 +516,12 @@ private fun applyDynamicBgMatrix(
     textureView: TextureView,
     videoWidth: Int,
     videoHeight: Int,
+    viewWidthPx: Int,
+    viewHeightPx: Int,
     fillMode: DynamicBgFillMode
 ) {
-    val viewWidth = textureView.width.toFloat()
-    val viewHeight = textureView.height.toFloat()
+    val viewWidth = viewWidthPx.toFloat()
+    val viewHeight = viewHeightPx.toFloat()
     if (viewWidth <= 0f || viewHeight <= 0f || videoWidth <= 0 || videoHeight <= 0) return
     val videoRatio = videoWidth.toFloat() / videoHeight.toFloat()
     val viewRatio = viewWidth / viewHeight
@@ -536,6 +546,7 @@ private fun applyDynamicBgMatrix(
     val matrix = Matrix()
     matrix.setScale(scaleX, scaleY, viewWidth / 2f, viewHeight / 2f)
     textureView.setTransform(matrix)
+    textureView.invalidate()
 }
 
 class PullDownDrawerState(
