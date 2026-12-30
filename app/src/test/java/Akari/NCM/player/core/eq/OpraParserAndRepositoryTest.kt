@@ -204,4 +204,18 @@ class OpraParserAndRepositoryTest {
         assertNull(saved.activeOpraHeadphoneA)
         assertNull(saved.activeOpraHeadphoneB)
     }
+
+    @Test
+    fun parserDeduplicatesIdsAndPreservesTransientDisplayNameAfterRoundTrip() {
+        val dupJsonl = sampleOpraJsonl + "\n" + sampleOpraJsonl
+        val presets = OpraParser.parseDatabaseJsonl(dupJsonl)
+        assertEquals(2, presets.size)
+
+        val hd650 = presets.first { it.id.contains("hd_650") }
+        EqPrefs.setActiveOpraHeadphoneA(hd650)
+        val restored = EqPrefs.getActiveOpraHeadphoneA()
+        assertNotNull(restored)
+        assertEquals("Sennheiser HD 650", restored!!.displayName)
+        assertTrue(restored.searchIndex.contains("sennheiser hd 650"))
+    }
 }

@@ -1907,7 +1907,8 @@ fun MainScreen(
                         onDeleteUserPreset = { playerEngine.deleteUserEqPreset(it) },
                         onSetRememberPerUsbDevice = { playerEngine.setEqRememberPerUsbDevice(it) },
                         onSetPreferUsbHardwareVolume = { playerEngine.setUsbPreferHardwareVolume(it) },
-                        onRefreshOpraCatalog = { playerEngine.refreshOpraCatalog(forceRefresh = true) }
+                        onRefreshOpraCatalog = { playerEngine.refreshOpraCatalog(forceRefresh = true) },
+                        onEnsureOpraCatalog = { playerEngine.refreshOpraCatalog(forceRefresh = false) }
                     )
                 }
                 PlayerScreen(
@@ -2004,7 +2005,8 @@ fun MainScreen(
                         onDeleteUserPreset = { playerEngine.deleteUserEqPreset(it) },
                         onSetRememberPerUsbDevice = { playerEngine.setEqRememberPerUsbDevice(it) },
                         onSetPreferUsbHardwareVolume = { playerEngine.setUsbPreferHardwareVolume(it) },
-                        onRefreshOpraCatalog = { playerEngine.refreshOpraCatalog(forceRefresh = true) }
+                        onRefreshOpraCatalog = { playerEngine.refreshOpraCatalog(forceRefresh = true) },
+                        onEnsureOpraCatalog = { playerEngine.refreshOpraCatalog(forceRefresh = false) }
                     )
                 }
                 SettingsScreen(

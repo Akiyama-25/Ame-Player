@@ -180,7 +180,7 @@ class AmePlayerEngine @Inject constructor(
     override val loudnessState: StateFlow<LoudnessNormalizationState> = _loudnessState.asStateFlow()
 
     val parametricEqAudioProcessor = ParametricEqAudioProcessor()
-    private val opraRepository = OpraRepository(OkHttpClient())
+    private val opraRepository = OpraRepository()
     private val _eqState = MutableStateFlow(EqState())
     override val eqState: StateFlow<EqState> = _eqState.asStateFlow()
     private var opraFetchJob: Job? = null
@@ -4182,9 +4182,10 @@ class AmePlayerEngine @Inject constructor(
     }
 
     override fun refreshOpraCatalog(forceRefresh: Boolean) {
-        if (!forceRefresh && _eqState.value.opraCatalog.isNotEmpty()) return
+        if (!forceRefresh && (_eqState.value.opraCatalog.isNotEmpty() || _eqState.value.isOpraLoading)) return
         opraFetchJob?.cancel()
         _eqState.value = _eqState.value.copy(isOpraLoading = true, opraError = null)
+        AppLogger.i("AME_OPRA", "refreshOpraCatalog started (forceRefresh=$forceRefresh)")
         opraFetchJob = scope.launch {
             val result = opraRepository.fetchOnlineCatalog(forceRefresh = forceRefresh)
             result.onSuccess { catalog ->
@@ -4193,11 +4194,13 @@ class AmePlayerEngine @Inject constructor(
                     opraError = null,
                     opraCatalog = catalog
                 )
+                AppLogger.i("AME_OPRA", "refreshOpraCatalog applied ${catalog.size} presets to EqState")
             }.onFailure { err ->
                 _eqState.value = _eqState.value.copy(
                     isOpraLoading = false,
                     opraError = err.message ?: "无法加载 OPRA 在线目录"
                 )
+                AppLogger.w("AME_OPRA", "refreshOpraCatalog failed: ${err.message}")
             }
         }
     }

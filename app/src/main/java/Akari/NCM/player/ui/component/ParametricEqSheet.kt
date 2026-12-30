@@ -18,6 +18,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,10 +26,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BookmarkAdd
@@ -50,13 +53,9 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -64,6 +63,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -84,6 +84,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.ln
 import kotlin.math.log10
@@ -96,6 +99,8 @@ private const val MIN_GAIN_DB = -12.0
 private const val MAX_GAIN_DB = 12.0
 private const val MIN_Q = 0.2
 private const val MAX_Q = 10.0
+private const val ASYNC_FILTER_THRESHOLD = 500
+private const val SEARCH_DEBOUNCE_MS = 100L
 
 data class ParametricEqCallbacks(
     val onSetEnabled: (Boolean) -> Unit = {},
@@ -111,7 +116,8 @@ data class ParametricEqCallbacks(
     val onDeleteUserPreset: (String) -> Unit = {},
     val onSetRememberPerUsbDevice: (Boolean) -> Unit = {},
     val onSetPreferUsbHardwareVolume: (Boolean) -> Unit = {},
-    val onRefreshOpraCatalog: () -> Unit = {}
+    val onRefreshOpraCatalog: () -> Unit = {},
+    val onEnsureOpraCatalog: () -> Unit = onRefreshOpraCatalog
 )
 
 /**
@@ -125,6 +131,17 @@ fun ParametricEqSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    LaunchedEffect(eqState.mode) {
+        if (eqState.mode != EqMode.MANUAL &&
+            eqState.opraCatalog.isEmpty() &&
+            !eqState.isOpraLoading &&
+            eqState.opraError == null
+        ) {
+            callbacks.onEnsureOpraCatalog()
+        }
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -135,136 +152,135 @@ fun ParametricEqSheet(
         ParametricEqContent(
             eqState = eqState,
             callbacks = callbacks,
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp)
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp)
         )
     }
 }
 
 /**
  * 可独立渲染与测试的参数均衡器主体内容。
+ * 使用单一 [LazyColumn] 懒加载渲染所有分区与 OPRA 耳机预设目录，避免万级条目在主线程全量组合导致 ANR。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ParametricEqContent(
     eqState: EqState,
     callbacks: ParametricEqCallbacks,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(0.dp)
 ) {
     var showSavePresetDialog by remember { mutableStateOf(false) }
 
-    Column(
-        modifier = modifier
-            .testTag("parametric_eq_content"),
+    var correctionSearchQuery by remember { mutableStateOf("") }
+    var correctionFormFactor by remember { mutableStateOf<HeadphoneFormFactor?>(null) }
+
+    var matchSearchQuery by remember { mutableStateOf("") }
+    var matchFormFactor by remember { mutableStateOf<HeadphoneFormFactor?>(null) }
+    var onlySameAuthorAndTarget by remember { mutableStateOf(true) }
+    var activeSlot by remember { mutableIntStateOf(if (eqState.selectedHeadphoneA == null) 0 else 1) }
+
+    val filteredCorrectionCatalog = if (eqState.mode == EqMode.HEADPHONE_CORRECTION) {
+        rememberFilteredOpraCatalog(
+            catalog = eqState.opraCatalog,
+            searchQuery = correctionSearchQuery,
+            formFactorFilter = correctionFormFactor,
+            strictReference = null
+        )
+    } else {
+        emptyList()
+    }
+
+    val matchStrictReference = if (onlySameAuthorAndTarget && activeSlot == 1) {
+        eqState.selectedHeadphoneA
+    } else {
+        null
+    }
+    val filteredMatchCatalog = if (eqState.mode == EqMode.HEADPHONE_MATCH) {
+        rememberFilteredOpraCatalog(
+            catalog = eqState.opraCatalog,
+            searchQuery = matchSearchQuery,
+            formFactorFilter = matchFormFactor,
+            strictReference = matchStrictReference
+        )
+    } else {
+        emptyList()
+    }
+
+    LazyColumn(
+        modifier = modifier.testTag("parametric_eq_content"),
+        contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // 1. Header & Signal Path Status Badge
-        HeaderSection(
-            eqState = eqState,
-            onSetEnabled = callbacks.onSetEnabled,
-            onSetBypassed = callbacks.onSetBypassed
-        )
-
-        // 2. Real-time Frequency Response Curve
-        FrequencyResponseSection(eqState = eqState)
-
-        // 3. 3 Mode Tabs
-        val modeEntries = remember {
-            listOf(
-                EqMode.MANUAL to "手动 PEQ",
-                EqMode.HEADPHONE_CORRECTION to "耳机校正",
-                EqMode.HEADPHONE_MATCH to "耳机模拟 A→B"
+        item(key = "eq_header", contentType = "header") {
+            HeaderSection(
+                eqState = eqState,
+                onSetEnabled = callbacks.onSetEnabled,
+                onSetBypassed = callbacks.onSetBypassed
             )
         }
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(100.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                modeEntries.forEach { (mode, label) ->
-                    val tag = when (mode) {
-                        EqMode.MANUAL -> "eq_mode_manual"
-                        EqMode.HEADPHONE_CORRECTION -> "eq_mode_correction"
-                        EqMode.HEADPHONE_MATCH -> "eq_mode_match"
-                    }
-                    val selected = eqState.mode == mode
-                    Surface(
-                        selected = selected,
-                        onClick = { callbacks.onSetMode(mode) },
-                        shape = RoundedCornerShape(100.dp),
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            Color.Transparent
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag(tag)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 10.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                            )
-                        }
-                    }
-                }
-            }
+
+        // 2. Real-time Frequency Response Curve
+        item(key = "eq_curve", contentType = "curve") {
+            FrequencyResponseSection(eqState = eqState)
         }
 
-        // 4. Mode Body
+        // 3. 3 Mode Tabs
+        item(key = "eq_mode_tabs", contentType = "mode_tabs") {
+            EqModeTabsSection(
+                currentMode = eqState.mode,
+                onSetMode = callbacks.onSetMode
+            )
+        }
+
+        // 4. Mode Body (lazy items)
         when (eqState.mode) {
-            EqMode.MANUAL -> ManualPeqSection(
+            EqMode.MANUAL -> manualPeqItems(
                 eqState = eqState,
                 callbacks = callbacks,
                 onRequestSavePreset = { showSavePresetDialog = true }
             )
 
-            EqMode.HEADPHONE_CORRECTION -> HeadphoneCorrectionSection(
+            EqMode.HEADPHONE_CORRECTION -> headphoneCorrectionItems(
                 eqState = eqState,
+                filteredCatalog = filteredCorrectionCatalog,
+                searchQuery = correctionSearchQuery,
+                onSearchQueryChange = { correctionSearchQuery = it },
+                formFactorFilter = correctionFormFactor,
+                onFormFactorChange = { correctionFormFactor = it },
                 callbacks = callbacks
             )
 
-            EqMode.HEADPHONE_MATCH -> HeadphoneMatchSection(
+            EqMode.HEADPHONE_MATCH -> headphoneMatchItems(
                 eqState = eqState,
+                filteredCatalog = filteredMatchCatalog,
+                searchQuery = matchSearchQuery,
+                onSearchQueryChange = { matchSearchQuery = it },
+                formFactorFilter = matchFormFactor,
+                onFormFactorChange = { matchFormFactor = it },
+                onlySameAuthorAndTarget = onlySameAuthorAndTarget,
+                onOnlySameAuthorAndTargetChange = { onlySameAuthorAndTarget = it },
+                activeSlot = activeSlot,
+                onActiveSlotChange = { activeSlot = it },
                 callbacks = callbacks
             )
         }
 
-        HorizontalDivider(
-            modifier = Modifier.padding(vertical = 4.dp),
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-        )
-
         // 5. Device & Safety Footer
-        DeviceAndSafetyFooter(
-            eqState = eqState,
-            onSetRememberPerUsbDevice = callbacks.onSetRememberPerUsbDevice,
-            onSetPreferUsbHardwareVolume = callbacks.onSetPreferUsbHardwareVolume
-        )
+        item(key = "eq_footer", contentType = "footer") {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 4.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                )
+                DeviceAndSafetyFooter(
+                    eqState = eqState,
+                    onSetRememberPerUsbDevice = callbacks.onSetRememberPerUsbDevice,
+                    onSetPreferUsbHardwareVolume = callbacks.onSetPreferUsbHardwareVolume
+                )
+            }
+        }
     }
 
     if (showSavePresetDialog) {
@@ -275,6 +291,148 @@ fun ParametricEqContent(
                 showSavePresetDialog = false
             }
         )
+    }
+}
+
+@Composable
+private fun rememberFilteredOpraCatalog(
+    catalog: List<OpraHeadphonePreset>,
+    searchQuery: String,
+    formFactorFilter: HeadphoneFormFactor?,
+    strictReference: OpraHeadphonePreset?
+): List<OpraHeadphonePreset> {
+    val hasNoFilter = searchQuery.isBlank() && formFactorFilter == null && strictReference == null
+    if (hasNoFilter) {
+        return catalog
+    }
+    if (catalog.size <= ASYNC_FILTER_THRESHOLD) {
+        return remember(catalog, searchQuery, formFactorFilter, strictReference) {
+            filterOpraCatalog(
+                catalog = catalog,
+                searchQuery = searchQuery,
+                formFactorFilter = formFactorFilter,
+                strictReference = strictReference
+            )
+        }
+    }
+
+    var filtered by remember(catalog) { mutableStateOf(catalog) }
+    LaunchedEffect(catalog, searchQuery, formFactorFilter, strictReference) {
+        if (searchQuery.isNotBlank()) {
+            delay(SEARCH_DEBOUNCE_MS)
+        }
+        filtered = withContext(Dispatchers.Default) {
+            filterOpraCatalog(
+                catalog = catalog,
+                searchQuery = searchQuery,
+                formFactorFilter = formFactorFilter,
+                strictReference = strictReference
+            )
+        }
+    }
+    return filtered
+}
+
+internal fun filterOpraCatalog(
+    catalog: List<OpraHeadphonePreset>,
+    searchQuery: String,
+    formFactorFilter: HeadphoneFormFactor?,
+    strictReference: OpraHeadphonePreset? = null
+): List<OpraHeadphonePreset> {
+    val normalizedQuery = searchQuery.trim().lowercase(Locale.ROOT)
+    if (normalizedQuery.isEmpty() && formFactorFilter == null && strictReference == null) {
+        return catalog
+    }
+    val tokens = if (normalizedQuery.isEmpty()) {
+        emptyList()
+    } else {
+        normalizedQuery.split(' ').filter { it.isNotEmpty() }
+    }
+    val refAuthor = strictReference?.author
+    val refTarget = strictReference?.targetCurve
+    return catalog.filter { preset ->
+        if (formFactorFilter != null && preset.formFactor != formFactorFilter) {
+            return@filter false
+        }
+        if (strictReference != null &&
+            (preset.author != refAuthor || preset.targetCurve != refTarget)
+        ) {
+            return@filter false
+        }
+        if (tokens.isEmpty()) {
+            true
+        } else {
+            tokens.all { token -> preset.searchIndex.contains(token) }
+        }
+    }
+}
+
+@Composable
+private fun EqModeTabsSection(
+    currentMode: EqMode,
+    onSetMode: (EqMode) -> Unit
+) {
+    val modeEntries = remember {
+        listOf(
+            EqMode.MANUAL to "手动 PEQ",
+            EqMode.HEADPHONE_CORRECTION to "耳机校正",
+            EqMode.HEADPHONE_MATCH to "耳机模拟 A→B"
+        )
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(100.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            modeEntries.forEach { (mode, label) ->
+                val tag = when (mode) {
+                    EqMode.MANUAL -> "eq_mode_manual"
+                    EqMode.HEADPHONE_CORRECTION -> "eq_mode_correction"
+                    EqMode.HEADPHONE_MATCH -> "eq_mode_match"
+                }
+                val selected = currentMode == mode
+                Surface(
+                    selected = selected,
+                    onClick = { onSetMode(mode) },
+                    shape = RoundedCornerShape(100.dp),
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        Color.Transparent
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag(tag)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -553,14 +711,13 @@ private fun FrequencyResponseSection(eqState: EqState) {
     }
 }
 
-@Composable
-private fun ManualPeqSection(
+private fun LazyListScope.manualPeqItems(
     eqState: EqState,
     callbacks: ParametricEqCallbacks,
     onRequestSavePreset: () -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // Preamp control card
+    // Preamp control card
+    item(key = "manual_preamp", contentType = "manual_preamp") {
         Surface(
             shape = RoundedCornerShape(18.dp),
             color = MaterialTheme.colorScheme.surfaceContainer
@@ -612,8 +769,10 @@ private fun ManualPeqSection(
                 }
             }
         }
+    }
 
-        // User presets row
+    // User presets row
+    item(key = "manual_user_presets", contentType = "manual_user_presets") {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -698,8 +857,10 @@ private fun ManualPeqSection(
                 }
             }
         }
+    }
 
-        // Bands header + Add Band button
+    // Bands header + Add Band button
+    item(key = "manual_bands_header", contentType = "manual_bands_header") {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -738,8 +899,10 @@ private fun ManualPeqSection(
                 Text("添加频段")
             }
         }
+    }
 
-        if (eqState.manualBands.isEmpty()) {
+    if (eqState.manualBands.isEmpty()) {
+        item(key = "manual_bands_empty", contentType = "manual_bands_empty") {
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
@@ -752,23 +915,27 @@ private fun ManualPeqSection(
                     modifier = Modifier.padding(16.dp)
                 )
             }
-        } else {
-            eqState.manualBands.forEachIndexed { index, band ->
-                EqBandEditorCard(
-                    index = index,
-                    band = band,
-                    onUpdate = { updated ->
-                        val next = eqState.manualBands.toMutableList()
-                        next[index] = updated
-                        callbacks.onUpdateManualBands(next)
-                    },
-                    onDelete = {
-                        val next = eqState.manualBands.toMutableList()
-                        next.removeAt(index)
-                        callbacks.onUpdateManualBands(next)
-                    }
-                )
-            }
+        }
+    } else {
+        itemsIndexed(
+            items = eqState.manualBands,
+            key = { index, _ -> "manual_band_$index" },
+            contentType = { _, _ -> "manual_band_card" }
+        ) { index, band ->
+            EqBandEditorCard(
+                index = index,
+                band = band,
+                onUpdate = { updated ->
+                    val next = eqState.manualBands.toMutableList()
+                    next[index] = updated
+                    callbacks.onUpdateManualBands(next)
+                },
+                onDelete = {
+                    val next = eqState.manualBands.toMutableList()
+                    next.removeAt(index)
+                    callbacks.onUpdateManualBands(next)
+                }
+            )
         }
     }
 }
@@ -913,115 +1080,95 @@ private fun LabeledSlider(
     }
 }
 
-@Composable
-private fun HeadphoneCorrectionSection(
+private fun LazyListScope.headphoneCorrectionItems(
     eqState: EqState,
+    filteredCatalog: List<OpraHeadphonePreset>,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    formFactorFilter: HeadphoneFormFactor?,
+    onFormFactorChange: (HeadphoneFormFactor?) -> Unit,
     callbacks: ParametricEqCallbacks
 ) {
-    var searchQuery by remember { mutableStateOf("") }
-    var formFactorFilter by remember { mutableStateOf<HeadphoneFormFactor?>(null) }
-
-    val filteredCatalog = remember(eqState.opraCatalog, searchQuery, formFactorFilter) {
-        eqState.opraCatalog.filter { preset ->
-            val matchesForm = formFactorFilter == null || preset.formFactor == formFactorFilter
-            val q = searchQuery.trim()
-            val matchesQuery = q.isEmpty() ||
-                preset.displayName.contains(q, ignoreCase = true) ||
-                preset.vendor.contains(q, ignoreCase = true) ||
-                preset.model.contains(q, ignoreCase = true) ||
-                preset.author.contains(q, ignoreCase = true) ||
-                preset.targetCurve.contains(q, ignoreCase = true)
-            matchesForm && matchesQuery
-        }
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    item(key = "opra_correction_header", contentType = "opra_header") {
         OpraCatalogHeaderCard(
             eqState = eqState,
             onRefresh = callbacks.onRefreshOpraCatalog
         )
+    }
 
-        if (eqState.selectedHeadphoneA != null) {
-            SelectedHeadphoneCard(
-                label = "当前耳机校正方案",
-                preset = eqState.selectedHeadphoneA,
-                onClear = { callbacks.onSelectHeadphoneA(null) }
-            )
-            OpraAttributionCard(
-                presetA = eqState.selectedHeadphoneA,
-                presetB = null
-            )
-        }
-
-        OpraSearchAndFilterBar(
-            searchQuery = searchQuery,
-            onSearchQueryChange = { searchQuery = it },
-            formFactorFilter = formFactorFilter,
-            onFormFactorChange = { formFactorFilter = it }
-        )
-
-        if (filteredCatalog.isEmpty()) {
-            EmptyCatalogPlaceholder(
-                hasAnyCatalog = eqState.opraCatalog.isNotEmpty(),
-                isLoading = eqState.isOpraLoading
-            )
-        } else {
-            filteredCatalog.forEach { preset ->
-                OpraPresetRow(
-                    preset = preset,
-                    isSelected = eqState.selectedHeadphoneA?.id == preset.id,
-                    selectionTag = if (eqState.selectedHeadphoneA?.id == preset.id) "已选中" else null,
-                    onClick = { callbacks.onSelectHeadphoneA(preset) }
+    if (eqState.selectedHeadphoneA != null) {
+        item(key = "opra_correction_selected", contentType = "opra_selected") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SelectedHeadphoneCard(
+                    label = "当前耳机校正方案",
+                    preset = eqState.selectedHeadphoneA,
+                    onClear = { callbacks.onSelectHeadphoneA(null) }
+                )
+                OpraAttributionCard(
+                    presetA = eqState.selectedHeadphoneA,
+                    presetB = null
                 )
             }
         }
     }
-}
 
-@Composable
-private fun HeadphoneMatchSection(
-    eqState: EqState,
-    callbacks: ParametricEqCallbacks
-) {
-    var searchQuery by remember { mutableStateOf("") }
-    var formFactorFilter by remember { mutableStateOf<HeadphoneFormFactor?>(null) }
-    var onlySameAuthorAndTarget by remember { mutableStateOf(true) }
-    var activeSlot by remember { mutableIntStateOf(if (eqState.selectedHeadphoneA == null) 0 else 1) }
-
-    val filteredCatalog = remember(
-        eqState.opraCatalog,
-        searchQuery,
-        formFactorFilter,
-        onlySameAuthorAndTarget,
-        activeSlot,
-        eqState.selectedHeadphoneA
-    ) {
-        eqState.opraCatalog.filter { preset ->
-            val matchesForm = formFactorFilter == null || preset.formFactor == formFactorFilter
-            val q = searchQuery.trim()
-            val matchesQuery = q.isEmpty() ||
-                preset.displayName.contains(q, ignoreCase = true) ||
-                preset.vendor.contains(q, ignoreCase = true) ||
-                preset.model.contains(q, ignoreCase = true) ||
-                preset.author.contains(q, ignoreCase = true) ||
-                preset.targetCurve.contains(q, ignoreCase = true)
-            val reference = eqState.selectedHeadphoneA
-            val matchesSamePair = if (onlySameAuthorAndTarget && activeSlot == 1 && reference != null) {
-                preset.author == reference.author && preset.targetCurve == reference.targetCurve
-            } else {
-                true
-            }
-            matchesForm && matchesQuery && matchesSamePair
-        }
+    item(key = "opra_correction_search", contentType = "opra_search") {
+        OpraSearchAndFilterBar(
+            searchQuery = searchQuery,
+            onSearchQueryChange = onSearchQueryChange,
+            formFactorFilter = formFactorFilter,
+            onFormFactorChange = onFormFactorChange,
+            matchedCount = filteredCatalog.size,
+            totalCount = eqState.opraCatalog.size
+        )
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    if (filteredCatalog.isEmpty()) {
+        item(key = "opra_correction_empty", contentType = "opra_empty") {
+            EmptyCatalogPlaceholder(
+                hasAnyCatalog = eqState.opraCatalog.isNotEmpty(),
+                isLoading = eqState.isOpraLoading
+            )
+        }
+    } else {
+        itemsIndexed(
+            items = filteredCatalog,
+            key = { index, preset -> "opra_corr_${preset.id}_$index" },
+            contentType = { _, _ -> "opra_preset_row" }
+        ) { _, preset ->
+            val isSelected = eqState.selectedHeadphoneA?.id == preset.id
+            OpraPresetRow(
+                preset = preset,
+                isSelected = isSelected,
+                selectionTag = if (isSelected) "已选中" else null,
+                onClick = { callbacks.onSelectHeadphoneA(preset) }
+            )
+        }
+    }
+}
+
+private fun LazyListScope.headphoneMatchItems(
+    eqState: EqState,
+    filteredCatalog: List<OpraHeadphonePreset>,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    formFactorFilter: HeadphoneFormFactor?,
+    onFormFactorChange: (HeadphoneFormFactor?) -> Unit,
+    onlySameAuthorAndTarget: Boolean,
+    onOnlySameAuthorAndTargetChange: (Boolean) -> Unit,
+    activeSlot: Int,
+    onActiveSlotChange: (Int) -> Unit,
+    callbacks: ParametricEqCallbacks
+) {
+    item(key = "opra_match_header", contentType = "opra_header") {
         OpraCatalogHeaderCard(
             eqState = eqState,
             onRefresh = callbacks.onRefreshOpraCatalog
         )
+    }
 
-        // Two clear selectors: A and B
+    // Two clear selectors: A and B
+    item(key = "opra_match_slots", contentType = "opra_match_slots") {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1030,7 +1177,7 @@ private fun HeadphoneMatchSection(
                 title = "当前耳机 (A)",
                 preset = eqState.selectedHeadphoneA,
                 isActive = activeSlot == 0,
-                onClick = { activeSlot = 0 },
+                onClick = { onActiveSlotChange(0) },
                 onClear = { callbacks.onSelectHeadphoneA(null) },
                 modifier = Modifier
                     .weight(1f)
@@ -1040,21 +1187,23 @@ private fun HeadphoneMatchSection(
                 title = "目标模拟耳机 (B)",
                 preset = eqState.selectedHeadphoneB,
                 isActive = activeSlot == 1,
-                onClick = { activeSlot = 1 },
+                onClick = { onActiveSlotChange(1) },
                 onClear = { callbacks.onSelectHeadphoneB(null) },
                 modifier = Modifier
                     .weight(1f)
                     .testTag("eq_match_slot_b")
             )
         }
+    }
 
-        // Only same author & target toggle (default ON)
+    // Only same author & target toggle (default ON)
+    item(key = "opra_match_strict", contentType = "opra_match_strict") {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainer)
-                .clickable { onlySameAuthorAndTarget = !onlySameAuthorAndTarget }
+                .clickable { onOnlySameAuthorAndTargetChange(!onlySameAuthorAndTarget) }
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1073,111 +1222,125 @@ private fun HeadphoneMatchSection(
             Spacer(modifier = Modifier.width(8.dp))
             Switch(
                 checked = onlySameAuthorAndTarget,
-                onCheckedChange = { onlySameAuthorAndTarget = it },
+                onCheckedChange = onOnlySameAuthorAndTargetChange,
                 modifier = Modifier.testTag("eq_match_strict_toggle")
             )
         }
+    }
 
-        // Match compatibility badge & warnings
-        if (eqState.matchWarnings.isNotEmpty() || eqState.matchCompatibility != null) {
-            val showWarningCard = eqState.matchWarnings.isNotEmpty() ||
-                (eqState.matchCompatibility != null && eqState.matchCompatibility != MatchCompatibility.EXACT)
-            if (showWarningCard) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("eq_match_warnings"),
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)
+    // Match compatibility badge & warnings
+    val showWarningCard = eqState.matchWarnings.isNotEmpty() ||
+        (eqState.matchCompatibility != null && eqState.matchCompatibility != MatchCompatibility.EXACT)
+    if (showWarningCard) {
+        item(key = "opra_match_warnings", contentType = "opra_match_warnings") {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("eq_match_warnings"),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.WarningAmber,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = when (eqState.matchCompatibility) {
-                                    MatchCompatibility.CROSS_AUTHOR -> "跨作者匹配提示"
-                                    MatchCompatibility.CROSS_TARGET -> "跨目标曲线提示"
-                                    MatchCompatibility.CROSS_FORM_FACTOR -> "跨形态匹配提示（头戴 ↔ 入耳）"
-                                    else -> "模拟匹配提示"
-                                },
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onErrorContainer
-                            )
-                        }
-                        eqState.matchWarnings.forEach { warning ->
-                            Text(
-                                text = "• $warning",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = when (eqState.matchCompatibility) {
+                                MatchCompatibility.CROSS_AUTHOR -> "跨作者匹配提示"
+                                MatchCompatibility.CROSS_TARGET -> "跨目标曲线提示"
+                                MatchCompatibility.CROSS_FORM_FACTOR -> "跨形态匹配提示（头戴 ↔ 入耳）"
+                                else -> "模拟匹配提示"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
+                    eqState.matchWarnings.forEach { warning ->
+                        Text(
+                            text = "• $warning",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
                     }
                 }
             }
         }
+    }
 
-        // Always show OPRA attribution whenever an OPRA preset is selected
-        if (eqState.selectedHeadphoneA != null || eqState.selectedHeadphoneB != null) {
+    // Always show OPRA attribution whenever an OPRA preset is selected
+    if (eqState.selectedHeadphoneA != null || eqState.selectedHeadphoneB != null) {
+        item(key = "opra_match_attribution", contentType = "opra_attribution") {
             OpraAttributionCard(
                 presetA = eqState.selectedHeadphoneA,
                 presetB = eqState.selectedHeadphoneB
             )
         }
+    }
 
-        Text(
-            text = if (activeSlot == 0) "正在选择：当前耳机 (A)" else "正在选择：目标模拟耳机 (B)",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary,
-            fontWeight = FontWeight.SemiBold
-        )
+    item(key = "opra_match_search", contentType = "opra_search") {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = if (activeSlot == 0) "正在选择：当前耳机 (A)" else "正在选择：目标模拟耳机 (B)",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold
+            )
 
-        OpraSearchAndFilterBar(
-            searchQuery = searchQuery,
-            onSearchQueryChange = { searchQuery = it },
-            formFactorFilter = formFactorFilter,
-            onFormFactorChange = { formFactorFilter = it }
-        )
+            OpraSearchAndFilterBar(
+                searchQuery = searchQuery,
+                onSearchQueryChange = onSearchQueryChange,
+                formFactorFilter = formFactorFilter,
+                onFormFactorChange = onFormFactorChange,
+                matchedCount = filteredCatalog.size,
+                totalCount = eqState.opraCatalog.size
+            )
+        }
+    }
 
-        if (filteredCatalog.isEmpty()) {
+    if (filteredCatalog.isEmpty()) {
+        item(key = "opra_match_empty", contentType = "opra_empty") {
             EmptyCatalogPlaceholder(
                 hasAnyCatalog = eqState.opraCatalog.isNotEmpty(),
                 isLoading = eqState.isOpraLoading
             )
-        } else {
-            filteredCatalog.forEach { preset ->
-                val isA = eqState.selectedHeadphoneA?.id == preset.id
-                val isB = eqState.selectedHeadphoneB?.id == preset.id
-                val tag = when {
-                    isA && isB -> "A / B"
-                    isA -> "A"
-                    isB -> "B"
-                    else -> null
-                }
-                OpraPresetRow(
-                    preset = preset,
-                    isSelected = isA || isB,
-                    selectionTag = tag,
-                    onClick = {
-                        if (activeSlot == 0) {
-                            callbacks.onSelectHeadphoneA(preset)
-                        } else {
-                            callbacks.onSelectHeadphoneB(preset)
-                        }
-                    }
-                )
+        }
+    } else {
+        itemsIndexed(
+            items = filteredCatalog,
+            key = { index, preset -> "opra_match_${preset.id}_$index" },
+            contentType = { _, _ -> "opra_preset_row" }
+        ) { _, preset ->
+            val isA = eqState.selectedHeadphoneA?.id == preset.id
+            val isB = eqState.selectedHeadphoneB?.id == preset.id
+            val tag = when {
+                isA && isB -> "A / B"
+                isA -> "A"
+                isB -> "B"
+                else -> null
             }
+            OpraPresetRow(
+                preset = preset,
+                isSelected = isA || isB,
+                selectionTag = tag,
+                onClick = {
+                    if (activeSlot == 0) {
+                        callbacks.onSelectHeadphoneA(preset)
+                    } else {
+                        callbacks.onSelectHeadphoneB(preset)
+                    }
+                }
+            )
         }
     }
 }
@@ -1212,6 +1375,13 @@ private fun OpraCatalogHeaderCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (eqState.opraCatalog.isNotEmpty() && !eqState.isOpraLoading) {
+                        Text(
+                            text = "已加载 ${eqState.opraCatalog.size} 个耳机预设",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 if (eqState.isOpraLoading) {
@@ -1253,7 +1423,9 @@ private fun OpraSearchAndFilterBar(
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
     formFactorFilter: HeadphoneFormFactor?,
-    onFormFactorChange: (HeadphoneFormFactor?) -> Unit
+    onFormFactorChange: (HeadphoneFormFactor?) -> Unit,
+    matchedCount: Int = 0,
+    totalCount: Int = 0
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         OutlinedTextField(
@@ -1279,6 +1451,7 @@ private fun OpraSearchAndFilterBar(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             FilterChip(
@@ -1296,6 +1469,20 @@ private fun OpraSearchAndFilterBar(
                 onClick = { onFormFactorChange(HeadphoneFormFactor.IN_EAR) },
                 label = { Text("入耳") }
             )
+            if (totalCount > 0) {
+                Spacer(modifier = Modifier.weight(1f))
+                Text(
+                    text = if (matchedCount == totalCount) {
+                        "共 $totalCount 项"
+                    } else {
+                        "$matchedCount / $totalCount"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    modifier = Modifier.testTag("eq_opra_result_count")
+                )
+            }
         }
     }
 }

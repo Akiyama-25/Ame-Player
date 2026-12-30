@@ -11,25 +11,25 @@ import Akari.NCM.player.core.eq.OpraHeadphonePreset
 import Akari.NCM.player.core.eq.UserEqPreset
 import Akari.NCM.player.ui.component.ParametricEqCallbacks
 import Akari.NCM.player.ui.component.ParametricEqContent
+import Akari.NCM.player.ui.component.filterOpraCatalog
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -81,10 +81,8 @@ class ParametricEqUiTest {
                 ParametricEqContent(
                     eqState = state,
                     callbacks = callbacks,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
                 )
             }
         }
@@ -137,10 +135,8 @@ class ParametricEqUiTest {
                 ParametricEqContent(
                     eqState = EqState(outputRouteStatus = statusState.value),
                     callbacks = ParametricEqCallbacks(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
                 )
             }
         }
@@ -183,24 +179,22 @@ class ParametricEqUiTest {
                         selectedMode = it
                         modeState.value = it
                     }),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
                 )
             }
         }
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithTag("eq_mode_correction").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("eq_mode_correction").performClick()
         composeTestRule.waitForIdle()
         assertEquals(EqMode.HEADPHONE_CORRECTION, selectedMode)
 
-        composeTestRule.onNodeWithTag("eq_mode_match").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("eq_mode_match").performClick()
         composeTestRule.waitForIdle()
         assertEquals(EqMode.HEADPHONE_MATCH, selectedMode)
 
-        composeTestRule.onNodeWithTag("eq_mode_manual").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("eq_mode_manual").performClick()
         composeTestRule.waitForIdle()
         assertEquals(EqMode.MANUAL, selectedMode)
     }
@@ -228,11 +222,11 @@ class ParametricEqUiTest {
         )
 
         composeTestRule.onNodeWithTag("eq_band_card_0").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("eq_add_band").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("eq_add_band").performClick()
         composeTestRule.waitForIdle()
         assertEquals(2, updatedBands?.size)
 
-        composeTestRule.onNodeWithTag("eq_user_preset_u1").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("eq_user_preset_u1").performClick()
         composeTestRule.waitForIdle()
         assertEquals("u1", appliedPreset?.id)
     }
@@ -259,6 +253,7 @@ class ParametricEqUiTest {
         )
 
         composeTestRule.onNodeWithText("预设目录在线获取，仅本地缓存当前使用方案").assertIsDisplayed()
+        composeTestRule.onNodeWithText("已加载 2 个耳机预设").assertIsDisplayed()
         composeTestRule.onNodeWithTag("eq_opra_attribution").assertIsDisplayed()
         composeTestRule.onNodeWithText("数据来源：OPRA (CC BY-SA 4.0)").assertIsDisplayed()
 
@@ -295,6 +290,41 @@ class ParametricEqUiTest {
     }
 
     @Test
+    fun matchMode_handlesLargeTwelveThousandOpraCatalogLazilyWithoutBlocking() {
+        val largeCatalog = List(12_000) { idx ->
+            OpraHeadphonePreset(
+                id = "opra_preset_$idx",
+                vendor = "Vendor${idx % 200}",
+                model = "Model $idx",
+                formFactor = if (idx % 2 == 0) HeadphoneFormFactor.OVER_EAR else HeadphoneFormFactor.IN_EAR,
+                author = if (idx % 3 == 0) "oratory1990" else "AutoEQ",
+                targetCurve = "Harman 2018",
+                bands = listOf(EqBand(FilterType.PEAK, 1000.0, 1.0, 1.4, true))
+            )
+        }
+
+        render(
+            state = EqState(
+                mode = EqMode.HEADPHONE_MATCH,
+                opraCatalog = largeCatalog
+            )
+        )
+
+        composeTestRule.onNodeWithText("已加载 12000 个耳机预设").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("parametric_eq_content")
+            .performScrollToNode(hasTestTag("eq_opra_result_count"))
+        composeTestRule.onNodeWithText("共 12000 项").assertIsDisplayed()
+
+        val filtered = filterOpraCatalog(
+            catalog = largeCatalog,
+            searchQuery = "vendor12 model 212",
+            formFactorFilter = HeadphoneFormFactor.OVER_EAR
+        )
+        assertEquals(1, filtered.size)
+        assertEquals("opra_preset_212", filtered.first().id)
+    }
+
+    @Test
     fun footer_showsUsbDeviceNameHardwareVolumeSwitchAndSafetyNote() {
         var hwVolChangedTo: Boolean? = null
         var rememberUsbChangedTo: Boolean? = null
@@ -312,20 +342,20 @@ class ParametricEqUiTest {
             )
         )
 
+        composeTestRule.onNodeWithTag("parametric_eq_content")
+            .performScrollToNode(hasText("独占模式可能绕过系统音量，调整前请先调低音量"))
+
         composeTestRule.onNodeWithText("按 USB 设备记住 EQ 预设（MOONDROP Dawn Pro）")
-            .performScrollTo()
             .assertIsDisplayed()
         composeTestRule.onNodeWithText("USB 独占优先 DAC 硬件音量")
-            .performScrollTo()
             .assertIsDisplayed()
         composeTestRule.onNodeWithText("独占模式可能绕过系统音量，调整前请先调低音量")
-            .performScrollTo()
             .assertIsDisplayed()
 
-        composeTestRule.onNodeWithTag("eq_hw_vol_switch").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("eq_hw_vol_switch").performClick()
         assertEquals(true, hwVolChangedTo)
 
-        composeTestRule.onNodeWithTag("eq_remember_usb_switch").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("eq_remember_usb_switch").performClick()
         assertEquals(false, rememberUsbChangedTo)
     }
 

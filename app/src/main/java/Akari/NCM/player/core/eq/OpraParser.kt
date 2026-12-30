@@ -1,11 +1,13 @@
 package Akari.NCM.player.core.eq
 
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.io.BufferedReader
 import java.util.Locale
 import kotlin.math.pow
 import kotlin.math.sqrt
@@ -27,7 +29,44 @@ object OpraParser {
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
+        coerceInputValues = true
     }
+
+    @Serializable
+    private data class OpraJsonlEntry(
+        val type: String? = null,
+        val id: String? = null,
+        val data: OpraEntryData? = null
+    )
+
+    @Serializable
+    private data class OpraEntryData(
+        val name: String? = null,
+        @SerialName("vendor_id") val vendorId: String? = null,
+        val subtype: String? = null,
+        val type: String? = null,
+        @SerialName("product_id") val productId: String? = null,
+        val author: String? = null,
+        val details: String? = null,
+        val parameters: OpraParameters? = null
+    )
+
+    @Serializable
+    private data class OpraParameters(
+        @SerialName("gain_db") val gainDb: Double? = null,
+        val bands: List<OpraBandEntry>? = null
+    )
+
+    @Serializable
+    private data class OpraBandEntry(
+        val type: String? = null,
+        val frequency: Double? = null,
+        val fc: Double? = null,
+        @SerialName("gain_db") val gainDb: Double? = null,
+        val gain: Double? = null,
+        val q: Double? = null,
+        val slope: Double? = null
+    )
 
     private data class RawProduct(
         val id: String,
@@ -46,60 +85,66 @@ object OpraParser {
     )
 
     fun parseDatabaseJsonl(jsonl: String): List<OpraHeadphonePreset> {
-        val vendors = HashMap<String, String>()
-        val products = HashMap<String, RawProduct>()
-        val eqs = ArrayList<RawEq>()
+        return jsonl.reader().buffered().use { parseDatabaseJsonl(it) }
+    }
 
-        jsonl.lineSequence().forEach { rawLine ->
+    fun parseDatabaseJsonl(reader: BufferedReader): List<OpraHeadphonePreset> {
+        val vendors = HashMap<String, String>(1024)
+        val products = HashMap<String, RawProduct>(8192)
+        val eqs = ArrayList<RawEq>(16384)
+        val seenEqIds = HashSet<String>(16384)
+
+        reader.lineSequence().forEach { rawLine ->
             val line = rawLine.trim()
             if (line.isEmpty()) return@forEach
-            val root = runCatching { json.parseToJsonElement(line).jsonObject }.getOrNull() ?: return@forEach
-            val entryType = root.stringOrNull("type") ?: return@forEach
-            val id = root.stringOrNull("id") ?: return@forEach
-            val data = root["data"] as? JsonObject ?: return@forEach
+            val entry = runCatching { json.decodeFromString(OpraJsonlEntry.serializer(), line) }.getOrNull()
+                ?: return@forEach
+            val entryType = entry.type ?: return@forEach
+            val id = entry.id ?: return@forEach
+            val data = entry.data ?: return@forEach
 
             when (entryType) {
                 "vendor" -> {
-                    val name = data.stringOrNull("name")?.trim().orEmpty()
+                    val name = data.name?.trim().orEmpty()
                     if (name.isNotEmpty()) {
                         vendors[id] = name
                     }
                 }
 
                 "product" -> {
-                    val name = data.stringOrNull("name")?.trim().orEmpty()
-                    val vendorId = data.stringOrNull("vendor_id")?.trim().orEmpty()
-                    val subtype = data.stringOrNull("subtype")
+                    val name = data.name?.trim().orEmpty()
+                    val vendorId = data.vendorId?.trim().orEmpty()
                     if (name.isNotEmpty()) {
                         products[id] = RawProduct(
                             id = id,
                             vendorId = vendorId,
                             name = name,
-                            formFactor = parseFormFactor(subtype)
+                            formFactor = parseFormFactor(data.subtype)
                         )
                     }
                 }
 
                 "eq" -> {
-                    val eqType = data.stringOrNull("type") ?: "parametric_eq"
+                    val eqType = data.type ?: "parametric_eq"
                     if (!eqType.equals("parametric_eq", ignoreCase = true)) return@forEach
-                    val productId = data.stringOrNull("product_id")?.trim().orEmpty()
-                    val author = data.stringOrNull("author")?.trim().orEmpty().ifEmpty { "Unknown" }
-                    val details = data.stringOrNull("details")?.trim().orEmpty()
-                    val params = data["parameters"] as? JsonObject ?: return@forEach
-                    val preampDb = params.doubleOrNull("gain_db") ?: 0.0
-                    val bandsArray = params["bands"] as? JsonArray ?: return@forEach
-                    val bands = parseBands(bandsArray)
-                    if (productId.isNotEmpty() && bands.isNotEmpty()) {
-                        eqs += RawEq(
-                            id = id,
-                            productId = productId,
-                            author = author,
-                            details = details,
-                            preampDb = preampDb,
-                            bands = bands
-                        )
-                    }
+                    if (!seenEqIds.add(id)) return@forEach
+                    val productId = data.productId?.trim().orEmpty()
+                    if (productId.isEmpty()) return@forEach
+                    val params = data.parameters ?: return@forEach
+                    val rawBands = params.bands ?: return@forEach
+                    val bands = parseBandEntries(rawBands)
+                    if (bands.isEmpty()) return@forEach
+                    val author = data.author?.trim().orEmpty().ifEmpty { "Unknown" }
+                    val details = data.details?.trim().orEmpty()
+                    val preampDb = params.gainDb?.takeIf { it.isFinite() } ?: 0.0
+                    eqs += RawEq(
+                        id = id,
+                        productId = productId,
+                        author = author,
+                        details = details,
+                        preampDb = preampDb,
+                        bands = bands
+                    )
                 }
             }
         }
@@ -133,6 +178,36 @@ object OpraParser {
             )
         )
         return presets
+    }
+
+    private fun parseBandEntries(entries: List<OpraBandEntry>): List<EqBand> {
+        val result = ArrayList<EqBand>(entries.size)
+        for (entry in entries) {
+            val filterType = parseFilterType(entry.type) ?: continue
+            val fc = entry.frequency ?: entry.fc ?: continue
+            if (!fc.isFinite() || fc <= 0.0) continue
+            val gainDb = entry.gainDb ?: entry.gain ?: 0.0
+            if (!gainDb.isFinite()) continue
+
+            val rawQ = entry.q
+            val rawSlope = entry.slope
+            val q = when {
+                rawQ != null && rawQ.isFinite() && rawQ > 0.01 -> rawQ
+                rawSlope != null && rawSlope.isFinite() &&
+                    (filterType == FilterType.LOW_SHELF || filterType == FilterType.HIGH_SHELF) ->
+                    shelfSlopeToQ(rawSlope, gainDb)
+                else -> 0.7071
+            }
+
+            result += EqBand(
+                type = filterType,
+                fc = fc,
+                gainDb = gainDb,
+                q = q.coerceIn(0.05, 20.0),
+                enabled = true
+            )
+        }
+        return result
     }
 
     internal fun parseBands(bandsArray: JsonArray): List<EqBand> {

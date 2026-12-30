@@ -3,6 +3,8 @@ package Akari.NCM.player.core.eq
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
+import java.util.Locale
 import kotlin.math.abs
 
 @Serializable
@@ -71,7 +73,12 @@ data class OpraHeadphonePreset(
     val originalPreampDb: Double = 0.0,
     val license: String = "CC BY-SA 4.0"
 ) {
-    val displayName: String get() = "$vendor $model".trim()
+    @Transient
+    val displayName: String = "$vendor $model".trim()
+
+    @Transient
+    internal val searchIndex: String =
+        "$displayName\u0000$author\u0000$targetCurve".lowercase(Locale.ROOT)
 }
 
 @Serializable
