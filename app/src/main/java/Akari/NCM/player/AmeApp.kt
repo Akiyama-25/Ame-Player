@@ -10,6 +10,7 @@ class AmeApp : Application() {
         super.onCreate()
         AppLogger.init(this)
         Akari.NCM.player.data.ThemePrefs.init(this)
+        Akari.NCM.player.core.eq.EqPrefs.init(this)
         AppLogger.i("AME_DEBUG", "AmeApp onCreate started")
     }
 }

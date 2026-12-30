@@ -184,7 +184,9 @@ fun PlayerScreen(
     sharedCoverPalette: Triple<PlayableMedia?, PlayerExpressivePalette, Boolean>? = null,
     isSystemBarOverrideActive: Boolean = true,
     dynamicBgController: PlayerDynamicBgController? = null,
-    floatingLyricController: FloatingLyricController? = null
+    floatingLyricController: FloatingLyricController? = null,
+    eqStateOverride: Akari.NCM.player.core.eq.EqState? = null,
+    eqCallbacksOverride: Akari.NCM.player.ui.component.ParametricEqCallbacks? = null
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -293,6 +295,27 @@ fun PlayerScreen(
     val usbUacVersion by playerState.usbUacVersion.collectAsState()
     val usbDeviceDetails by playerState.usbDeviceDetails.collectAsState()
     val loudnessState by playerState.loudnessState.collectAsState()
+    val eqStateFromPlayer by playerState.eqState.collectAsState()
+    val effectiveEqState = eqStateOverride ?: eqStateFromPlayer
+    val effectiveEqCallbacks = eqCallbacksOverride ?: remember(playerController) {
+        Akari.NCM.player.ui.component.ParametricEqCallbacks(
+            onSetEnabled = { playerController.setEqEnabled(it) },
+            onSetBypassed = { playerController.setEqBypassed(it) },
+            onSetMode = { playerController.setEqMode(it) },
+            onUpdateManualBands = { playerController.updateManualEqBands(it) },
+            onSetAutoPreamp = { playerController.setEqAutoPreamp(it) },
+            onSetManualPreampDb = { playerController.setEqManualPreampDb(it) },
+            onSelectHeadphoneA = { playerController.selectOpraHeadphoneA(it) },
+            onSelectHeadphoneB = { playerController.selectOpraHeadphoneB(it) },
+            onSaveUserPreset = { playerController.saveUserEqPreset(it) },
+            onApplyUserPreset = { playerController.applyUserEqPreset(it) },
+            onDeleteUserPreset = { playerController.deleteUserEqPreset(it) },
+            onSetRememberPerUsbDevice = { playerController.setEqRememberPerUsbDevice(it) },
+            onSetPreferUsbHardwareVolume = { playerController.setUsbPreferHardwareVolume(it) },
+            onRefreshOpraCatalog = { playerController.refreshOpraCatalog(forceRefresh = true) }
+        )
+    }
+    var showParametricEqSheet by remember { mutableStateOf(false) }
     val audioFormatInfo by playerState.audioFormatInfo.collectAsState()
     val playlistSourceType by playerState.playlistSourceType.collectAsState()
 
@@ -662,6 +685,7 @@ fun PlayerScreen(
                         uacVersion = usbUacVersion,
                         usbDeviceDetails = usbDeviceDetails,
                         loudnessState = loudnessState,
+                        eqState = effectiveEqState,
                         blurCoverBg = blurCoverBg,
                         isCanvasBgEnabled = isCanvasBgEnabled,
                         playlistManager = effectivePlaylistManager,
@@ -677,6 +701,9 @@ fun PlayerScreen(
                         },
                         onToggleLoudness = {
                             playerController.setVolumeNormalizationEnabled(!loudnessState.isEnabled)
+                        },
+                        onOpenParametricEq = {
+                            showParametricEqSheet = true
                         },
                         onToggleCanvasBg = onToggleCanvasBg,
                         onToggleBlurCoverBg = {
@@ -704,6 +731,7 @@ fun PlayerScreen(
                 uacVersion = usbUacVersion,
                 usbDeviceDetails = usbDeviceDetails,
                 loudnessState = loudnessState,
+                eqState = effectiveEqState,
                 blurCoverBg = blurCoverBg,
                 isCanvasBgEnabled = isCanvasBgEnabled,
                 playlistManager = effectivePlaylistManager,
@@ -724,10 +752,21 @@ fun PlayerScreen(
                 onToggleLoudness = {
                     playerController.setVolumeNormalizationEnabled(!loudnessState.isEnabled)
                 },
+                onOpenParametricEq = {
+                    showParametricEqSheet = true
+                },
                 onToggleCanvasBg = onToggleCanvasBg,
                 onToggleBlurCoverBg = {
                     ThemePrefs.playerBlurCoverBackground = !blurCoverBg
                 }
+            )
+        }
+
+        if (showParametricEqSheet) {
+            Akari.NCM.player.ui.component.ParametricEqSheet(
+                eqState = effectiveEqState,
+                callbacks = effectiveEqCallbacks,
+                onDismiss = { showParametricEqSheet = false }
             )
         }
 
@@ -3777,6 +3816,7 @@ private fun SaltQuickFunctionsView(
     uacVersion: String? = null,
     usbDeviceDetails: Akari.NCM.player.core.UsbDeviceDetails? = null,
     loudnessState: Akari.NCM.player.core.loudness.LoudnessNormalizationState,
+    eqState: Akari.NCM.player.core.eq.EqState = Akari.NCM.player.core.eq.EqState(),
     blurCoverBg: Boolean,
     isCanvasBgEnabled: Boolean = false,
     playlistManager: PlaylistManager,
@@ -3791,6 +3831,7 @@ private fun SaltQuickFunctionsView(
     onToggleUsbExclusive: (Boolean) -> Unit,
     onRequestUsbPermission: () -> Unit,
     onToggleLoudness: () -> Unit,
+    onOpenParametricEq: () -> Unit = {},
     onToggleCanvasBg: () -> Unit = {},
     onToggleBlurCoverBg: () -> Unit
 ) {
@@ -3947,6 +3988,7 @@ private fun SaltQuickFunctionsView(
                     uacVersion = uacVersion,
                     usbDeviceDetails = usbDeviceDetails,
                     loudnessState = loudnessState,
+                    eqState = eqState,
                     blurCoverBg = blurCoverBg,
                     isCanvasBgEnabled = isCanvasBgEnabled,
                     playlistManager = playlistManager,
@@ -3957,6 +3999,7 @@ private fun SaltQuickFunctionsView(
                     onToggleUsbExclusive = onToggleUsbExclusive,
                     onRequestUsbPermission = onRequestUsbPermission,
                     onToggleLoudness = onToggleLoudness,
+                    onOpenParametricEq = onOpenParametricEq,
                     onToggleCanvasBg = onToggleCanvasBg,
                     onToggleBlurCoverBg = onToggleBlurCoverBg
                 )
@@ -3977,6 +4020,7 @@ private fun QuickFunctionsCards(
     uacVersion: String? = null,
     usbDeviceDetails: Akari.NCM.player.core.UsbDeviceDetails? = null,
     loudnessState: Akari.NCM.player.core.loudness.LoudnessNormalizationState,
+    eqState: Akari.NCM.player.core.eq.EqState = Akari.NCM.player.core.eq.EqState(),
     blurCoverBg: Boolean,
     isCanvasBgEnabled: Boolean = false,
     playlistManager: PlaylistManager,
@@ -3987,6 +4031,7 @@ private fun QuickFunctionsCards(
     onToggleUsbExclusive: (Boolean) -> Unit,
     onRequestUsbPermission: () -> Unit,
     onToggleLoudness: () -> Unit,
+    onOpenParametricEq: () -> Unit = {},
     onToggleCanvasBg: () -> Unit = {},
     onToggleBlurCoverBg: () -> Unit
 ) {
@@ -4346,6 +4391,81 @@ private fun QuickFunctionsCards(
                         modifier = Modifier.testTag("quick_card_loudness_offset")
                     )
                 }
+            }
+        }
+    }
+
+    // ── 4.5 参数均衡器 (PEQ) ──
+    Surface(
+        onClick = onOpenParametricEq,
+        shape = RoundedCornerShape(20.dp),
+        color = surfaceColor,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("quick_card_parametric_eq")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Rounded.Tune, contentDescription = null, tint = palette.playedLyricColor, modifier = Modifier.size(24.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("参数均衡器 (PEQ)", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = cardText)
+                    if (eqState.isEnabled && eqState.isBypassed) {
+                        Spacer(Modifier.width(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = palette.secondaryButtonContainer
+                        ) {
+                            Text(
+                                "已旁路",
+                                fontSize = 10.sp,
+                                color = palette.onSecondaryButton,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                            )
+                        }
+                    } else if (eqState.isEnabled) {
+                        Spacer(Modifier.width(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = palette.primaryButtonContainer
+                        ) {
+                            Text(
+                                "ON",
+                                fontSize = 10.sp,
+                                color = palette.onPrimaryButton,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                }
+                val eqStatusSummary = when {
+                    !eqState.isEnabled -> "已关闭"
+                    eqState.isBypassed -> "已旁路"
+                    eqState.mode == Akari.NCM.player.core.eq.EqMode.HEADPHONE_MATCH -> {
+                        val a = eqState.selectedHeadphoneA?.displayName
+                        val b = eqState.selectedHeadphoneB?.displayName
+                        if (a != null && b != null) "$a → $b" else "A → B"
+                    }
+                    eqState.mode == Akari.NCM.player.core.eq.EqMode.HEADPHONE_CORRECTION -> {
+                        eqState.selectedHeadphoneA?.displayName ?: "耳机校正"
+                    }
+                    else -> "手动 PEQ"
+                }
+                Text(
+                    text = eqStatusSummary,
+                    fontSize = 12.sp,
+                    color = cardSubText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }

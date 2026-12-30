@@ -1,0 +1,132 @@
+package Akari.NCM.player.core.eq
+
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
+import kotlinx.serialization.Serializable
+import kotlin.math.abs
+
+@Serializable
+enum class FilterType {
+    PEAK,
+    LOW_SHELF,
+    HIGH_SHELF
+}
+
+@Serializable
+@Immutable
+data class EqBand(
+    val type: FilterType = FilterType.PEAK,
+    val fc: Double = 1000.0,
+    val gainDb: Double = 0.0,
+    val q: Double = 1.41,
+    val enabled: Boolean = true
+) {
+    fun inverted(): EqBand = copy(gainDb = -gainDb)
+}
+
+@Serializable
+enum class EqMode {
+    MANUAL,
+    HEADPHONE_CORRECTION,
+    HEADPHONE_MATCH
+}
+
+@Serializable
+enum class HeadphoneFormFactor {
+    OVER_EAR,
+    ON_EAR,
+    IN_EAR,
+    EARBUD,
+    UNKNOWN
+}
+
+@Serializable
+enum class MatchCompatibility {
+    EXACT,
+    CROSS_AUTHOR,
+    CROSS_TARGET,
+    CROSS_FORM_FACTOR
+}
+
+@Serializable
+enum class EqOutputRouteStatus {
+    BIT_PERFECT_DIRECT,
+    USB_EXCLUSIVE_DSP_EQ,
+    USB_EXCLUSIVE_SW_VOLUME,
+    SYSTEM_DSP_EQ,
+    SYSTEM_BYPASS
+}
+
+@Serializable
+@Immutable
+data class OpraHeadphonePreset(
+    val id: String,
+    val vendor: String,
+    val model: String,
+    val formFactor: HeadphoneFormFactor = HeadphoneFormFactor.UNKNOWN,
+    val author: String,
+    val targetCurve: String,
+    val source: String = "OPRA",
+    val bands: List<EqBand>,
+    val originalPreampDb: Double = 0.0,
+    val license: String = "CC BY-SA 4.0"
+) {
+    val displayName: String get() = "$vendor $model".trim()
+}
+
+@Serializable
+@Immutable
+data class UserEqPreset(
+    val id: String,
+    val name: String,
+    val bands: List<EqBand>,
+    val autoPreamp: Boolean = true,
+    val manualPreampDb: Double = 0.0
+)
+
+@Immutable
+data class HeadphoneMatchResult(
+    val bands: List<EqBand>,
+    val autoPreampDb: Double,
+    val peakGainDb: Double,
+    val compatibility: MatchCompatibility,
+    val warnings: List<String>,
+    val sourceA: OpraHeadphonePreset,
+    val targetB: OpraHeadphonePreset? = null
+)
+
+@Stable
+data class EqState(
+    val isEnabled: Boolean = false,
+    val isBypassed: Boolean = false,
+    val mode: EqMode = EqMode.MANUAL,
+    val manualBands: List<EqBand> = emptyList(),
+    val activeBands: List<EqBand> = emptyList(),
+    val autoPreampEnabled: Boolean = true,
+    val manualPreampDb: Double = 0.0,
+    val effectivePreampDb: Double = 0.0,
+    val peakGainDb: Double = 0.0,
+    val hasHighBoostWarning: Boolean = false,
+    val selectedHeadphoneA: OpraHeadphonePreset? = null,
+    val selectedHeadphoneB: OpraHeadphonePreset? = null,
+    val matchCompatibility: MatchCompatibility? = null,
+    val matchWarnings: List<String> = emptyList(),
+    val userPresets: List<UserEqPreset> = emptyList(),
+    val rememberPerUsbDevice: Boolean = true,
+    val boundUsbDeviceKey: String? = null,
+    val boundUsbDeviceName: String? = null,
+    val preferUsbHardwareVolume: Boolean = false,
+    val isUsbHardwareVolumeActive: Boolean = false,
+    val outputRouteStatus: EqOutputRouteStatus = EqOutputRouteStatus.SYSTEM_BYPASS,
+    val isOpraLoading: Boolean = false,
+    val opraError: String? = null,
+    val opraCatalog: List<OpraHeadphonePreset> = emptyList()
+) {
+    val isActive: Boolean
+        get() = isEnabled && !isBypassed && activeBands.any { it.enabled && abs(it.gainDb) >= 1e-4 }
+}
+
+interface EqBackend {
+    fun apply(bands: List<EqBand>, preampDb: Double)
+    fun bypass()
+}

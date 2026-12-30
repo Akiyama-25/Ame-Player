@@ -87,6 +87,8 @@ interface PlayerState {
         get() = MutableStateFlow(emptyList())
     val currentLyricsResult: StateFlow<Akari.NCM.player.data.LyricResult>?
         get() = null
+    val eqState: StateFlow<Akari.NCM.player.core.eq.EqState>
+        get() = MutableStateFlow(Akari.NCM.player.core.eq.EqState())
 }
 
 /**
@@ -132,6 +134,20 @@ interface PlayerController {
     fun requestUsbPermission() {}
     fun setVolumeNormalizationEnabled(enabled: Boolean) {}
     fun setTargetLoudness(targetLufs: Float) {}
+    fun setEqEnabled(enabled: Boolean) {}
+    fun setEqBypassed(bypassed: Boolean) {}
+    fun setEqMode(mode: Akari.NCM.player.core.eq.EqMode) {}
+    fun updateManualEqBands(bands: List<Akari.NCM.player.core.eq.EqBand>) {}
+    fun setEqAutoPreamp(enabled: Boolean) {}
+    fun setEqManualPreampDb(preampDb: Double) {}
+    fun selectOpraHeadphoneA(preset: Akari.NCM.player.core.eq.OpraHeadphonePreset?) {}
+    fun selectOpraHeadphoneB(preset: Akari.NCM.player.core.eq.OpraHeadphonePreset?) {}
+    fun saveUserEqPreset(name: String) {}
+    fun applyUserEqPreset(preset: Akari.NCM.player.core.eq.UserEqPreset) {}
+    fun deleteUserEqPreset(presetId: String) {}
+    fun setEqRememberPerUsbDevice(enabled: Boolean) {}
+    fun setUsbPreferHardwareVolume(enabled: Boolean) {}
+    fun refreshOpraCatalog(forceRefresh: Boolean = false) {}
     fun switchCurrentTrackQuality(quality: QualityLevel) {}
     fun insertAsNext(media: PlayableMedia)
     fun clearUrlCache()

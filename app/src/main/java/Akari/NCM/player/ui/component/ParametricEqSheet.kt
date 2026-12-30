@@ -1,0 +1,1682 @@
+package Akari.NCM.player.ui.component
+
+import Akari.NCM.player.core.eq.EqBand
+import Akari.NCM.player.core.eq.EqMode
+import Akari.NCM.player.core.eq.EqOutputRouteStatus
+import Akari.NCM.player.core.eq.EqResponseCalculator
+import Akari.NCM.player.core.eq.EqState
+import Akari.NCM.player.core.eq.FilterType
+import Akari.NCM.player.core.eq.HeadphoneFormFactor
+import Akari.NCM.player.core.eq.MatchCompatibility
+import Akari.NCM.player.core.eq.OpraHeadphonePreset
+import Akari.NCM.player.core.eq.UserEqPreset
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import java.util.Locale
+import kotlin.math.ln
+import kotlin.math.log10
+import kotlin.math.pow
+
+private const val MAX_MANUAL_BANDS = 16
+private const val MIN_FREQ_HZ = 20.0
+private const val MAX_FREQ_HZ = 20000.0
+private const val MIN_GAIN_DB = -12.0
+private const val MAX_GAIN_DB = 12.0
+private const val MIN_Q = 0.2
+private const val MAX_Q = 10.0
+
+data class ParametricEqCallbacks(
+    val onSetEnabled: (Boolean) -> Unit = {},
+    val onSetBypassed: (Boolean) -> Unit = {},
+    val onSetMode: (EqMode) -> Unit = {},
+    val onUpdateManualBands: (List<EqBand>) -> Unit = {},
+    val onSetAutoPreamp: (Boolean) -> Unit = {},
+    val onSetManualPreampDb: (Double) -> Unit = {},
+    val onSelectHeadphoneA: (OpraHeadphonePreset?) -> Unit = {},
+    val onSelectHeadphoneB: (OpraHeadphonePreset?) -> Unit = {},
+    val onSaveUserPreset: (String) -> Unit = {},
+    val onApplyUserPreset: (UserEqPreset) -> Unit = {},
+    val onDeleteUserPreset: (String) -> Unit = {},
+    val onSetRememberPerUsbDevice: (Boolean) -> Unit = {},
+    val onSetPreferUsbHardwareVolume: (Boolean) -> Unit = {},
+    val onRefreshOpraCatalog: () -> Unit = {}
+)
+
+/**
+ * 参数均衡器（PEQ）与 OPRA 耳机校正 / A→B 耳机模拟底部面板（Material 3 Expressive 风格）。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ParametricEqSheet(
+    eqState: EqState,
+    callbacks: ParametricEqCallbacks,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = { BottomSheetDefaults.DragHandle() }
+    ) {
+        ParametricEqContent(
+            eqState = eqState,
+            callbacks = callbacks,
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp)
+        )
+    }
+}
+
+/**
+ * 可独立渲染与测试的参数均衡器主体内容。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ParametricEqContent(
+    eqState: EqState,
+    callbacks: ParametricEqCallbacks,
+    modifier: Modifier = Modifier
+) {
+    var showSavePresetDialog by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = modifier
+            .testTag("parametric_eq_content"),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // 1. Header & Signal Path Status Badge
+        HeaderSection(
+            eqState = eqState,
+            onSetEnabled = callbacks.onSetEnabled,
+            onSetBypassed = callbacks.onSetBypassed
+        )
+
+        // 2. Real-time Frequency Response Curve
+        FrequencyResponseSection(eqState = eqState)
+
+        // 3. 3 Mode Tabs
+        val modeEntries = remember {
+            listOf(
+                EqMode.MANUAL to "手动 PEQ",
+                EqMode.HEADPHONE_CORRECTION to "耳机校正",
+                EqMode.HEADPHONE_MATCH to "耳机模拟 A→B"
+            )
+        }
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            modeEntries.forEachIndexed { index, (mode, label) ->
+                val tag = when (mode) {
+                    EqMode.MANUAL -> "eq_mode_manual"
+                    EqMode.HEADPHONE_CORRECTION -> "eq_mode_correction"
+                    EqMode.HEADPHONE_MATCH -> "eq_mode_match"
+                }
+                SegmentedButton(
+                    selected = eqState.mode == mode,
+                    onClick = { callbacks.onSetMode(mode) },
+                    shape = SegmentedButtonDefaults.itemShape(index = index, count = modeEntries.size),
+                    modifier = Modifier.testTag(tag),
+                    icon = {}
+                ) {
+                    Text(
+                        text = label,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (eqState.mode == mode) FontWeight.SemiBold else FontWeight.Normal
+                    )
+                }
+            }
+        }
+
+        // 4. Mode Body
+        when (eqState.mode) {
+            EqMode.MANUAL -> ManualPeqSection(
+                eqState = eqState,
+                callbacks = callbacks,
+                onRequestSavePreset = { showSavePresetDialog = true }
+            )
+
+            EqMode.HEADPHONE_CORRECTION -> HeadphoneCorrectionSection(
+                eqState = eqState,
+                callbacks = callbacks
+            )
+
+            EqMode.HEADPHONE_MATCH -> HeadphoneMatchSection(
+                eqState = eqState,
+                callbacks = callbacks
+            )
+        }
+
+        HorizontalDivider(
+            modifier = Modifier.padding(vertical = 4.dp),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        )
+
+        // 5. Device & Safety Footer
+        DeviceAndSafetyFooter(
+            eqState = eqState,
+            onSetRememberPerUsbDevice = callbacks.onSetRememberPerUsbDevice,
+            onSetPreferUsbHardwareVolume = callbacks.onSetPreferUsbHardwareVolume
+        )
+    }
+
+    if (showSavePresetDialog) {
+        SaveUserPresetDialog(
+            onDismiss = { showSavePresetDialog = false },
+            onConfirm = { name ->
+                callbacks.onSaveUserPreset(name)
+                showSavePresetDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun HeaderSection(
+    eqState: EqState,
+    onSetEnabled: (Boolean) -> Unit,
+    onSetBypassed: (Boolean) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.GraphicEq,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(24.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "参数均衡器 (PEQ)",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
+            Switch(
+                checked = eqState.isEnabled,
+                onCheckedChange = onSetEnabled,
+                modifier = Modifier.testTag("eq_master_switch")
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            SignalPathStatusPill(
+                status = eqState.outputRouteStatus,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+
+            Spacer(modifier = Modifier.weight(1f))
+
+            FilterChip(
+                selected = eqState.isBypassed,
+                onClick = { onSetBypassed(!eqState.isBypassed) },
+                label = { Text("旁路对比", maxLines = 1) },
+                modifier = Modifier.testTag("eq_bypass_toggle")
+            )
+        }
+
+        Text(
+            text = "前级衰减: ${formatDb(eqState.effectivePreampDb)}",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.Medium
+        )
+    }
+}
+
+@Composable
+private fun SignalPathStatusPill(
+    status: EqOutputRouteStatus,
+    modifier: Modifier = Modifier
+) {
+    val label = when (status) {
+        EqOutputRouteStatus.BIT_PERFECT_DIRECT -> "USB 独占 · Bit-Perfect 直通"
+        EqOutputRouteStatus.USB_EXCLUSIVE_DSP_EQ -> "USB 独占 · DSP EQ (不重采样)"
+        EqOutputRouteStatus.USB_EXCLUSIVE_SW_VOLUME -> "USB 独占 · 软件音量"
+        EqOutputRouteStatus.SYSTEM_DSP_EQ -> "系统通道 · DSP EQ"
+        EqOutputRouteStatus.SYSTEM_BYPASS -> "系统通道 · 直通"
+    }
+    val isActiveDsp = status == EqOutputRouteStatus.USB_EXCLUSIVE_DSP_EQ ||
+        status == EqOutputRouteStatus.SYSTEM_DSP_EQ
+    val isBitPerfect = status == EqOutputRouteStatus.BIT_PERFECT_DIRECT
+
+    val containerColor = when {
+        isBitPerfect -> MaterialTheme.colorScheme.tertiaryContainer
+        isActiveDsp -> MaterialTheme.colorScheme.primaryContainer
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val contentColor = when {
+        isBitPerfect -> MaterialTheme.colorScheme.onTertiaryContainer
+        isActiveDsp -> MaterialTheme.colorScheme.onPrimaryContainer
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Surface(
+        modifier = modifier.testTag("eq_status_badge"),
+        shape = RoundedCornerShape(100.dp),
+        color = containerColor
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(contentColor)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = contentColor,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun FrequencyResponseSection(eqState: EqState) {
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
+    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    val zeroLineColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+    val curveColor = if (eqState.isActive) primaryColor else onSurfaceVariant.copy(alpha = 0.55f)
+
+    val curvePoints = remember(eqState.activeBands, eqState.effectivePreampDb) {
+        EqResponseCalculator.sampleCurveForChart(
+            bands = eqState.activeBands,
+            preampDb = eqState.effectivePreampDb
+        )
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "频响曲线 (-12 ~ +12 dB)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = onSurfaceVariant
+                    )
+                    Text(
+                        text = "峰值增益: ${formatDb(eqState.peakGainDb)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (eqState.hasHighBoostWarning) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            onSurfaceVariant
+                        },
+                        fontWeight = if (eqState.hasHighBoostWarning) FontWeight.SemiBold else FontWeight.Normal
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(148.dp)
+                        .testTag("eq_response_chart")
+                ) {
+                    val width = size.width
+                    val height = size.height
+                    if (width <= 0f || height <= 0f) return@Canvas
+
+                    val minDb = -12.0
+                    val maxDb = 12.0
+                    fun dbToY(db: Double): Float {
+                        val clamped = db.coerceIn(minDb, maxDb)
+                        return (((maxDb - clamped) / (maxDb - minDb)) * height).toFloat()
+                    }
+
+                    fun freqToX(freqHz: Double): Float {
+                        val clamped = freqHz.coerceIn(MIN_FREQ_HZ, MAX_FREQ_HZ)
+                        val norm = (log10(clamped) - log10(MIN_FREQ_HZ)) / (log10(MAX_FREQ_HZ) - log10(MIN_FREQ_HZ))
+                        return (norm * width).toFloat()
+                    }
+
+                    // dB grid (-12, -6, 0, +6, +12)
+                    val dashEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                    listOf(-12.0, -6.0, 0.0, 6.0, 12.0).forEach { db ->
+                        val y = dbToY(db)
+                        drawLine(
+                            color = if (db == 0.0) zeroLineColor else gridColor,
+                            start = Offset(0f, y),
+                            end = Offset(width, y),
+                            strokeWidth = if (db == 0.0) 2f else 1f,
+                            pathEffect = if (db == 0.0) null else dashEffect
+                        )
+                    }
+
+                    // Log frequency grid (20Hz, 100Hz, 1kHz, 10kHz, 20kHz)
+                    listOf(20.0, 100.0, 1000.0, 10000.0, 20000.0).forEach { freq ->
+                        val x = freqToX(freq)
+                        drawLine(
+                            color = gridColor,
+                            start = Offset(x, 0f),
+                            end = Offset(x, height),
+                            strokeWidth = 1f
+                        )
+                    }
+
+                    // Frequency response curve
+                    if (curvePoints.isNotEmpty()) {
+                        val linePath = Path()
+                        val fillPath = Path()
+                        val zeroY = dbToY(0.0)
+
+                        curvePoints.forEachIndexed { idx, pt ->
+                            val x = freqToX(pt.freqHz)
+                            val y = dbToY(pt.gainDb)
+                            if (idx == 0) {
+                                linePath.moveTo(x, y)
+                                fillPath.moveTo(x, zeroY)
+                                fillPath.lineTo(x, y)
+                            } else {
+                                linePath.lineTo(x, y)
+                                fillPath.lineTo(x, y)
+                            }
+                        }
+
+                        val lastX = freqToX(curvePoints.last().freqHz)
+                        fillPath.lineTo(lastX, zeroY)
+                        fillPath.close()
+
+                        drawPath(
+                            path = fillPath,
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    curveColor.copy(alpha = 0.25f),
+                                    curveColor.copy(alpha = 0.02f)
+                                )
+                            )
+                        )
+                        drawPath(
+                            path = linePath,
+                            color = curveColor,
+                            style = Stroke(
+                                width = 3.5f,
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round
+                            )
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    listOf("20Hz", "100Hz", "1kHz", "10kHz", "20kHz").forEach { label ->
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = onSurfaceVariant.copy(alpha = 0.8f)
+                        )
+                    }
+                }
+            }
+        }
+
+        if (eqState.hasHighBoostWarning) {
+            WarningBanner(
+                text = "当前提升超过 +6 dB，已自动降低前级增益以防削波",
+                modifier = Modifier.testTag("eq_high_boost_warning")
+            )
+        }
+    }
+}
+
+@Composable
+private fun ManualPeqSection(
+    eqState: EqState,
+    callbacks: ParametricEqCallbacks,
+    onRequestSavePreset: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Preamp control card
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "自动前级衰减",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "根据峰值提升自动防削波（当前 ${formatDb(eqState.effectivePreampDb)}）",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = eqState.autoPreampEnabled,
+                        onCheckedChange = callbacks.onSetAutoPreamp,
+                        modifier = Modifier.testTag("eq_auto_preamp_switch")
+                    )
+                }
+
+                if (!eqState.autoPreampEnabled) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("手动前级增益", style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            formatDb(eqState.manualPreampDb),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Slider(
+                        value = eqState.manualPreampDb.toFloat().coerceIn(-18f, 0f),
+                        onValueChange = { callbacks.onSetManualPreampDb(it.toDouble()) },
+                        valueRange = -18f..0f,
+                        modifier = Modifier.testTag("eq_manual_preamp_slider")
+                    )
+                }
+            }
+        }
+
+        // User presets row
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "我的预设",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                TextButton(
+                    onClick = onRequestSavePreset,
+                    enabled = eqState.manualBands.isNotEmpty(),
+                    modifier = Modifier.testTag("eq_save_preset_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.BookmarkAdd,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("保存当前方案")
+                }
+            }
+
+            if (eqState.userPresets.isEmpty()) {
+                Text(
+                    text = "暂无保存的预设，可将当前手动频段保存复用",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    eqState.userPresets.forEach { preset ->
+                        InputChip(
+                            selected = false,
+                            onClick = { callbacks.onApplyUserPreset(preset) },
+                            label = { Text(preset.name, maxLines = 1) },
+                            trailingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "删除预设 ${preset.name}",
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .clickable { callbacks.onDeleteUserPreset(preset.id) }
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Bands header + Add Band button
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "频段列表 (${eqState.manualBands.size}/$MAX_MANUAL_BANDS)",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold
+            )
+            FilledTonalButton(
+                onClick = {
+                    if (eqState.manualBands.size < MAX_MANUAL_BANDS) {
+                        val defaultFreqs = listOf(60.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0)
+                        val nextFreq = defaultFreqs.getOrElse(eqState.manualBands.size) { 1000.0 }
+                        callbacks.onUpdateManualBands(
+                            eqState.manualBands + EqBand(
+                                type = FilterType.PEAK,
+                                fc = nextFreq,
+                                gainDb = 0.0,
+                                q = 1.41,
+                                enabled = true
+                            )
+                        )
+                    }
+                },
+                enabled = eqState.manualBands.size < MAX_MANUAL_BANDS,
+                modifier = Modifier.testTag("eq_add_band")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("添加频段")
+            }
+        }
+
+        if (eqState.manualBands.isEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "当前没有手动频段，点击“添加频段”开始微调",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(16.dp)
+                )
+            }
+        } else {
+            eqState.manualBands.forEachIndexed { index, band ->
+                EqBandEditorCard(
+                    index = index,
+                    band = band,
+                    onUpdate = { updated ->
+                        val next = eqState.manualBands.toMutableList()
+                        next[index] = updated
+                        callbacks.onUpdateManualBands(next)
+                    },
+                    onDelete = {
+                        val next = eqState.manualBands.toMutableList()
+                        next.removeAt(index)
+                        callbacks.onUpdateManualBands(next)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EqBandEditorCard(
+    index: Int,
+    band: EqBand,
+    onUpdate: (EqBand) -> Unit,
+    onDelete: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("eq_band_card_$index"),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = if (band.enabled) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f))
+        } else {
+            null
+        }
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "#${index + 1} · ${formatFreq(band.fc)} · ${formatDb(band.gainDb)} · Q ${formatQ(band.q)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (band.enabled) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Switch(
+                    checked = band.enabled,
+                    onCheckedChange = { onUpdate(band.copy(enabled = it)) }
+                )
+                IconButton(onClick = onDelete) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = "删除频段 ${index + 1}",
+                        tint = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+
+            // FilterType selector
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    FilterType.PEAK to "Peak",
+                    FilterType.LOW_SHELF to "LowShelf",
+                    FilterType.HIGH_SHELF to "HighShelf"
+                ).forEach { (type, label) ->
+                    FilterChip(
+                        selected = band.type == type,
+                        onClick = { onUpdate(band.copy(type = type)) },
+                        label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                    )
+                }
+            }
+
+            // Log Fc slider
+            LabeledSlider(
+                label = "频率 (Fc)",
+                valueText = formatFreq(band.fc),
+                value = freqToSliderPos(band.fc),
+                valueRange = 0f..1f,
+                onValueChange = { pos ->
+                    onUpdate(band.copy(fc = sliderPosToFreq(pos)))
+                }
+            )
+
+            // Gain slider
+            LabeledSlider(
+                label = "增益 (Gain)",
+                valueText = formatDb(band.gainDb),
+                value = band.gainDb.toFloat().coerceIn(MIN_GAIN_DB.toFloat(), MAX_GAIN_DB.toFloat()),
+                valueRange = MIN_GAIN_DB.toFloat()..MAX_GAIN_DB.toFloat(),
+                onValueChange = { gain ->
+                    onUpdate(band.copy(gainDb = gain.toDouble()))
+                }
+            )
+
+            // Q slider
+            LabeledSlider(
+                label = "品质因数 (Q)",
+                valueText = formatQ(band.q),
+                value = band.q.toFloat().coerceIn(MIN_Q.toFloat(), MAX_Q.toFloat()),
+                valueRange = MIN_Q.toFloat()..MAX_Q.toFloat(),
+                onValueChange = { q ->
+                    onUpdate(band.copy(q = q.toDouble()))
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun LabeledSlider(
+    label: String,
+    valueText: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit
+) {
+    Column {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = valueText,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = valueRange
+        )
+    }
+}
+
+@Composable
+private fun HeadphoneCorrectionSection(
+    eqState: EqState,
+    callbacks: ParametricEqCallbacks
+) {
+    var searchQuery by remember { mutableStateOf("") }
+    var formFactorFilter by remember { mutableStateOf<HeadphoneFormFactor?>(null) }
+
+    val filteredCatalog = remember(eqState.opraCatalog, searchQuery, formFactorFilter) {
+        eqState.opraCatalog.filter { preset ->
+            val matchesForm = formFactorFilter == null || preset.formFactor == formFactorFilter
+            val q = searchQuery.trim()
+            val matchesQuery = q.isEmpty() ||
+                preset.displayName.contains(q, ignoreCase = true) ||
+                preset.vendor.contains(q, ignoreCase = true) ||
+                preset.model.contains(q, ignoreCase = true) ||
+                preset.author.contains(q, ignoreCase = true) ||
+                preset.targetCurve.contains(q, ignoreCase = true)
+            matchesForm && matchesQuery
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        OpraCatalogHeaderCard(
+            eqState = eqState,
+            onRefresh = callbacks.onRefreshOpraCatalog
+        )
+
+        if (eqState.selectedHeadphoneA != null) {
+            SelectedHeadphoneCard(
+                label = "当前耳机校正方案",
+                preset = eqState.selectedHeadphoneA,
+                onClear = { callbacks.onSelectHeadphoneA(null) }
+            )
+            OpraAttributionCard(
+                presetA = eqState.selectedHeadphoneA,
+                presetB = null
+            )
+        }
+
+        OpraSearchAndFilterBar(
+            searchQuery = searchQuery,
+            onSearchQueryChange = { searchQuery = it },
+            formFactorFilter = formFactorFilter,
+            onFormFactorChange = { formFactorFilter = it }
+        )
+
+        if (filteredCatalog.isEmpty()) {
+            EmptyCatalogPlaceholder(
+                hasAnyCatalog = eqState.opraCatalog.isNotEmpty(),
+                isLoading = eqState.isOpraLoading
+            )
+        } else {
+            filteredCatalog.forEach { preset ->
+                OpraPresetRow(
+                    preset = preset,
+                    isSelected = eqState.selectedHeadphoneA?.id == preset.id,
+                    selectionTag = if (eqState.selectedHeadphoneA?.id == preset.id) "已选中" else null,
+                    onClick = { callbacks.onSelectHeadphoneA(preset) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeadphoneMatchSection(
+    eqState: EqState,
+    callbacks: ParametricEqCallbacks
+) {
+    var searchQuery by remember { mutableStateOf("") }
+    var formFactorFilter by remember { mutableStateOf<HeadphoneFormFactor?>(null) }
+    var onlySameAuthorAndTarget by remember { mutableStateOf(true) }
+    var activeSlot by remember { mutableIntStateOf(if (eqState.selectedHeadphoneA == null) 0 else 1) }
+
+    val filteredCatalog = remember(
+        eqState.opraCatalog,
+        searchQuery,
+        formFactorFilter,
+        onlySameAuthorAndTarget,
+        activeSlot,
+        eqState.selectedHeadphoneA
+    ) {
+        eqState.opraCatalog.filter { preset ->
+            val matchesForm = formFactorFilter == null || preset.formFactor == formFactorFilter
+            val q = searchQuery.trim()
+            val matchesQuery = q.isEmpty() ||
+                preset.displayName.contains(q, ignoreCase = true) ||
+                preset.vendor.contains(q, ignoreCase = true) ||
+                preset.model.contains(q, ignoreCase = true) ||
+                preset.author.contains(q, ignoreCase = true) ||
+                preset.targetCurve.contains(q, ignoreCase = true)
+            val reference = eqState.selectedHeadphoneA
+            val matchesSamePair = if (onlySameAuthorAndTarget && activeSlot == 1 && reference != null) {
+                preset.author == reference.author && preset.targetCurve == reference.targetCurve
+            } else {
+                true
+            }
+            matchesForm && matchesQuery && matchesSamePair
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        OpraCatalogHeaderCard(
+            eqState = eqState,
+            onRefresh = callbacks.onRefreshOpraCatalog
+        )
+
+        // Two clear selectors: A and B
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            MatchSlotCard(
+                title = "当前耳机 (A)",
+                preset = eqState.selectedHeadphoneA,
+                isActive = activeSlot == 0,
+                onClick = { activeSlot = 0 },
+                onClear = { callbacks.onSelectHeadphoneA(null) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("eq_match_slot_a")
+            )
+            MatchSlotCard(
+                title = "目标模拟耳机 (B)",
+                preset = eqState.selectedHeadphoneB,
+                isActive = activeSlot == 1,
+                onClick = { activeSlot = 1 },
+                onClear = { callbacks.onSelectHeadphoneB(null) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("eq_match_slot_b")
+            )
+        }
+
+        // Only same author & target toggle (default ON)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainer)
+                .clickable { onlySameAuthorAndTarget = !onlySameAuthorAndTarget }
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "仅显示同作者与同目标曲线",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "优先保证 A→B 模拟准确度，关闭后可跨作者或跨形态选择",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Switch(
+                checked = onlySameAuthorAndTarget,
+                onCheckedChange = { onlySameAuthorAndTarget = it },
+                modifier = Modifier.testTag("eq_match_strict_toggle")
+            )
+        }
+
+        // Match compatibility badge & warnings
+        if (eqState.matchWarnings.isNotEmpty() || eqState.matchCompatibility != null) {
+            val showWarningCard = eqState.matchWarnings.isNotEmpty() ||
+                (eqState.matchCompatibility != null && eqState.matchCompatibility != MatchCompatibility.EXACT)
+            if (showWarningCard) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("eq_match_warnings"),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.WarningAmber,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = when (eqState.matchCompatibility) {
+                                    MatchCompatibility.CROSS_AUTHOR -> "跨作者匹配提示"
+                                    MatchCompatibility.CROSS_TARGET -> "跨目标曲线提示"
+                                    MatchCompatibility.CROSS_FORM_FACTOR -> "跨形态匹配提示（头戴 ↔ 入耳）"
+                                    else -> "模拟匹配提示"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                        eqState.matchWarnings.forEach { warning ->
+                            Text(
+                                text = "• $warning",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Always show OPRA attribution whenever an OPRA preset is selected
+        if (eqState.selectedHeadphoneA != null || eqState.selectedHeadphoneB != null) {
+            OpraAttributionCard(
+                presetA = eqState.selectedHeadphoneA,
+                presetB = eqState.selectedHeadphoneB
+            )
+        }
+
+        Text(
+            text = if (activeSlot == 0) "正在选择：当前耳机 (A)" else "正在选择：目标模拟耳机 (B)",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.SemiBold
+        )
+
+        OpraSearchAndFilterBar(
+            searchQuery = searchQuery,
+            onSearchQueryChange = { searchQuery = it },
+            formFactorFilter = formFactorFilter,
+            onFormFactorChange = { formFactorFilter = it }
+        )
+
+        if (filteredCatalog.isEmpty()) {
+            EmptyCatalogPlaceholder(
+                hasAnyCatalog = eqState.opraCatalog.isNotEmpty(),
+                isLoading = eqState.isOpraLoading
+            )
+        } else {
+            filteredCatalog.forEach { preset ->
+                val isA = eqState.selectedHeadphoneA?.id == preset.id
+                val isB = eqState.selectedHeadphoneB?.id == preset.id
+                val tag = when {
+                    isA && isB -> "A / B"
+                    isA -> "A"
+                    isB -> "B"
+                    else -> null
+                }
+                OpraPresetRow(
+                    preset = preset,
+                    isSelected = isA || isB,
+                    selectionTag = tag,
+                    onClick = {
+                        if (activeSlot == 0) {
+                            callbacks.onSelectHeadphoneA(preset)
+                        } else {
+                            callbacks.onSelectHeadphoneB(preset)
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OpraCatalogHeaderCard(
+    eqState: EqState,
+    onRefresh: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "OPRA 在线耳机预设库",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "预设目录在线获取，仅本地缓存当前使用方案",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                if (eqState.isOpraLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .testTag("eq_opra_loading"),
+                        strokeWidth = 2.5.dp
+                    )
+                } else {
+                    FilledTonalButton(
+                        onClick = onRefresh,
+                        modifier = Modifier.testTag("eq_opra_refresh")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(if (eqState.opraCatalog.isEmpty()) "获取" else "刷新")
+                    }
+                }
+            }
+
+            if (eqState.opraError != null) {
+                WarningBanner(
+                    text = "预设加载失败：${eqState.opraError}",
+                    actionLabel = "重试",
+                    onAction = onRefresh
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OpraSearchAndFilterBar(
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    formFactorFilter: HeadphoneFormFactor?,
+    onFormFactorChange: (HeadphoneFormFactor?) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = onSearchQueryChange,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("eq_opra_search"),
+            placeholder = { Text("搜索品牌、型号、作者或目标曲线") },
+            leadingIcon = {
+                Icon(imageVector = Icons.Rounded.Search, contentDescription = null)
+            },
+            trailingIcon = {
+                if (searchQuery.isNotEmpty()) {
+                    IconButton(onClick = { onSearchQueryChange("") }) {
+                        Icon(imageVector = Icons.Rounded.Close, contentDescription = "清除搜索")
+                    }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(16.dp)
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterChip(
+                selected = formFactorFilter == null,
+                onClick = { onFormFactorChange(null) },
+                label = { Text("全部") }
+            )
+            FilterChip(
+                selected = formFactorFilter == HeadphoneFormFactor.OVER_EAR,
+                onClick = { onFormFactorChange(HeadphoneFormFactor.OVER_EAR) },
+                label = { Text("头戴") }
+            )
+            FilterChip(
+                selected = formFactorFilter == HeadphoneFormFactor.IN_EAR,
+                onClick = { onFormFactorChange(HeadphoneFormFactor.IN_EAR) },
+                label = { Text("入耳") }
+            )
+        }
+    }
+}
+
+@Composable
+private fun SelectedHeadphoneCard(
+    label: String,
+    preset: OpraHeadphonePreset,
+    onClear: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Headphones,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                )
+                Text(
+                    text = preset.displayName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${preset.author} · ${preset.targetCurve} · ${preset.bands.size} 频段",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                )
+            }
+            TextButton(onClick = onClear) {
+                Text("清除")
+            }
+        }
+    }
+}
+
+@Composable
+private fun MatchSlotCard(
+    title: String,
+    preset: OpraHeadphonePreset?,
+    isActive: Boolean,
+    onClick: () -> Unit,
+    onClear: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.clickable(onClick = onClick),
+        shape = RoundedCornerShape(16.dp),
+        color = if (isActive) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer
+        },
+        border = if (isActive) {
+            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        }
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isActive) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+                if (preset != null) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "清除 $title",
+                        modifier = Modifier
+                            .size(16.dp)
+                            .clickable(onClick = onClear),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Text(
+                text = preset?.displayName ?: "点击选择",
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = if (preset != null) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (preset != null) {
+                Text(
+                    text = "${preset.author} · ${preset.targetCurve}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OpraAttributionCard(
+    presetA: OpraHeadphonePreset?,
+    presetB: OpraHeadphonePreset?
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("eq_opra_attribution"),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = "数据来源：OPRA (CC BY-SA 4.0)",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            if (presetA != null) {
+                Text(
+                    text = "A: ${presetA.displayName} — ${presetA.author} · ${presetA.targetCurve}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (presetB != null) {
+                Text(
+                    text = "B: ${presetB.displayName} — ${presetB.author} · ${presetB.targetCurve}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OpraPresetRow(
+    preset: OpraHeadphonePreset,
+    isSelected: Boolean,
+    selectionTag: String?,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        color = if (isSelected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer
+        },
+        border = if (isSelected) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
+        } else {
+            null
+        }
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = preset.displayName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${preset.author} · ${preset.targetCurve} · ${preset.bands.size} 频段",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (selectionTag != null) {
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(100.dp),
+                    color = MaterialTheme.colorScheme.primary
+                ) {
+                    Text(
+                        text = selectionTag,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyCatalogPlaceholder(
+    hasAnyCatalog: Boolean,
+    isLoading: Boolean
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(
+            text = when {
+                isLoading -> "正在加载 OPRA 预设目录..."
+                hasAnyCatalog -> "没有符合当前筛选条件的预设"
+                else -> "暂无在线预设目录，请点击右上角“获取”"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(14.dp)
+        )
+    }
+}
+
+@Composable
+private fun WarningBanner(
+    text: String,
+    modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.WarningAmber,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.weight(1f)
+            )
+            if (actionLabel != null && onAction != null) {
+                TextButton(onClick = onAction) {
+                    Text(actionLabel)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeviceAndSafetyFooter(
+    eqState: EqState,
+    onSetRememberPerUsbDevice: (Boolean) -> Unit,
+    onSetPreferUsbHardwareVolume: (Boolean) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = "设备与安全",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onSetRememberPerUsbDevice(!eqState.rememberPerUsbDevice) }
+                .padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val deviceLabel = eqState.boundUsbDeviceName
+            Text(
+                text = if (!deviceLabel.isNullOrBlank()) {
+                    "按 USB 设备记住 EQ 预设（$deviceLabel）"
+                } else {
+                    "按 USB 设备记住 EQ 预设"
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Switch(
+                checked = eqState.rememberPerUsbDevice,
+                onCheckedChange = onSetRememberPerUsbDevice,
+                modifier = Modifier.testTag("eq_remember_usb_switch")
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onSetPreferUsbHardwareVolume(!eqState.preferUsbHardwareVolume) }
+                .padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (eqState.preferUsbHardwareVolume && eqState.isUsbHardwareVolumeActive) {
+                    "USB 独占优先 DAC 硬件音量（已启用）"
+                } else {
+                    "USB 独占优先 DAC 硬件音量"
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Switch(
+                checked = eqState.preferUsbHardwareVolume,
+                onCheckedChange = onSetPreferUsbHardwareVolume,
+                modifier = Modifier.testTag("eq_hw_vol_switch")
+            )
+        }
+
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.VolumeUp,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "独占模式可能绕过系统音量，调整前请先调低音量",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SaveUserPresetDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("保存 EQ 预设") },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("预设名称") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(name.trim()) },
+                enabled = name.isNotBlank()
+            ) {
+                Text("保存")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消")
+            }
+        }
+    )
+}
+
+private fun freqToSliderPos(freqHz: Double): Float {
+    val clamped = freqHz.coerceIn(MIN_FREQ_HZ, MAX_FREQ_HZ)
+    val norm = ln(clamped / MIN_FREQ_HZ) / ln(MAX_FREQ_HZ / MIN_FREQ_HZ)
+    return norm.toFloat().coerceIn(0f, 1f)
+}
+
+private fun sliderPosToFreq(pos: Float): Double {
+    val clamped = pos.coerceIn(0f, 1f).toDouble()
+    return MIN_FREQ_HZ * (MAX_FREQ_HZ / MIN_FREQ_HZ).pow(clamped)
+}
+
+private fun formatFreq(freqHz: Double): String {
+    return if (freqHz >= 1000.0) {
+        String.format(Locale.US, "%.1f kHz", freqHz / 1000.0)
+    } else {
+        String.format(Locale.US, "%.0f Hz", freqHz)
+    }
+}
+
+private fun formatDb(db: Double): String {
+    return String.format(Locale.US, "%+.1f dB", db)
+}
+
+private fun formatQ(q: Double): String {
+    return String.format(Locale.US, "%.2f", q)
+}

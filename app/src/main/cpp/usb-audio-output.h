@@ -16,6 +16,8 @@
 #include <cstdint>
 #include <linux/usbdevice_fs.h>
 
+#include "parametric-eq.h"
+
 /**
  * Maximum number of isochronous packets per URB submission.
  * At USB high-speed (125us microframes), 8 packets = 1ms of audio.
@@ -69,6 +71,7 @@ struct UsbAudioContext {
     int32_t sampleRate;
     int32_t channelCount;
     int32_t bitDepth;
+    int32_t bitResolution;
     int32_t bytesPerSample;
     int32_t bytesPerFrame;
     int32_t maxPacketSize;
@@ -86,6 +89,13 @@ struct UsbAudioContext {
     /** Scratch buffer for PCM format conversion (float -> int16/24/32). */
     uint8_t *transferBuffer;
     int32_t transferBufferCapacity;
+
+    /** Pre-allocated scratch buffer for merging residual + new PCM in submitPcmToUrbs. */
+    uint8_t *mergeScratchBuffer;
+    int32_t mergeScratchCapacity;
+
+    /** High-precision parametric EQ + soft limiter + TPDF dither engine. */
+    ame::eq::ParametricEqEngine eqEngine;
 
     int64_t framesWritten;
     bool interfaceClaimed;

@@ -128,6 +128,8 @@ fun SettingsScreen(
     videoCacheManager: VideoCacheManager? = null,
     initialCategory: SettingsCategory? = null,
     backHandlerEnabled: Boolean = true,
+    eqState: Akari.NCM.player.core.eq.EqState = Akari.NCM.player.core.eq.EqState(),
+    eqCallbacks: Akari.NCM.player.ui.component.ParametricEqCallbacks = Akari.NCM.player.ui.component.ParametricEqCallbacks(),
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -207,6 +209,7 @@ fun SettingsScreen(
     var showLogLevelDialog by remember { mutableStateOf(false) }
     var showLogSizeDialog by remember { mutableStateOf(false) }
     var showLoudnessDialog by remember { mutableStateOf(false) }
+    var showParametricEqSheet by remember { mutableStateOf(false) }
     var showQualityDialog by remember { mutableStateOf(false) }
     var showWifiQualityDialog by remember { mutableStateOf(false) }
     var showCellularQualityDialog by remember { mutableStateOf(false) }
@@ -1390,6 +1393,32 @@ fun SettingsScreen(
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
+                                                    .clickable { showParametricEqSheet = true }
+                                                    .padding(horizontal = 18.dp, vertical = 12.dp)
+                                                    .testTag("setting_parametric_eq"),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "参数均衡器 (PEQ)",
+                                                        style = MaterialTheme.typography.bodyLarge,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                Switch(
+                                                    checked = eqState.isEnabled,
+                                                    onCheckedChange = { eqCallbacks.onSetEnabled(it) },
+                                                    modifier = Modifier.testTag("switch_parametric_eq")
+                                                )
+                                            }
+
+                                            SettingsInnerDivider()
+
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
                                                     .clickable { ThemePrefs.playbackFadeEnabled = !playbackFadeEnabled }
                                                     .padding(horizontal = 18.dp, vertical = 12.dp)
                                                     .testTag("setting_playback_fade"),
@@ -2440,6 +2469,14 @@ fun SettingsScreen(
                     )
                 )
             }
+        )
+    }
+
+    if (showParametricEqSheet) {
+        Akari.NCM.player.ui.component.ParametricEqSheet(
+            eqState = eqState,
+            callbacks = eqCallbacks,
+            onDismiss = { showParametricEqSheet = false }
         )
     }
 

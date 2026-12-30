@@ -56,6 +56,10 @@ class UsbAudioSink(
 
     private var standardVolume: Float = readSystemVolumeRatio()
     private var exclusiveVolume: Float = standardVolume
+    @Volatile
+    private var preferHardwareVolume: Boolean = false
+    @Volatile
+    private var hardwareVolumeActive: Boolean = false
     private var delegateMuted: Boolean = false
     private var handleBufferCallCount: Long = 0
 
@@ -69,6 +73,17 @@ class UsbAudioSink(
     private var attachedPlayer: Player? = null
 
     fun isExclusiveStreamActive(): Boolean = config.bitPerfectEnabled && usbAudioStream?.isAlive == true
+
+    fun setPreferHardwareVolume(enabled: Boolean) {
+        if (preferHardwareVolume != enabled) {
+            preferHardwareVolume = enabled
+            applyExclusiveVolumeToStream(exclusiveVolume)
+        }
+    }
+
+    fun isHardwareVolumeActive(): Boolean = isExclusiveStreamActive() && hardwareVolumeActive
+
+    fun isHardwareVolumeSupported(): Boolean = usbAudioDevice.supportsHardwareVolume
 
     fun setBitPerfectEnabled(enabled: Boolean) {
         if (config.bitPerfectEnabled != enabled) {
@@ -279,9 +294,24 @@ class UsbAudioSink(
     fun setExclusiveVolume(volume: Float) {
         val clamped = volume.coerceIn(0f, 1f)
         exclusiveVolume = clamped
-        usbAudioStream?.setVolume(exclusiveVolume)
+        applyExclusiveVolumeToStream(exclusiveVolume)
         if (config.bitPerfectEnabled && usbAudioStream?.isAlive == true) {
             muteDelegateIfNeeded()
+        }
+    }
+
+    private fun applyExclusiveVolumeToStream(volume: Float, targetStream: UsbAudioStream? = usbAudioStream) {
+        if (preferHardwareVolume && usbAudioDevice.supportsHardwareVolume) {
+            if (usbAudioDevice.setHardwareVolume(volume)) {
+                hardwareVolumeActive = true
+                targetStream?.setVolume(1.0f)
+                return
+            }
+            hardwareVolumeActive = false
+            targetStream?.setVolume(volume)
+        } else {
+            hardwareVolumeActive = false
+            targetStream?.setVolume(volume)
         }
     }
 
@@ -321,6 +351,7 @@ class UsbAudioSink(
             stream.release()
         }
         usbAudioStream = null
+        hardwareVolumeActive = false
         activeSampleRate = 0
         activeChannelCount = 0
     }
@@ -352,6 +383,7 @@ class UsbAudioSink(
         )
         val altSetting = selectedFormat?.altSetting ?: deviceInfo.bestAltSetting
         val bitDepth = selectedFormat?.wireBitDepth ?: deviceInfo.bestBitDepth
+        val bitResolution = selectedFormat?.bitResolution ?: bitDepth
         val altEp = usbAudioDevice.getAltEndpointInfo(altSetting)
         val epOut = altEp?.endpointOutAddress ?: deviceInfo.endpointOutAddress
         val epFb = altEp?.endpointFeedbackAddress ?: deviceInfo.endpointFeedbackAddress
@@ -369,7 +401,7 @@ class UsbAudioSink(
         val uacLabel = if (deviceInfo.isUac2) "UAC 2.0" else "UAC 1.0"
         Log.i(
             TAG,
-            "Bit-perfect ($uacLabel): alt=$altSetting usb=${bitDepth}bit epOut=0x${epOut.toString(16)} " +
+            "Bit-perfect ($uacLabel): alt=$altSetting usb=${bitDepth}bit (res=${bitResolution}bit) epOut=0x${epOut.toString(16)} " +
                 "epFb=0x${epFb.toString(16)} maxPkt=$maxPkt interval=$epInterval pps=$packetsPerSecond targetRate=$sampleRate"
         )
 
@@ -381,6 +413,7 @@ class UsbAudioSink(
             sampleRate = sampleRate,
             channelCount = channelCount,
             bitDepth = bitDepth,
+            bitResolution = bitResolution,
             maxPacketSize = maxPkt,
             packetsPerSecond = packetsPerSecond
         )
@@ -422,6 +455,7 @@ class UsbAudioSink(
                 sampleRate = sampleRate,
                 channelCount = channelCount,
                 bitDepth = bitDepth,
+                bitResolution = bitResolution,
                 maxPacketSize = rMaxPkt,
                 packetsPerSecond = rPps
             )
@@ -470,11 +504,13 @@ class UsbAudioSink(
 
         if (config.forceRouteToSpeaker) forceMediaToSpeaker()
         muteDelegateIfNeeded()
-        stream.setVolume(exclusiveVolume)
+        // Hearing safety: apply hardware/software attenuation BEFORE submitting the first URB
+        applyExclusiveVolumeToStream(exclusiveVolume, stream)
 
         if (!stream.start()) {
             Log.e(TAG, "USB stream start failed")
             AppLogger.e(APP_LOG_TAG, "UsbAudioStream.start() failed for '${deviceInfo.deviceName}' ($uacLabel)")
+            hardwareVolumeActive = false
             stream.release()
             return
         }
@@ -495,14 +531,14 @@ class UsbAudioSink(
         Log.i(
             TAG,
             "USB bit-perfect stream ACTIVE ($uacLabel): rate=$sampleRate ch=$channelCount bits=$bitDepth " +
-                "pps=$packetsPerSecond vol=$exclusiveVolume device=${deviceInfo.deviceName}"
+                "res=$bitResolution pps=$packetsPerSecond vol=$exclusiveVolume hwVol=$hardwareVolumeActive device=${deviceInfo.deviceName}"
         )
         AppLogger.i(
             APP_LOG_TAG,
             "USB Exclusive Stream ACTIVE ($uacLabel): device='${deviceInfo.deviceName}', " +
                 "rate=${sampleRate}Hz (setOk=$rateOk, verified=${verifiedRate}Hz), ch=$channelCount, " +
-                "wireBits=${bitDepth}bit, alt=$altSetting, epOut=0x${epOut.toString(16)}, " +
-                "maxPkt=$maxPkt, pps=$packetsPerSecond"
+                "wireBits=${bitDepth}bit (res=${bitResolution}bit), alt=$altSetting, epOut=0x${epOut.toString(16)}, " +
+                "maxPkt=$maxPkt, pps=$packetsPerSecond, hwVol=$hardwareVolumeActive"
         )
     }
 
@@ -512,6 +548,7 @@ class UsbAudioSink(
 
         val stream = usbAudioStream
         usbAudioStream = null
+        hardwareVolumeActive = false
         usbStartMediaTimeNeedsInit = true
         usbStartFramesWritten = 0L
         handledEndOfStream = false

@@ -389,14 +389,15 @@ extern "C" {
 JNIEXPORT jlong JNICALL
 Java_com_decent_usbaudio_UsbAudioStream_nativeUsbAudioCreate(
         JNIEnv *, jobject, jint fd, jint ifId, jint epOut, jint epFb,
-        jint rate, jint ch, jint bits, jint maxPkt, jdouble packetsPerSec) {
+        jint rate, jint ch, jint bits, jint bitResolution, jint maxPkt, jdouble packetsPerSec) {
     double safePps = (packetsPerSec > 0.0) ? packetsPerSec : 8000.0;
     bool isHighSpeed = (safePps > 1500.0);
     int packetsPerUrb = isHighSpeed ? USB_AUDIO_PACKETS_PER_URB : 4;
     int numActiveUrbs = isHighSpeed ? USB_AUDIO_NUM_URBS : 20;
+    int32_t clampedRes = (bitResolution > 0 && bitResolution <= bits) ? bitResolution : bits;
 
-    LOGI("Create: fd=%d if=%d ep=0x%02x fb=0x%02x rate=%d ch=%d bits=%d maxPkt=%d pps=%.1f (%s, %dx%dpkt)",
-         fd, ifId, epOut, epFb, rate, ch, bits, maxPkt, safePps,
+    LOGI("Create: fd=%d if=%d ep=0x%02x fb=0x%02x rate=%d ch=%d bits=%d res=%d maxPkt=%d pps=%.1f (%s, %dx%dpkt)",
+         fd, ifId, epOut, epFb, rate, ch, bits, clampedRes, maxPkt, safePps,
          isHighSpeed ? "HS" : "FS", numActiveUrbs, packetsPerUrb);
 
     auto *ctx = new(std::nothrow) UsbAudioContext();
@@ -408,6 +409,7 @@ Java_com_decent_usbaudio_UsbAudioStream_nativeUsbAudioCreate(
     ctx->sampleRate = rate;
     ctx->channelCount = ch;
     ctx->bitDepth = bits;
+    ctx->bitResolution = clampedRes;
     ctx->bytesPerSample = bits / 8;
     ctx->bytesPerFrame = (bits / 8) * ch;
     ctx->maxPacketSize = maxPkt;
@@ -420,6 +422,9 @@ Java_com_decent_usbaudio_UsbAudioStream_nativeUsbAudioCreate(
     ctx->currentVolume = 0.0f;
     ctx->transferBuffer = nullptr;
     ctx->transferBufferCapacity = 0;
+    ctx->mergeScratchBuffer = nullptr;
+    ctx->mergeScratchCapacity = 0;
+    ctx->eqEngine.configure(rate, ch);
     ctx->framesWritten = 0;
     ctx->interfaceClaimed = true;
     ctx->submitIdx = 0;
@@ -468,6 +473,7 @@ Java_com_decent_usbaudio_UsbAudioStream_nativeUsbAudioSetSampleRate(
     auto *ctx = reinterpret_cast<UsbAudioContext *>(h);
     if (!ctx) return JNI_FALSE;
     ctx->sampleRate = rate;
+    ctx->eqEngine.configure(rate, ctx->channelCount);
     return JNI_TRUE;
 }
 
@@ -500,6 +506,7 @@ Java_com_decent_usbaudio_UsbAudioStream_nativeUsbAudioStart(
     ctx->urbsInFlight = 0;
     ctx->frameAccumulator = 0.0;
     ctx->residualBytes = 0;
+    ctx->eqEngine.reset();
 
     double nominalFpp = ctx->sampleRate / ctx->packetsPerSecond;
     ctx->calibratedFpmf = nominalFpp;
@@ -550,15 +557,22 @@ Java_com_decent_usbaudio_UsbAudioStream_nativeUsbAudioWrite(
 
     jfloat *f = env->GetFloatArrayElements(pcm, nullptr);
     if (!f) return;
+    ctx->eqEngine.syncFromGlobal();
     float targetVol = ctx->volume.load();
     float curVol = ctx->currentVolume;
     float sr = ctx->sampleRate > 0 ? (float)ctx->sampleRate : 48000.0f;
     float alpha = 1.0f - expf(-1.0f / (sr * 0.008f));
-    switch (ctx->bitDepth) {
-        case 16: convertFloatToInt16Ramped(f, ctx->transferBuffer, totalFrames, ctx->channelCount, curVol, targetVol, alpha); break;
-        case 24: convertFloatToInt24Ramped(f, ctx->transferBuffer, totalFrames, ctx->channelCount, curVol, targetVol, alpha); break;
-        case 32: convertFloatToInt32Ramped(f, ctx->transferBuffer, totalFrames, ctx->channelCount, curVol, targetVol, alpha); break;
-        default: env->ReleaseFloatArrayElements(pcm, f, JNI_ABORT); return;
+    if (ctx->bitDepth == 16 || ctx->bitDepth == 24 || ctx->bitDepth == 32) {
+        ctx->eqEngine.processWithVolume(
+                32, true,
+                reinterpret_cast<const uint8_t *>(f),
+                ctx->bitDepth, ctx->bitResolution, false,
+                ctx->transferBuffer,
+                totalFrames,
+                curVol, targetVol, alpha);
+    } else {
+        env->ReleaseFloatArrayElements(pcm, f, JNI_ABORT);
+        return;
     }
     ctx->currentVolume = curVol;
     env->ReleaseFloatArrayElements(pcm, f, JNI_ABORT);
@@ -600,7 +614,8 @@ Java_com_decent_usbaudio_UsbAudioStream_nativeFlush(
     ctx->frameAccumulator = 0.0;
     ctx->residualBytes = 0;
     ctx->framesWritten = 0;
-    LOGI("Flush: accumulator and residual buffer reset");
+    ctx->eqEngine.reset();
+    LOGI("Flush: accumulator, residual buffer, and EQ state reset");
 }
 
 JNIEXPORT jint JNICALL
@@ -625,6 +640,9 @@ Java_com_decent_usbaudio_UsbAudioStream_nativeUsbAudioDestroy(
     freeRing(ctx);
     free(ctx->transferBuffer);
     ctx->transferBuffer = nullptr;
+    free(ctx->mergeScratchBuffer);
+    ctx->mergeScratchBuffer = nullptr;
+    ctx->mergeScratchCapacity = 0;
     delete ctx;
     LOGI("Destroyed");
 }
@@ -732,15 +750,20 @@ static void truncInt32ToInt24(const uint8_t *src, uint8_t *dst, int numSamples) 
 void submitPcmToUrbs(UsbAudioContext *ctx, const uint8_t *pcmData, int totalBytes) {
     const uint8_t *data = pcmData;
     int dataLen = totalBytes;
-    uint8_t *mergedBuf = nullptr;
 
     if (ctx->residualBytes > 0 && totalBytes > 0) {
         dataLen = ctx->residualBytes + totalBytes;
-        mergedBuf = (uint8_t *)malloc(dataLen);
-        if (mergedBuf) {
-            memcpy(mergedBuf, ctx->residualBuffer, ctx->residualBytes);
-            memcpy(mergedBuf + ctx->residualBytes, pcmData, totalBytes);
-            data = mergedBuf;
+        if (!ctx->mergeScratchBuffer || ctx->mergeScratchCapacity < dataLen) {
+            uint8_t *newBuf = (uint8_t *)realloc(ctx->mergeScratchBuffer, dataLen);
+            if (newBuf) {
+                ctx->mergeScratchBuffer = newBuf;
+                ctx->mergeScratchCapacity = dataLen;
+            }
+        }
+        if (ctx->mergeScratchBuffer && ctx->mergeScratchCapacity >= dataLen) {
+            memcpy(ctx->mergeScratchBuffer, ctx->residualBuffer, ctx->residualBytes);
+            memcpy(ctx->mergeScratchBuffer + ctx->residualBytes, pcmData, totalBytes);
+            data = ctx->mergeScratchBuffer;
         }
         ctx->residualBytes = 0;
     }
@@ -801,11 +824,9 @@ void submitPcmToUrbs(UsbAudioContext *ctx, const uint8_t *pcmData, int totalByte
                 LOGE("submitPcmToUrbs: reap timeout, inflight=%d", ctx->urbsInFlight);
                 drainAllUrbs(ctx);
                 ctx->running.store(false);
-                free(mergedBuf);
                 return;
             } else if (result < 0) {
                 ctx->running.store(false);
-                free(mergedBuf);
                 return;
             }
         }
@@ -816,7 +837,6 @@ void submitPcmToUrbs(UsbAudioContext *ctx, const uint8_t *pcmData, int totalByte
         if (submitRingUrb(ctx, pktSizes, numPackets, urbBytes) < 0) {
             LOGE("submitPcmToUrbs: submit failed, stopping stream");
             ctx->running.store(false);
-            free(mergedBuf);
             return;
         }
         offset += urbBytes;
@@ -827,8 +847,6 @@ void submitPcmToUrbs(UsbAudioContext *ctx, const uint8_t *pcmData, int totalByte
         memcpy(ctx->residualBuffer, data + offset, leftover);
         ctx->residualBytes = leftover;
     }
-
-    free(mergedBuf);
 }
 
 static void scaleRawInt16Ramped(
@@ -980,9 +998,10 @@ Java_com_decent_usbaudio_UsbAudioStream_nativeUsbAudioWriteRaw(
     jbyte *rawData = env->GetByteArrayElements(pcm, nullptr);
     if (!rawData) return;
 
+    ctx->eqEngine.syncFromGlobal();
     float targetVol = ctx->volume.load();
     float curVol = ctx->currentVolume;
-    if (targetVol >= 0.9999f && curVol >= 0.9999f) {
+    if (!ctx->eqEngine.isEnabled() && targetVol >= 0.9999f && curVol >= 0.9999f) {
         ctx->currentVolume = 1.0f;
         if (inputBitDepth == ctx->bitDepth) {
             memcpy(ctx->transferBuffer, rawData, inputBytes);
@@ -1006,14 +1025,16 @@ Java_com_decent_usbaudio_UsbAudioStream_nativeUsbAudioWriteRaw(
     } else {
         float sr = ctx->sampleRate > 0 ? (float)ctx->sampleRate : 48000.0f;
         float alpha = 1.0f - expf(-1.0f / (sr * 0.008f));
-        if (inputBitDepth == 16) {
-            scaleRawInt16Ramped((const uint8_t *)rawData, ctx->transferBuffer, totalFrames, ctx->channelCount, ctx->bitDepth, curVol, targetVol, alpha);
-        } else if (inputBitDepth == 24) {
-            scaleRawInt24Ramped((const uint8_t *)rawData, ctx->transferBuffer, totalFrames, ctx->channelCount, ctx->bitDepth, curVol, targetVol, alpha);
-        } else if (inputBitDepth == 32) {
-            scaleRawInt32Ramped((const uint8_t *)rawData, ctx->transferBuffer, totalFrames, ctx->channelCount, ctx->bitDepth, curVol, targetVol, alpha);
+        if (inputBitDepth == 16 || inputBitDepth == 24 || inputBitDepth == 32) {
+            ctx->eqEngine.processWithVolume(
+                    inputBitDepth, false,
+                    (const uint8_t *)rawData,
+                    ctx->bitDepth, ctx->bitResolution, false,
+                    ctx->transferBuffer,
+                    totalFrames,
+                    curVol, targetVol, alpha);
         } else {
-            LOGE("WriteRaw: unsupported bit-depth for volume scaling: %d", inputBitDepth);
+            LOGE("WriteRaw: unsupported bit-depth for EQ/volume processing: %d", inputBitDepth);
             env->ReleaseByteArrayElements(pcm, rawData, JNI_ABORT);
             return;
         }

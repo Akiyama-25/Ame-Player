@@ -26,6 +26,123 @@ data class UsbAltEndpointInfo(
 )
 
 /**
+ * Validated hardware volume control range reported by a USB Audio Class Feature Unit.
+ */
+data class HardwareVolumeRange(
+    val minDb: Float,
+    val maxDb: Float,
+    val resDb: Float,
+    val supportsMasterChannel: Boolean,
+    val supportsStereoChannels: Boolean
+)
+
+/**
+ * Pure JVM-testable helpers for UAC 1.0 & 2.0 Q8.8 fixed-point volume dB conversion,
+ * UAC 2.0 RANGE payload parsing, sanity validation, and perceptual curve mapping.
+ */
+object UsbHardwareVolumeHelper {
+    const val MIN_VALID_DB = -127f
+    const val MAX_VALID_DB = 24f
+    const val MIN_VALID_SPAN_DB = 6f
+    const val MUTE_THRESHOLD = 0.001f
+
+    fun decodeQ88ToDb(raw: Short): Float = raw.toFloat() / 256.0f
+
+    fun decodeQ88LeToDb(bytes: ByteArray, offset: Int = 0): Float {
+        val lo = bytes[offset].toInt() and 0xFF
+        val hi = bytes[offset + 1].toInt() and 0xFF
+        val raw = ((hi shl 8) or lo).toShort()
+        return decodeQ88ToDb(raw)
+    }
+
+    fun encodeDbToQ88(db: Float): Short {
+        val scaled = kotlin.math.round(db * 256.0f).toInt()
+        return scaled.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+    }
+
+    fun encodeDbToQ88Le(db: Float): ByteArray {
+        val raw = encodeDbToQ88(db).toInt()
+        return byteArrayOf(
+            (raw and 0xFF).toByte(),
+            ((raw shr 8) and 0xFF).toByte()
+        )
+    }
+
+    /**
+     * Parse a UAC 2.0 2-byte parameter `RANGE` response:
+     * `[wNumSubRanges (u16 LE)] [wMIN (s16 LE), wMAX (s16 LE), wRES (s16 LE)] * N`.
+     * Returns `(minDb, maxDb, resDb)` or `null` if malformed/empty.
+     */
+    fun parseUac2Range(payload: ByteArray, bytesRead: Int = payload.size): Triple<Float, Float, Float>? {
+        val available = bytesRead.coerceAtMost(payload.size)
+        if (available < 8) return null
+
+        val numSubRanges = (payload[0].toInt() and 0xFF) or
+            ((payload[1].toInt() and 0xFF) shl 8)
+        if (numSubRanges <= 0) return null
+
+        var minDb = Float.POSITIVE_INFINITY
+        var maxDb = Float.NEGATIVE_INFINITY
+        var resDb = Float.POSITIVE_INFINITY
+        var parsedCount = 0
+
+        for (i in 0 until numSubRanges) {
+            val base = 2 + i * 6
+            if (base + 6 > available) break
+            val subMin = decodeQ88LeToDb(payload, base)
+            val subMax = decodeQ88LeToDb(payload, base + 2)
+            val subRes = decodeQ88LeToDb(payload, base + 4)
+
+            if (subMin < minDb) minDb = subMin
+            if (subMax > maxDb) maxDb = subMax
+            if (subRes > 0f && subRes < resDb) resDb = subRes
+            parsedCount++
+        }
+
+        if (parsedCount == 0 || !minDb.isFinite() || !maxDb.isFinite()) return null
+        val finalRes = if (resDb.isFinite()) resDb else 0f
+        return Triple(minDb, maxDb, finalRes)
+    }
+
+    fun isValidRange(minDb: Float, maxDb: Float, resDb: Float): Boolean {
+        if (!minDb.isFinite() || !maxDb.isFinite() || !resDb.isFinite()) return false
+        if (resDb < 0f) return false
+        if (maxDb <= minDb) return false
+        if (minDb < MIN_VALID_DB) return false
+        if (maxDb > MAX_VALID_DB) return false
+        if ((maxDb - minDb) < MIN_VALID_SPAN_DB) return false
+        return true
+    }
+
+    /**
+     * Map normalized linear UI volume `[0f..1f]` to hardware dB within `[range.minDb, range.maxDb]`.
+     * Uses a quadratic perceptual curve (`v * v` -> `20 * log10(v * v)`) anchored to `0 dB`
+     * (or `maxDb` if `maxDb < 0`), returning `minDb` when `v <= 0.001f`, and quantized to `resDb`.
+     */
+    fun volumeToDb(volume: Float, range: HardwareVolumeRange): Float {
+        val v = volume.coerceIn(0f, 1f)
+        if (v <= MUTE_THRESHOLD) return range.minDb
+
+        val effectiveMaxDb = if (range.maxDb > 0f && range.minDb < 0f) 0f else range.maxDb
+        val rawDb = if (v >= 1.0f) {
+            effectiveMaxDb
+        } else {
+            val attenuationDb = (20.0 * kotlin.math.log10((v * v).toDouble())).toFloat()
+            effectiveMaxDb + attenuationDb
+        }
+
+        val clampedDb = rawDb.coerceIn(range.minDb, range.maxDb)
+        return if (range.resDb > 0f) {
+            val steps = kotlin.math.round((clampedDb - range.minDb) / range.resDb)
+            (range.minDb + steps * range.resDb).coerceIn(range.minDb, range.maxDb)
+        } else {
+            clampedDb
+        }
+    }
+}
+
+
+/**
  * Manages the lifecycle of a USB Audio Class (1.0 & 2.0) device for bit-perfect output.
  */
 class UsbAudioDevice private constructor(private val context: Context) {
@@ -36,6 +153,16 @@ class UsbAudioDevice private constructor(private val context: Context) {
     private var claimedControlInterface: UsbInterface? = null
     private var claimedInterface: UsbInterface? = null
     private var featureUnitId: Int = -1
+    private var hardwareVolumeRange: HardwareVolumeRange? = null
+    @Volatile
+    private var hardwareVolumeFailed: Boolean = false
+    private var hardwareVolumeFailureCount: Int = 0
+    @Volatile
+    var supportsHardwareVolume: Boolean = false
+        private set
+
+    fun getHardwareVolumeRange(): HardwareVolumeRange? = hardwareVolumeRange
+
     private var confirmedClockSourceId: Int = -1
     private val detectedClockIds = mutableListOf<Int>()
 
@@ -268,6 +395,34 @@ class UsbAudioDevice private constructor(private val context: Context) {
         val clockSourceId = if (isUac2) parseClockSourceId(conn) else -1
         val detectedFuId = parseFeatureUnitId(conn)
         featureUnitId = detectedFuId
+        val ctrlIntfId = controlInterface?.id ?: 0
+        if (detectedFuId > 0) {
+            val probed = probeHardwareVolumeRange(conn, detectedFuId, ctrlIntfId, isUac2)
+            if (probed != null) {
+                hardwareVolumeRange = probed
+                supportsHardwareVolume = true
+                hardwareVolumeFailed = false
+                hardwareVolumeFailureCount = 0
+                Log.i(
+                    TAG,
+                    "Hardware volume SUPPORTED: range=[${probed.minDb}, ${probed.maxDb}] dB, " +
+                        "res=${probed.resDb} dB, master=${probed.supportsMasterChannel}, stereo=${probed.supportsStereoChannels}"
+                )
+                AppLogger.i(
+                    APP_LOG_TAG,
+                    "Hardware volume supported on '${device.productName}': " +
+                        "[${probed.minDb}, ${probed.maxDb}] dB step=${probed.resDb} dB " +
+                        "(master=${probed.supportsMasterChannel}, stereo=${probed.supportsStereoChannels})"
+                )
+            } else {
+                hardwareVolumeRange = null
+                supportsHardwareVolume = false
+                Log.i(TAG, "Hardware volume probe returned no valid range for fuId=0x${detectedFuId.toString(16)}")
+            }
+        } else {
+            hardwareVolumeRange = null
+            supportsHardwareVolume = false
+        }
 
         val uacLabel = if (isUac2) "UAC 2.0" else "UAC 1.0"
         Log.i(
@@ -484,6 +639,10 @@ class UsbAudioDevice private constructor(private val context: Context) {
     fun closeDevice() {
         cachedDeviceInfo = null
         featureUnitId = -1
+        hardwareVolumeRange = null
+        hardwareVolumeFailed = false
+        hardwareVolumeFailureCount = 0
+        supportsHardwareVolume = false
         confirmedClockSourceId = -1
         detectedClockIds.clear()
         parsedAltSettings = emptyList()
@@ -516,32 +675,153 @@ class UsbAudioDevice private constructor(private val context: Context) {
         closeDevice()
     }
 
+    private fun probeChannelVolumeRange(
+        conn: UsbDeviceConnection,
+        fuId: Int,
+        ctrlIntfId: Int,
+        channel: Int,
+        isUac2: Boolean
+    ): Triple<Float, Float, Float>? {
+        val wValue = (0x02 shl 8) or channel
+        val wIndex = (fuId shl 8) or ctrlIntfId
+        return try {
+            if (isUac2) {
+                val buf = ByteArray(64)
+                val ret = conn.controlTransfer(
+                    0xA1, // Device-to-Host, Class, Interface
+                    0x02, // UAC 2.0 RANGE
+                    wValue,
+                    wIndex,
+                    buf,
+                    buf.size,
+                    200
+                )
+                if (ret >= 8) {
+                    val parsed = UsbHardwareVolumeHelper.parseUac2Range(buf, ret)
+                    if (parsed != null && UsbHardwareVolumeHelper.isValidRange(parsed.first, parsed.second, parsed.third)) {
+                        parsed
+                    } else null
+                } else null
+            } else {
+                val minBuf = ByteArray(2)
+                val maxBuf = ByteArray(2)
+                val resBuf = ByteArray(2)
+                val minRet = conn.controlTransfer(0xA1, 0x82, wValue, wIndex, minBuf, 2, 200)
+                if (minRet < 2) return null
+                val maxRet = conn.controlTransfer(0xA1, 0x83, wValue, wIndex, maxBuf, 2, 200)
+                if (maxRet < 2) return null
+                val resRet = conn.controlTransfer(0xA1, 0x84, wValue, wIndex, resBuf, 2, 200)
+                val minDb = UsbHardwareVolumeHelper.decodeQ88LeToDb(minBuf)
+                val maxDb = UsbHardwareVolumeHelper.decodeQ88LeToDb(maxBuf)
+                val resDb = if (resRet >= 2) UsbHardwareVolumeHelper.decodeQ88LeToDb(resBuf).coerceAtLeast(0f) else 0f
+                if (UsbHardwareVolumeHelper.isValidRange(minDb, maxDb, resDb)) {
+                    Triple(minDb, maxDb, resDb)
+                } else null
+            }
+        } catch (e: Exception) {
+            Log.d(TAG, "probeChannelVolumeRange(ch=$channel, isUac2=$isUac2) failed: ${e.message}")
+            null
+        }
+    }
+
+    private fun probeHardwareVolumeRange(
+        conn: UsbDeviceConnection,
+        fuId: Int,
+        ctrlIntfId: Int,
+        isUac2: Boolean
+    ): HardwareVolumeRange? {
+        val master = probeChannelVolumeRange(conn, fuId, ctrlIntfId, 0, isUac2)
+        if (master != null) {
+            return HardwareVolumeRange(
+                minDb = master.first,
+                maxDb = master.second,
+                resDb = master.third,
+                supportsMasterChannel = true,
+                supportsStereoChannels = false
+            )
+        }
+
+        val left = probeChannelVolumeRange(conn, fuId, ctrlIntfId, 1, isUac2)
+        val right = probeChannelVolumeRange(conn, fuId, ctrlIntfId, 2, isUac2)
+        if (left != null && right != null) {
+            val commonMin = maxOf(left.first, right.first)
+            val commonMax = minOf(left.second, right.second)
+            val commonRes = maxOf(left.third, right.third)
+            if (UsbHardwareVolumeHelper.isValidRange(commonMin, commonMax, commonRes)) {
+                return HardwareVolumeRange(
+                    minDb = commonMin,
+                    maxDb = commonMax,
+                    resDb = commonRes,
+                    supportsMasterChannel = false,
+                    supportsStereoChannels = true
+                )
+            }
+        }
+
+        return null
+    }
+
     fun setHardwareVolume(volume: Float): Boolean {
+        if (!supportsHardwareVolume || hardwareVolumeFailed) return false
+        val range = hardwareVolumeRange ?: return false
         val conn = connection ?: return false
         val fuId = featureUnitId.takeIf { it > 0 } ?: return false
-        val clamped = volume.coerceIn(0.0001f, 1.0f)
-        val db = (20.0 * kotlin.math.log10(clamped.toDouble())).toFloat().coerceIn(-80.0f, 0.0f)
-        val rawVal = (db * 256.0f).toInt().toShort()
 
-        val data = ByteArray(2)
-        data[0] = (rawVal.toInt() and 0xFF).toByte()
-        data[1] = ((rawVal.toInt() shr 8) and 0xFF).toByte()
+        val db = UsbHardwareVolumeHelper.volumeToDb(volume, range)
+        val data = UsbHardwareVolumeHelper.encodeDbToQ88Le(db)
+        val ctrlIntfId = cachedDeviceInfo?.controlInterfaceId ?: 0
+        val wIndex = (fuId shl 8) or ctrlIntfId
 
-        return try {
-            val ctrlIntfId = cachedDeviceInfo?.controlInterfaceId ?: 0
-            val ret = conn.controlTransfer(
-                0x21,
-                0x01,
-                (0x02 shl 8) or 0x00,
-                (fuId shl 8) or ctrlIntfId,
-                data,
-                2,
-                200
-            )
-            ret >= 0
+        val success = try {
+            if (range.supportsMasterChannel) {
+                val ret = conn.controlTransfer(
+                    0x21,
+                    0x01,
+                    (0x02 shl 8) or 0x00,
+                    wIndex,
+                    data,
+                    2,
+                    200
+                )
+                ret >= 0
+            } else if (range.supportsStereoChannels) {
+                val retL = conn.controlTransfer(
+                    0x21,
+                    0x01,
+                    (0x02 shl 8) or 0x01,
+                    wIndex,
+                    data,
+                    2,
+                    200
+                )
+                val retR = conn.controlTransfer(
+                    0x21,
+                    0x01,
+                    (0x02 shl 8) or 0x02,
+                    wIndex,
+                    data,
+                    2,
+                    200
+                )
+                retL >= 0 && retR >= 0
+            } else {
+                false
+            }
         } catch (e: Exception) {
             Log.d(TAG, "Hardware volume control transfer failed: ${e.message}")
             false
+        }
+
+        if (success) {
+            hardwareVolumeFailureCount = 0
+            return true
+        } else {
+            hardwareVolumeFailureCount++
+            if (hardwareVolumeFailureCount >= 2) {
+                hardwareVolumeFailed = true
+                Log.w(TAG, "Hardware volume disabled after $hardwareVolumeFailureCount consecutive failures; falling back to software volume")
+            }
+            return false
         }
     }
 

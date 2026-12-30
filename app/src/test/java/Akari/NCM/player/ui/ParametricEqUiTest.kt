@@ -1,0 +1,309 @@
+package Akari.NCM.player.ui
+
+import Akari.NCM.player.core.eq.EqBand
+import Akari.NCM.player.core.eq.EqMode
+import Akari.NCM.player.core.eq.EqOutputRouteStatus
+import Akari.NCM.player.core.eq.EqState
+import Akari.NCM.player.core.eq.FilterType
+import Akari.NCM.player.core.eq.HeadphoneFormFactor
+import Akari.NCM.player.core.eq.MatchCompatibility
+import Akari.NCM.player.core.eq.OpraHeadphonePreset
+import Akari.NCM.player.core.eq.UserEqPreset
+import Akari.NCM.player.ui.component.ParametricEqCallbacks
+import Akari.NCM.player.ui.component.ParametricEqContent
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w420dp-h1400dp")
+class ParametricEqUiTest {
+
+    @get:Rule
+    val composeTestRule = createAndroidComposeRule<ComponentActivity>()
+
+    private val presetA = OpraHeadphonePreset(
+        id = "opra_hd600",
+        vendor = "Sennheiser",
+        model = "HD 600",
+        formFactor = HeadphoneFormFactor.OVER_EAR,
+        author = "oratory1990",
+        targetCurve = "Harman Over-Ear 2018",
+        bands = listOf(
+            EqBand(FilterType.LOW_SHELF, 105.0, 4.5, 0.71, true),
+            EqBand(FilterType.PEAK, 3000.0, -2.0, 2.0, true)
+        ),
+        originalPreampDb = -4.5
+    )
+
+    private val presetB = OpraHeadphonePreset(
+        id = "opra_ie600",
+        vendor = "Sennheiser",
+        model = "IE 600",
+        formFactor = HeadphoneFormFactor.IN_EAR,
+        author = "crinacle",
+        targetCurve = "Harman In-Ear 2019",
+        bands = listOf(
+            EqBand(FilterType.PEAK, 120.0, -1.5, 1.4, true)
+        ),
+        originalPreampDb = -1.5
+    )
+
+    private fun render(
+        state: EqState,
+        callbacks: ParametricEqCallbacks = ParametricEqCallbacks()
+    ) {
+        composeTestRule.setContent {
+            MaterialTheme {
+                ParametricEqContent(
+                    eqState = state,
+                    callbacks = callbacks,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+    }
+
+    @Test
+    fun header_rendersTitleBadgesAndTriggersMasterAndBypassCallbacks() {
+        var enabledChangedTo: Boolean? = null
+        var bypassedChangedTo: Boolean? = null
+
+        render(
+            state = EqState(
+                isEnabled = false,
+                isBypassed = false,
+                effectivePreampDb = -3.2,
+                outputRouteStatus = EqOutputRouteStatus.USB_EXCLUSIVE_DSP_EQ
+            ),
+            callbacks = ParametricEqCallbacks(
+                onSetEnabled = { enabledChangedTo = it },
+                onSetBypassed = { bypassedChangedTo = it }
+            )
+        )
+
+        composeTestRule.onNodeWithText("参数均衡器 (PEQ)").assertIsDisplayed()
+        composeTestRule.onNodeWithText("USB 独占 · DSP EQ (不重采样)").assertIsDisplayed()
+        composeTestRule.onNodeWithText("前级衰减: -3.2 dB").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("eq_response_chart").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("eq_master_switch").performClick()
+        assertEquals(true, enabledChangedTo)
+
+        composeTestRule.onNodeWithTag("eq_bypass_toggle").performClick()
+        assertEquals(true, bypassedChangedTo)
+    }
+
+    @Test
+    fun signalPathBadge_reflectsAllOutputRouteStatuses() {
+        val statusLabels = mapOf(
+            EqOutputRouteStatus.BIT_PERFECT_DIRECT to "USB 独占 · Bit-Perfect 直通",
+            EqOutputRouteStatus.USB_EXCLUSIVE_DSP_EQ to "USB 独占 · DSP EQ (不重采样)",
+            EqOutputRouteStatus.USB_EXCLUSIVE_SW_VOLUME to "USB 独占 · 软件音量",
+            EqOutputRouteStatus.SYSTEM_DSP_EQ to "系统通道 · DSP EQ",
+            EqOutputRouteStatus.SYSTEM_BYPASS to "系统通道 · 直通"
+        )
+
+        statusLabels.forEach { (status, expectedLabel) ->
+            render(EqState(outputRouteStatus = status))
+            composeTestRule.onNodeWithText(expectedLabel).assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun highBoostWarning_isShownOnlyWhenFlagged() {
+        render(EqState(hasHighBoostWarning = true, peakGainDb = 8.0, effectivePreampDb = -8.0))
+        composeTestRule.onNodeWithTag("eq_high_boost_warning").assertIsDisplayed()
+        composeTestRule.onNodeWithText("当前提升超过 +6 dB，已自动降低前级增益以防削波").assertIsDisplayed()
+    }
+
+    @Test
+    fun highBoostWarning_isHiddenWhenNotFlagged() {
+        render(EqState(hasHighBoostWarning = false, peakGainDb = 2.0, effectivePreampDb = -2.0))
+        assertEquals(
+            0,
+            composeTestRule.onAllNodesWithTag("eq_high_boost_warning").fetchSemanticsNodes().size
+        )
+    }
+
+    @Test
+    fun modeTabs_invokeOnSetModeCallback() {
+        var selectedMode: EqMode? = null
+        render(
+            state = EqState(mode = EqMode.MANUAL),
+            callbacks = ParametricEqCallbacks(onSetMode = { selectedMode = it })
+        )
+
+        composeTestRule.onNodeWithTag("eq_mode_correction").performClick()
+        assertEquals(EqMode.HEADPHONE_CORRECTION, selectedMode)
+
+        composeTestRule.onNodeWithTag("eq_mode_match").performClick()
+        assertEquals(EqMode.HEADPHONE_MATCH, selectedMode)
+
+        composeTestRule.onNodeWithTag("eq_mode_manual").performClick()
+        assertEquals(EqMode.MANUAL, selectedMode)
+    }
+
+    @Test
+    fun manualMode_addBandAndRenderPresets() {
+        var updatedBands: List<EqBand>? = null
+        var appliedPreset: UserEqPreset? = null
+        val userPreset = UserEqPreset(
+            id = "u1",
+            name = "夜间人声",
+            bands = listOf(EqBand(FilterType.PEAK, 1500.0, 2.0, 1.2, true))
+        )
+
+        render(
+            state = EqState(
+                mode = EqMode.MANUAL,
+                manualBands = listOf(EqBand(FilterType.PEAK, 1000.0, 1.5, 1.41, true)),
+                userPresets = listOf(userPreset)
+            ),
+            callbacks = ParametricEqCallbacks(
+                onUpdateManualBands = { updatedBands = it },
+                onApplyUserPreset = { appliedPreset = it }
+            )
+        )
+
+        composeTestRule.onNodeWithTag("eq_band_card_0").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("eq_add_band").performScrollTo().performClick()
+        assertEquals(2, updatedBands?.size)
+
+        composeTestRule.onNodeWithText("夜间人声").performScrollTo().performClick()
+        assertEquals("u1", appliedPreset?.id)
+    }
+
+    @Test
+    fun correctionMode_refreshCatalogSelectAndShowAttribution() {
+        var refreshed = false
+        var selectedPreset: OpraHeadphonePreset? = null
+        var cleared = false
+
+        render(
+            state = EqState(
+                mode = EqMode.HEADPHONE_CORRECTION,
+                opraCatalog = listOf(presetA, presetB),
+                selectedHeadphoneA = presetA
+            ),
+            callbacks = ParametricEqCallbacks(
+                onRefreshOpraCatalog = { refreshed = true },
+                onSelectHeadphoneA = {
+                    selectedPreset = it
+                    if (it == null) cleared = true
+                }
+            )
+        )
+
+        composeTestRule.onNodeWithText("预设目录在线获取，仅本地缓存当前使用方案").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("eq_opra_attribution").assertIsDisplayed()
+        composeTestRule.onNodeWithText("数据来源：OPRA (CC BY-SA 4.0)").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("eq_opra_refresh").performClick()
+        assertTrue(refreshed)
+
+        composeTestRule.onNodeWithText("清除").performClick()
+        assertTrue(cleared)
+        assertNull(selectedPreset)
+    }
+
+    @Test
+    fun matchMode_showsWarningsAndAttributionAndDefaultStrictToggleOn() {
+        render(
+            state = EqState(
+                mode = EqMode.HEADPHONE_MATCH,
+                opraCatalog = listOf(presetA, presetB),
+                selectedHeadphoneA = presetA,
+                selectedHeadphoneB = presetB,
+                matchCompatibility = MatchCompatibility.CROSS_FORM_FACTOR,
+                matchWarnings = listOf(
+                    "跨作者测量差异可能影响模拟准确度",
+                    "头戴式与入耳式声学耦合不同，10 kHz+ 频段仅供参考"
+                )
+            )
+        )
+
+        composeTestRule.onNodeWithTag("eq_match_slot_a").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("eq_match_slot_b").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("eq_match_strict_toggle").assertIsOn()
+        composeTestRule.onNodeWithTag("eq_match_warnings").assertIsDisplayed()
+        composeTestRule.onNodeWithText("• 跨作者测量差异可能影响模拟准确度").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("eq_opra_attribution").assertIsDisplayed()
+    }
+
+    @Test
+    fun footer_showsUsbDeviceNameHardwareVolumeSwitchAndSafetyNote() {
+        var hwVolChangedTo: Boolean? = null
+        var rememberUsbChangedTo: Boolean? = null
+
+        render(
+            state = EqState(
+                rememberPerUsbDevice = true,
+                boundUsbDeviceName = "MOONDROP Dawn Pro",
+                preferUsbHardwareVolume = false,
+                isUsbHardwareVolumeActive = false
+            ),
+            callbacks = ParametricEqCallbacks(
+                onSetPreferUsbHardwareVolume = { hwVolChangedTo = it },
+                onSetRememberPerUsbDevice = { rememberUsbChangedTo = it }
+            )
+        )
+
+        composeTestRule.onNodeWithText("按 USB 设备记住 EQ 预设（MOONDROP Dawn Pro）")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeTestRule.onNodeWithText("USB 独占优先 DAC 硬件音量")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeTestRule.onNodeWithText("独占模式可能绕过系统音量，调整前请先调低音量")
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("eq_hw_vol_switch").performScrollTo().performClick()
+        assertEquals(true, hwVolChangedTo)
+
+        composeTestRule.onNodeWithTag("eq_remember_usb_switch").performScrollTo().performClick()
+        assertEquals(false, rememberUsbChangedTo)
+    }
+
+    @Test
+    fun correctionMode_showsLoadingAndErrorStates() {
+        render(
+            state = EqState(
+                mode = EqMode.HEADPHONE_CORRECTION,
+                isOpraLoading = true,
+                opraError = "网络不可用"
+            )
+        )
+
+        composeTestRule.onNodeWithTag("eq_opra_loading").assertIsDisplayed()
+        composeTestRule.onNodeWithText("预设加载失败：网络不可用").assertIsDisplayed()
+        composeTestRule.onNodeWithText("重试").assertIsDisplayed()
+    }
+}

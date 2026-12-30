@@ -17,6 +17,7 @@ import android.util.Log
  * @param sampleRate       Initial sample rate in Hz
  * @param channelCount     Number of channels (1=mono, 2=stereo)
  * @param bitDepth         Wire container bit depth per sample (16, 24, or 32)
+ * @param bitResolution    Effective bit resolution inside container (e.g. 24 inside 32-bit subslot)
  * @param maxPacketSize    Max packet size from endpoint descriptor
  * @param packetsPerSecond Effective USB ISO packet rate (8000.0 for HS UAC2, 1000.0 for FS UAC1)
  */
@@ -28,9 +29,13 @@ class UsbAudioStream(
         sampleRate: Int,
         channelCount: Int,
         bitDepth: Int,
+        bitResolution: Int = bitDepth,
         maxPacketSize: Int,
         packetsPerSecond: Double = 8000.0
 ) {
+
+    val wireBitDepth: Int = bitDepth
+    val effectiveBitResolution: Int = bitResolution
 
     var nativeHandle: Long = 0L
         private set
@@ -38,7 +43,8 @@ class UsbAudioStream(
     init {
         nativeHandle = nativeUsbAudioCreate(
                 fd, interfaceId, endpointOut, endpointFeedback,
-                sampleRate, channelCount, bitDepth, maxPacketSize, packetsPerSecond
+                sampleRate, channelCount, bitDepth, bitResolution,
+                maxPacketSize, packetsPerSecond
         )
         if (nativeHandle == 0L) {
             Log.e(TAG, "nativeUsbAudioCreate returned 0 — check logcat for native errors")
@@ -117,8 +123,8 @@ class UsbAudioStream(
 
     private external fun nativeUsbAudioCreate(
             fd: Int, interfaceId: Int, endpointOut: Int, endpointFeedback: Int,
-            sampleRate: Int, channelCount: Int, bitDepth: Int, maxPacketSize: Int,
-            packetsPerSecond: Double
+            sampleRate: Int, channelCount: Int, bitDepth: Int, bitResolution: Int,
+            maxPacketSize: Int, packetsPerSecond: Double
     ): Long
 
     private external fun nativeUsbAudioSetAltSetting(handle: Long, altSetting: Int): Boolean

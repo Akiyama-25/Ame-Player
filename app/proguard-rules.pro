@@ -9,3 +9,9 @@
     native <methods>;
 }
 -keep class com.decent.usbaudio.** { *; }
+
+# Keep JNI native methods and bridge class for parametric EQ engine
+-keepclasseswithmembernames class Akari.NCM.player.core.eq.NativeEqBridge {
+    native <methods>;
+}
+-keep class Akari.NCM.player.core.eq.NativeEqBridge { *; }

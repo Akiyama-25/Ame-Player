@@ -1891,6 +1891,25 @@ fun MainScreen(
                     .fillMaxSize()
                     .predictiveBackForeground(state = playerBackState, pullDownDp = 42f)
             ) {
+                val eqState by playerEngine.eqState.collectAsState()
+                val eqCallbacks = remember(playerEngine) {
+                    Akari.NCM.player.ui.component.ParametricEqCallbacks(
+                        onSetEnabled = { playerEngine.setEqEnabled(it) },
+                        onSetBypassed = { playerEngine.setEqBypassed(it) },
+                        onSetMode = { playerEngine.setEqMode(it) },
+                        onUpdateManualBands = { playerEngine.updateManualEqBands(it) },
+                        onSetAutoPreamp = { playerEngine.setEqAutoPreamp(it) },
+                        onSetManualPreampDb = { playerEngine.setEqManualPreampDb(it) },
+                        onSelectHeadphoneA = { playerEngine.selectOpraHeadphoneA(it) },
+                        onSelectHeadphoneB = { playerEngine.selectOpraHeadphoneB(it) },
+                        onSaveUserPreset = { playerEngine.saveUserEqPreset(it) },
+                        onApplyUserPreset = { playerEngine.applyUserEqPreset(it) },
+                        onDeleteUserPreset = { playerEngine.deleteUserEqPreset(it) },
+                        onSetRememberPerUsbDevice = { playerEngine.setEqRememberPerUsbDevice(it) },
+                        onSetPreferUsbHardwareVolume = { playerEngine.setUsbPreferHardwareVolume(it) },
+                        onRefreshOpraCatalog = { playerEngine.refreshOpraCatalog(forceRefresh = true) }
+                    )
+                }
                 PlayerScreen(
                     playerState = playerEngine,
                     playerController = playerEngine,
@@ -1933,7 +1952,9 @@ fun MainScreen(
                     sharedCoverPalette = Triple(queueActiveTrack, queuePalette, queueBlurCoverBg),
                     isSystemBarOverrideActive = showPlayerScreen,
                     dynamicBgController = dynamicBgController,
-                    floatingLyricController = floatingLyricController
+                    floatingLyricController = floatingLyricController,
+                    eqStateOverride = eqState,
+                    eqCallbacksOverride = eqCallbacks
                 )
             }
         }
@@ -1967,6 +1988,25 @@ fun MainScreen(
                         }
                     )
             ) {
+                val eqState by playerEngine.eqState.collectAsState()
+                val eqCallbacks = remember(playerEngine) {
+                    Akari.NCM.player.ui.component.ParametricEqCallbacks(
+                        onSetEnabled = { playerEngine.setEqEnabled(it) },
+                        onSetBypassed = { playerEngine.setEqBypassed(it) },
+                        onSetMode = { playerEngine.setEqMode(it) },
+                        onUpdateManualBands = { playerEngine.updateManualEqBands(it) },
+                        onSetAutoPreamp = { playerEngine.setEqAutoPreamp(it) },
+                        onSetManualPreampDb = { playerEngine.setEqManualPreampDb(it) },
+                        onSelectHeadphoneA = { playerEngine.selectOpraHeadphoneA(it) },
+                        onSelectHeadphoneB = { playerEngine.selectOpraHeadphoneB(it) },
+                        onSaveUserPreset = { playerEngine.saveUserEqPreset(it) },
+                        onApplyUserPreset = { playerEngine.applyUserEqPreset(it) },
+                        onDeleteUserPreset = { playerEngine.deleteUserEqPreset(it) },
+                        onSetRememberPerUsbDevice = { playerEngine.setEqRememberPerUsbDevice(it) },
+                        onSetPreferUsbHardwareVolume = { playerEngine.setUsbPreferHardwareVolume(it) },
+                        onRefreshOpraCatalog = { playerEngine.refreshOpraCatalog(forceRefresh = true) }
+                    )
+                }
                 SettingsScreen(
                     sessionManager = sessionManager,
                     ncmApi = ncmApi,
@@ -1977,6 +2017,8 @@ fun MainScreen(
                     floatingLyricController = floatingLyricController,
                     videoCacheManager = videoCacheManager,
                     backHandlerEnabled = !showLogScreen && !showWebLoginScreen,
+                    eqState = eqState,
+                    eqCallbacks = eqCallbacks,
                     onBack = { showSettingsScreen = false }
                 )
             }

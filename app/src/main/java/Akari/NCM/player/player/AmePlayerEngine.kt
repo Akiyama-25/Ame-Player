@@ -86,9 +86,22 @@ import Akari.NCM.player.data.LoudnessManager
 import Akari.NCM.player.data.LyricResult
 import Akari.NCM.player.data.LyricsManager
 import Akari.NCM.player.data.ThemePrefs
+import Akari.NCM.player.core.eq.EqBand
+import Akari.NCM.player.core.eq.EqMode
+import Akari.NCM.player.core.eq.EqOutputRouteStatus
+import Akari.NCM.player.core.eq.EqPrefs
+import Akari.NCM.player.core.eq.EqResponseCalculator
+import Akari.NCM.player.core.eq.EqState
+import Akari.NCM.player.core.eq.HeadphoneMatchEngine
+import Akari.NCM.player.core.eq.NativeEqBridge
+import Akari.NCM.player.core.eq.OpraHeadphonePreset
+import Akari.NCM.player.core.eq.OpraRepository
+import Akari.NCM.player.core.eq.UsbDeviceEqProfile
+import Akari.NCM.player.core.eq.UserEqPreset
 import Akari.NCM.player.data.UserSessionManager
 import Akari.NCM.player.data.UsbAudioManager
 import Akari.NCM.player.player.island.IslandLiveNotificationManager
+import okhttp3.OkHttpClient
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Intent
@@ -165,6 +178,15 @@ class AmePlayerEngine @Inject constructor(
         )
     )
     override val loudnessState: StateFlow<LoudnessNormalizationState> = _loudnessState.asStateFlow()
+
+    val parametricEqAudioProcessor = ParametricEqAudioProcessor()
+    private val opraRepository = OpraRepository(OkHttpClient())
+    private val _eqState = MutableStateFlow(EqState())
+    override val eqState: StateFlow<EqState> = _eqState.asStateFlow()
+    private var opraFetchJob: Job? = null
+    @Volatile
+    private var lastExclusiveEffectiveVol: Float = 1.0f
+    private var lastBoundUsbDeviceKey: String? = null
 
     private var loudnessJob: Job? = null
     private var interTrackWaitJob: Job? = null
@@ -483,8 +505,10 @@ class AmePlayerEngine @Inject constructor(
         // USB DAC 独占 / Bit-Perfect 模式绕过系统 AudioFlinger，需按系统媒体音量比例与独立 USB 音量衰减驱动独占增益；
         // 标准模式下系统 AudioFlinger 已按 STREAM_MUSIC 衰减，ExoPlayer 仅应用应用内音量、
         // 可选的按 USB 设备前置衰减与淡入淡出系数，避免双重衰减及手机静音时将 AudioTrack 增益置 0。
+        lastExclusiveEffectiveVol = exclusiveEffectiveVol
         usbAudioSink?.setExclusiveVolume(exclusiveEffectiveVol)
         exoPlayer.volume = if (isUsbExclusiveActive) 0f else standardEffectiveVol
+        updateEqOutputRouteStatus()
     }
 
     fun syncVolumeFromSystem() {
@@ -568,10 +592,13 @@ class AmePlayerEngine @Inject constructor(
     private var exoPlayer: ExoPlayer
 
     init {
+        EqPrefs.init(context)
+        restoreEqStateFromPrefs()
         systemVolumeRatio = readSystemVolumeRatio()
         exoPlayer = createExoPlayer()
         restoreLastPlaybackState()
         startBackgroundObservers()
+        recomputeAndApplyEq(persistActiveProfile = false)
     }
 
     private fun saveLastPlaybackState(savePlaylistItems: Boolean = true) {
@@ -684,7 +711,8 @@ class AmePlayerEngine @Inject constructor(
         val defaultAudioSink = androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
             .setAudioProcessors(arrayOf(
                 MaxSampleRateAudioProcessor(192000),
-                loudnessAudioProcessor
+                loudnessAudioProcessor,
+                parametricEqAudioProcessor
             ))
             .setEnableFloatOutput(false)
             .setEnableAudioTrackPlaybackParams(false)
@@ -701,6 +729,7 @@ class AmePlayerEngine @Inject constructor(
             ),
             loudnessAudioProcessor = loudnessAudioProcessor
         ).also {
+            it.setPreferHardwareVolume(EqPrefs.getPreferUsbHardwareVolume())
             usbAudioSink = it
         }
 
@@ -878,7 +907,7 @@ class AmePlayerEngine @Inject constructor(
 
         // Dynamic audio offload: enabled for standard <=48kHz playback when software DSP & USB exclusive are inactive;
         // disabled for Hi-Res (>48kHz), USB exclusive, or active loudness DSP to preserve stability & audio fidelity.
-        val initialOffloadMode = if (!ThemePrefs.volumeNormalizationEnabled && !isUsbBitPerfectActive()) {
+        val initialOffloadMode = if (!ThemePrefs.volumeNormalizationEnabled && !_eqState.value.isActive && !isUsbBitPerfectActive()) {
             TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
         } else {
             TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
@@ -1265,6 +1294,7 @@ class AmePlayerEngine @Inject constructor(
                 Triple(isExclusive, device, details?.hasPermission == true)
             }.collect { (isExclusive, device, hasPermission) ->
                 applyUsbAudioRouting(device, isExclusive, hasPermission)
+                handleUsbDeviceDetailsChangedForEq(usbAudioManager.usbDeviceDetails.value)
             }
         }
 
@@ -2309,6 +2339,7 @@ class AmePlayerEngine @Inject constructor(
             "hires", "jyeffect", "sky", "jymaster", "dolby"
         )
         val allowOffload = !ThemePrefs.volumeNormalizationEnabled &&
+            !_eqState.value.isActive &&
             !isUsbBitPerfectActive() &&
             !isHiResSampleRate &&
             !isHighQualityOnline
@@ -3797,6 +3828,380 @@ class AmePlayerEngine @Inject constructor(
         }
     }
 
+    // ── Parametric EQ & OPRA Headphone Matching ──
+
+    private fun restoreEqStateFromPrefs() {
+        val mode = EqPrefs.getEqMode()
+        val storedA = if (mode != EqMode.MANUAL) EqPrefs.getActiveOpraHeadphoneA() else null
+        val storedB = if (mode == EqMode.HEADPHONE_MATCH) EqPrefs.getActiveOpraHeadphoneB() else null
+        if (mode == EqMode.MANUAL) {
+            EqPrefs.clearActiveOpraCache()
+        }
+        _eqState.value = EqState(
+            isEnabled = EqPrefs.getEqEnabled(),
+            isBypassed = EqPrefs.getEqBypassed(),
+            mode = mode,
+            manualBands = EqPrefs.getManualBands(),
+            autoPreampEnabled = EqPrefs.getAutoPreampEnabled(),
+            manualPreampDb = EqPrefs.getManualPreampDb(),
+            selectedHeadphoneA = storedA,
+            selectedHeadphoneB = storedB,
+            userPresets = EqPrefs.getUserPresets(),
+            rememberPerUsbDevice = EqPrefs.getRememberPerUsbDevice(),
+            preferUsbHardwareVolume = EqPrefs.getPreferUsbHardwareVolume()
+        )
+    }
+
+    private fun currentEqSampleRate(): Double {
+        val sr = exoPlayer.audioFormat?.sampleRate ?: _audioFormatInfo.value.sampleRateHz
+        return if (sr > 0) sr.toDouble() else 48000.0
+    }
+
+    private fun formatUsbDeviceKey(details: UsbDeviceDetails?): String? {
+        if (details == null || (details.vendorId <= 0 && details.productId <= 0)) return null
+        return String.format("%04X:%04X", details.vendorId, details.productId)
+    }
+
+    private fun computeEqOutputRouteStatus(eqActive: Boolean): EqOutputRouteStatus {
+        val usbExclusiveActive = usbAudioManager.isExclusiveModeEnabled.value &&
+            (usbAudioSink?.isExclusiveStreamActive() == true || isUsbBitPerfectActive())
+        val hwVolActive = usbAudioSink?.isHardwareVolumeActive() == true
+        return when {
+            usbExclusiveActive && eqActive -> EqOutputRouteStatus.USB_EXCLUSIVE_DSP_EQ
+            usbExclusiveActive && !eqActive && (hwVolActive || lastExclusiveEffectiveVol >= 0.9999f) ->
+                EqOutputRouteStatus.BIT_PERFECT_DIRECT
+            usbExclusiveActive && !eqActive -> EqOutputRouteStatus.USB_EXCLUSIVE_SW_VOLUME
+            !usbExclusiveActive && eqActive -> EqOutputRouteStatus.SYSTEM_DSP_EQ
+            else -> EqOutputRouteStatus.SYSTEM_BYPASS
+        }
+    }
+
+    private fun updateEqOutputRouteStatus() {
+        val current = _eqState.value
+        val hwVolActive = usbAudioSink?.isHardwareVolumeActive() == true
+        val route = computeEqOutputRouteStatus(current.isActive)
+        if (current.outputRouteStatus != route || current.isUsbHardwareVolumeActive != hwVolActive) {
+            _eqState.value = current.copy(
+                outputRouteStatus = route,
+                isUsbHardwareVolumeActive = hwVolActive
+            )
+        }
+    }
+
+    private fun recomputeAndApplyEq(persistActiveProfile: Boolean = true) {
+        val current = _eqState.value
+        val sampleRate = currentEqSampleRate()
+
+        val effectiveBands: List<EqBand>
+        val matchCompatibility: Akari.NCM.player.core.eq.MatchCompatibility?
+        val matchWarnings: List<String>
+
+        when (current.mode) {
+            EqMode.MANUAL -> {
+                effectiveBands = current.manualBands
+                matchCompatibility = null
+                matchWarnings = emptyList()
+            }
+            EqMode.HEADPHONE_CORRECTION -> {
+                val a = current.selectedHeadphoneA
+                if (a != null) {
+                    val result = HeadphoneMatchEngine.buildCorrection(a, sampleRate)
+                    effectiveBands = result.bands
+                    matchCompatibility = result.compatibility
+                    matchWarnings = result.warnings
+                } else {
+                    effectiveBands = emptyList()
+                    matchCompatibility = null
+                    matchWarnings = emptyList()
+                }
+            }
+            EqMode.HEADPHONE_MATCH -> {
+                val a = current.selectedHeadphoneA
+                val b = current.selectedHeadphoneB
+                if (a != null && b != null) {
+                    val result = HeadphoneMatchEngine.buildMatch(a, b, sampleRate)
+                    effectiveBands = result.bands
+                    matchCompatibility = result.compatibility
+                    matchWarnings = result.warnings
+                } else {
+                    effectiveBands = emptyList()
+                    matchCompatibility = null
+                    matchWarnings = emptyList()
+                }
+            }
+        }
+
+        val analysis = EqResponseCalculator.analyzePreamp(effectiveBands, sampleRate)
+        val effectivePreampDb = if (current.autoPreampEnabled) {
+            analysis.autoPreampDb
+        } else {
+            current.manualPreampDb
+        }
+
+        val updatedPre = current.copy(
+            activeBands = effectiveBands,
+            effectivePreampDb = effectivePreampDb,
+            peakGainDb = analysis.peakGainDb,
+            hasHighBoostWarning = analysis.hasHighBoostWarning,
+            matchCompatibility = matchCompatibility,
+            matchWarnings = matchWarnings
+        )
+        val isEqActive = updatedPre.isActive
+        val route = computeEqOutputRouteStatus(isEqActive)
+        val hwVolActive = usbAudioSink?.isHardwareVolumeActive() == true
+
+        _eqState.value = updatedPre.copy(
+            outputRouteStatus = route,
+            isUsbHardwareVolumeActive = hwVolActive
+        )
+
+        // Dual-path sync: Media3 processor + native global store (USB exclusive pipeline)
+        if (isEqActive) {
+            parametricEqAudioProcessor.apply(effectiveBands, effectivePreampDb)
+            NativeEqBridge.pushGlobalConfig(
+                enabled = true,
+                preampDb = effectivePreampDb,
+                bands = effectiveBands
+            )
+        } else {
+            parametricEqAudioProcessor.bypass()
+            NativeEqBridge.pushGlobalConfig(
+                enabled = false,
+                preampDb = 0.0,
+                bands = emptyList()
+            )
+        }
+
+        // Persist settings & OPRA active-only cache rule
+        if (persistActiveProfile) {
+            EqPrefs.setEqEnabled(updatedPre.isEnabled)
+            EqPrefs.setEqBypassed(updatedPre.isBypassed)
+            EqPrefs.setEqMode(updatedPre.mode)
+            EqPrefs.setManualBands(updatedPre.manualBands)
+            EqPrefs.setAutoPreampEnabled(updatedPre.autoPreampEnabled)
+            EqPrefs.setManualPreampDb(updatedPre.manualPreampDb)
+            EqPrefs.setUserPresets(updatedPre.userPresets)
+            EqPrefs.setRememberPerUsbDevice(updatedPre.rememberPerUsbDevice)
+            EqPrefs.setPreferUsbHardwareVolume(updatedPre.preferUsbHardwareVolume)
+
+            if (updatedPre.mode == EqMode.MANUAL) {
+                EqPrefs.clearActiveOpraCache()
+            } else {
+                EqPrefs.setActiveOpraHeadphoneA(updatedPre.selectedHeadphoneA)
+                EqPrefs.setActiveOpraHeadphoneB(
+                    if (updatedPre.mode == EqMode.HEADPHONE_MATCH) updatedPre.selectedHeadphoneB else null
+                )
+            }
+
+            val deviceKey = formatUsbDeviceKey(usbAudioManager.usbDeviceDetails.value)
+            if (updatedPre.rememberPerUsbDevice && deviceKey != null) {
+                EqPrefs.saveDeviceProfile(
+                    deviceKey,
+                    UsbDeviceEqProfile(
+                        deviceKey = deviceKey,
+                        mode = updatedPre.mode,
+                        eqEnabled = updatedPre.isEnabled,
+                        autoPreampEnabled = updatedPre.autoPreampEnabled,
+                        manualPreampDb = updatedPre.manualPreampDb,
+                        manualBands = updatedPre.manualBands,
+                        activeOpraHeadphoneA = if (updatedPre.mode != EqMode.MANUAL) updatedPre.selectedHeadphoneA else null,
+                        activeOpraHeadphoneB = if (updatedPre.mode == EqMode.HEADPHONE_MATCH) updatedPre.selectedHeadphoneB else null
+                    )
+                )
+            }
+        }
+
+        runCatching { updateAudioOffloadPreferences() }
+    }
+
+    private fun handleUsbDeviceDetailsChangedForEq(details: UsbDeviceDetails?) {
+        val deviceKey = formatUsbDeviceKey(details)
+        val deviceName = details?.productName?.takeIf { it.isNotBlank() }
+            ?: usbAudioManager.connectedUsbDeviceName.value
+        val current = _eqState.value
+
+        if (deviceKey == null) {
+            lastBoundUsbDeviceKey = null
+            _eqState.value = current.copy(
+                boundUsbDeviceKey = null,
+                boundUsbDeviceName = null
+            )
+            updateEqOutputRouteStatus()
+            return
+        }
+
+        val deviceChanged = deviceKey != lastBoundUsbDeviceKey
+        lastBoundUsbDeviceKey = deviceKey
+
+        if (current.rememberPerUsbDevice && deviceChanged) {
+            val saved = EqPrefs.getDeviceProfile(deviceKey)
+            if (saved != null) {
+                val restoredMode = saved.mode
+                if (restoredMode == EqMode.MANUAL) {
+                    EqPrefs.clearActiveOpraCache()
+                }
+                _eqState.value = current.copy(
+                    boundUsbDeviceKey = deviceKey,
+                    boundUsbDeviceName = deviceName,
+                    isEnabled = saved.eqEnabled,
+                    mode = restoredMode,
+                    autoPreampEnabled = saved.autoPreampEnabled,
+                    manualPreampDb = saved.manualPreampDb,
+                    manualBands = saved.manualBands,
+                    selectedHeadphoneA = if (restoredMode != EqMode.MANUAL) saved.activeOpraHeadphoneA else null,
+                    selectedHeadphoneB = if (restoredMode == EqMode.HEADPHONE_MATCH) saved.activeOpraHeadphoneB else null
+                )
+                recomputeAndApplyEq(persistActiveProfile = false)
+                return
+            }
+        }
+
+        _eqState.value = current.copy(
+            boundUsbDeviceKey = deviceKey,
+            boundUsbDeviceName = deviceName
+        )
+        updateEqOutputRouteStatus()
+    }
+
+    override fun setEqEnabled(enabled: Boolean) {
+        if (_eqState.value.isEnabled == enabled) return
+        _eqState.value = _eqState.value.copy(isEnabled = enabled)
+        recomputeAndApplyEq()
+    }
+
+    override fun setEqBypassed(bypassed: Boolean) {
+        if (_eqState.value.isBypassed == bypassed) return
+        _eqState.value = _eqState.value.copy(isBypassed = bypassed)
+        recomputeAndApplyEq()
+    }
+
+    override fun setEqMode(mode: EqMode) {
+        val current = _eqState.value
+        if (current.mode == mode) {
+            if (mode != EqMode.MANUAL && current.opraCatalog.isEmpty() && !current.isOpraLoading) {
+                refreshOpraCatalog(forceRefresh = false)
+            }
+            return
+        }
+        val nextA = if (mode == EqMode.MANUAL) null else current.selectedHeadphoneA
+        val nextB = if (mode == EqMode.HEADPHONE_MATCH) current.selectedHeadphoneB else null
+        if (mode == EqMode.MANUAL) {
+            EqPrefs.clearActiveOpraCache()
+        }
+        _eqState.value = current.copy(
+            mode = mode,
+            selectedHeadphoneA = nextA,
+            selectedHeadphoneB = nextB
+        )
+        recomputeAndApplyEq()
+        if (mode != EqMode.MANUAL && _eqState.value.opraCatalog.isEmpty() && !_eqState.value.isOpraLoading) {
+            refreshOpraCatalog(forceRefresh = false)
+        }
+    }
+
+    override fun updateManualEqBands(bands: List<EqBand>) {
+        _eqState.value = _eqState.value.copy(manualBands = bands)
+        recomputeAndApplyEq()
+    }
+
+    override fun setEqAutoPreamp(enabled: Boolean) {
+        if (_eqState.value.autoPreampEnabled == enabled) return
+        _eqState.value = _eqState.value.copy(autoPreampEnabled = enabled)
+        recomputeAndApplyEq()
+    }
+
+    override fun setEqManualPreampDb(preampDb: Double) {
+        val clamped = preampDb.coerceIn(-24.0, 12.0)
+        _eqState.value = _eqState.value.copy(manualPreampDb = clamped)
+        recomputeAndApplyEq()
+    }
+
+    override fun selectOpraHeadphoneA(preset: OpraHeadphonePreset?) {
+        val current = _eqState.value
+        _eqState.value = current.copy(selectedHeadphoneA = preset)
+        if (preset == null && current.selectedHeadphoneB == null) {
+            EqPrefs.clearActiveOpraCache()
+        }
+        recomputeAndApplyEq()
+    }
+
+    override fun selectOpraHeadphoneB(preset: OpraHeadphonePreset?) {
+        val current = _eqState.value
+        _eqState.value = current.copy(selectedHeadphoneB = preset)
+        if (preset == null && current.selectedHeadphoneA == null) {
+            EqPrefs.clearActiveOpraCache()
+        }
+        recomputeAndApplyEq()
+    }
+
+    override fun saveUserEqPreset(name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        val current = _eqState.value
+        val preset = UserEqPreset(
+            id = "preset_${System.currentTimeMillis()}",
+            name = trimmed,
+            bands = current.manualBands,
+            autoPreamp = current.autoPreampEnabled,
+            manualPreampDb = current.manualPreampDb
+        )
+        val updated = current.userPresets + preset
+        _eqState.value = current.copy(userPresets = updated)
+        EqPrefs.setUserPresets(updated)
+    }
+
+    override fun applyUserEqPreset(preset: UserEqPreset) {
+        EqPrefs.clearActiveOpraCache()
+        _eqState.value = _eqState.value.copy(
+            mode = EqMode.MANUAL,
+            manualBands = preset.bands,
+            autoPreampEnabled = preset.autoPreamp,
+            manualPreampDb = preset.manualPreampDb,
+            selectedHeadphoneA = null,
+            selectedHeadphoneB = null
+        )
+        recomputeAndApplyEq()
+    }
+
+    override fun deleteUserEqPreset(presetId: String) {
+        val updated = _eqState.value.userPresets.filterNot { it.id == presetId }
+        _eqState.value = _eqState.value.copy(userPresets = updated)
+        EqPrefs.setUserPresets(updated)
+    }
+
+    override fun setEqRememberPerUsbDevice(enabled: Boolean) {
+        _eqState.value = _eqState.value.copy(rememberPerUsbDevice = enabled)
+        EqPrefs.setRememberPerUsbDevice(enabled)
+    }
+
+    override fun setUsbPreferHardwareVolume(enabled: Boolean) {
+        _eqState.value = _eqState.value.copy(preferUsbHardwareVolume = enabled)
+        EqPrefs.setPreferUsbHardwareVolume(enabled)
+        usbAudioSink?.setPreferHardwareVolume(enabled)
+        applyEffectiveVolume()
+    }
+
+    override fun refreshOpraCatalog(forceRefresh: Boolean) {
+        if (!forceRefresh && _eqState.value.opraCatalog.isNotEmpty()) return
+        opraFetchJob?.cancel()
+        _eqState.value = _eqState.value.copy(isOpraLoading = true, opraError = null)
+        opraFetchJob = scope.launch {
+            val result = opraRepository.fetchOnlineCatalog(forceRefresh = forceRefresh)
+            result.onSuccess { catalog ->
+                _eqState.value = _eqState.value.copy(
+                    isOpraLoading = false,
+                    opraError = null,
+                    opraCatalog = catalog
+                )
+            }.onFailure { err ->
+                _eqState.value = _eqState.value.copy(
+                    isOpraLoading = false,
+                    opraError = err.message ?: "无法加载 OPRA 在线目录"
+                )
+            }
+        }
+    }
+
     override fun clearUrlCache() {
         resolvedUrlCache.clear()
         resolvedDetailsCache.clear()
@@ -3810,6 +4215,7 @@ class AmePlayerEngine @Inject constructor(
         qualitySwitchJob?.cancel()
         interTrackWaitJob?.cancel()
         prefetchLoudnessJob?.cancel()
+        opraFetchJob?.cancel()
         loudnessManager.cancelPrefetch()
         persistPlaylistJob?.cancel()
         scanJob?.cancel()
@@ -3838,6 +4244,7 @@ class AmePlayerEngine @Inject constructor(
         usbAudioSink?.detachFromPlayer()
         usbAudioSink?.release()
         usbAudioSink = null
+        parametricEqAudioProcessor.release()
         runCatching { exoPlayer.release() }
         if (isAudioCacheInitialized) {
             runCatching { audioCache.release() }

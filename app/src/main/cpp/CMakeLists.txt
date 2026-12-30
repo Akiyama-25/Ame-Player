@@ -5,6 +5,8 @@ set(CMAKE_CXX_STANDARD 17)
 
 add_library(decent_usb_audio SHARED
     usb-audio-output.cpp
+    parametric-eq.cpp
+    parametric-eq-jni.cpp
 )
 
 find_library(log-lib log)
