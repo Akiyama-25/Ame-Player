@@ -422,7 +422,8 @@ fun PlayerBackgroundLayer(
     val dynamicBgState = dynamicBgController?.uiState?.collectAsState()?.value
     val isCanvasRendered = isDynamicVideoMode &&
         !isInlineMvActive &&
-        dynamicBgState?.isFirstFrameRendered == true
+        dynamicBgState?.sourceType == Akari.NCM.player.player.video.DynamicBgSourceType.DYNAMIC_COVER &&
+        dynamicBgState.isFirstFrameRendered
     val videoOverlayAlpha by animateFloatAsState(
         targetValue = if (isCanvasRendered) 1f else 0f,
         animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
@@ -496,7 +497,8 @@ fun PlayerBackgroundLayer(
                     val w = tv.width.takeIf { it > 0 } ?: textureViewWidth
                     val h = tv.height.takeIf { it > 0 } ?: textureViewHeight
                     if (vw > 0 && vh > 0 && w > 0 && h > 0) {
-                        applyDynamicBgMatrix(tv, vw, vh, w, h, dynamicBgFillMode)
+                        // Canvas 动态封面始终全屏 9:16 铺满（绝不缩成中部横条留空）
+                        applyDynamicBgMatrix(tv, vw, vh, w, h, DynamicBgFillMode.CROP_FILL)
                     }
                 },
                 modifier = Modifier

@@ -1011,7 +1011,8 @@ private fun PlayerMainContentView(
             hasActiveMv = activeMvId > 0L,
             isDynamicVideoModeEnabled = isDynamicVideoModeEnabled,
             isCanvasFirstFrameRendered = isCanvasFirstFrameRendered,
-            isLyricsExpanded = isLyricsMode
+            isLyricsExpanded = isLyricsMode,
+            dynamicBgSourceType = dynamicBgUiState?.sourceType ?: Akari.NCM.player.player.video.DynamicBgSourceType.NONE
         )
         val isInlineMvVisual = visualMode == PlayerVisualMode.INLINE_MV
         val handleEnterInlineMv: () -> Unit = {

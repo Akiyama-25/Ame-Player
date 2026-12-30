@@ -25,10 +25,14 @@ internal fun resolvePlayerVisualMode(
     hasActiveMv: Boolean,
     isDynamicVideoModeEnabled: Boolean,
     isCanvasFirstFrameRendered: Boolean,
-    isLyricsExpanded: Boolean
+    isLyricsExpanded: Boolean,
+    dynamicBgSourceType: DynamicBgSourceType = DynamicBgSourceType.DYNAMIC_COVER
 ): PlayerVisualMode = when {
     isInlineMvRequested && hasActiveMv -> PlayerVisualMode.INLINE_MV
-    !isLyricsExpanded && isDynamicVideoModeEnabled && isCanvasFirstFrameRendered -> PlayerVisualMode.CANVAS
+    !isLyricsExpanded &&
+        isDynamicVideoModeEnabled &&
+        isCanvasFirstFrameRendered &&
+        dynamicBgSourceType == DynamicBgSourceType.DYNAMIC_COVER -> PlayerVisualMode.CANVAS
     else -> PlayerVisualMode.AUDIO_COVER
 }
 

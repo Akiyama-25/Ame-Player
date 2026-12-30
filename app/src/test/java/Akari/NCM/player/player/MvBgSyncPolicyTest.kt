@@ -208,7 +208,20 @@ class MvBgSyncPolicyTest {
                 hasActiveMv = true,
                 isDynamicVideoModeEnabled = true,
                 isCanvasFirstFrameRendered = true,
-                isLyricsExpanded = false
+                isLyricsExpanded = false,
+                dynamicBgSourceType = DynamicBgSourceType.DYNAMIC_COVER
+            )
+        )
+        // 16:9 Official MV must NEVER impersonate Canvas or hide the 1:1 album cover
+        assertEquals(
+            PlayerVisualMode.AUDIO_COVER,
+            resolvePlayerVisualMode(
+                isInlineMvRequested = false,
+                hasActiveMv = true,
+                isDynamicVideoModeEnabled = true,
+                isCanvasFirstFrameRendered = true,
+                isLyricsExpanded = false,
+                dynamicBgSourceType = DynamicBgSourceType.OFFICIAL_MV
             )
         )
     }

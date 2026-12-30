@@ -6,7 +6,6 @@ import Akari.NCM.player.core.AudioQualityClassifier
 import Akari.NCM.player.core.MvResolution
 import Akari.NCM.player.core.PlayableMedia
 import Akari.NCM.player.core.PlaylistSourceType
-import Akari.NCM.player.data.DynamicBgSourcePriority
 import Akari.NCM.player.data.PlayerBackgroundMode
 import Akari.NCM.player.data.ThemePrefs
 import Akari.NCM.player.data.UserSessionManager
@@ -196,15 +195,7 @@ class PlayerDynamicBgController @Inject constructor(
                 )
                 return
             }
-            if (failedSource == DynamicBgSourceType.DYNAMIC_COVER &&
-                ThemePrefs.dynamicBgSourcePriority == DynamicBgSourcePriority.DYNAMIC_COVER_THEN_MV &&
-                target != null &&
-                shouldRunNow()
-            ) {
-                loadFallbackOfficialMv(target, activePreferredRes)
-            } else {
-                clearActiveVideo()
-            }
+            clearActiveVideo()
         }
     }
 
@@ -405,7 +396,6 @@ class PlayerDynamicBgController @Inject constructor(
     }
 
     private fun updateCanvasAssetAvailability(target: DynamicBgTrackTarget?) {
-        val priority = ThemePrefs.dynamicBgSourcePriority
         if (target == null) {
             assetProbeJob?.cancel()
             assetProbeJob = null
@@ -417,19 +407,8 @@ class PlayerDynamicBgController @Inject constructor(
             return
         }
 
-        val assetKey = "${target.songId}|${target.knownMvId}|${priority.key}"
-        if (priority != DynamicBgSourcePriority.DYNAMIC_COVER_ONLY && target.knownMvId > 0L) {
-            assetProbeJob?.cancel()
-            assetProbeJob = null
-            currentProbedAssetKey = assetKey
-            currentHasCanvasAsset = true
-            assetAvailabilityCache[assetKey] = true
-            if (!_uiState.value.hasCanvasAsset) {
-                _uiState.value = _uiState.value.copy(hasCanvasAsset = true)
-            }
-            return
-        }
-
+        // Spotify 风格 Canvas 严格仅对应曲目动态封面（song/dynamic/cover），绝不以 16:9 官方 MV 冒充 Canvas
+        val assetKey = "canvas|${target.songId}"
         assetAvailabilityCache[assetKey]?.let { cached ->
             assetProbeJob?.cancel()
             assetProbeJob = null
@@ -454,27 +433,8 @@ class PlayerDynamicBgController @Inject constructor(
 
         assetProbeJob = mainScope.launch {
             val available = withContext(Dispatchers.IO) {
-                when (priority) {
-                    DynamicBgSourcePriority.DYNAMIC_COVER_ONLY -> {
-                        runCatching { ncmApi.getSongDynamicCover(target.songId)?.videoUrl?.isNotBlank() == true }
-                            .getOrDefault(false)
-                    }
-                    DynamicBgSourcePriority.MV_ONLY -> {
-                        target.knownMvId > 0L ||
-                            runCatching { ncmApi.resolveMvIdForSong(target.songId) > 0L }.getOrDefault(false)
-                    }
-                    DynamicBgSourcePriority.DYNAMIC_COVER_THEN_MV -> {
-                        val hasCover = runCatching {
-                            ncmApi.getSongDynamicCover(target.songId)?.videoUrl?.isNotBlank() == true
-                        }.getOrDefault(false)
-                        if (hasCover) {
-                            true
-                        } else {
-                            target.knownMvId > 0L ||
-                                runCatching { ncmApi.resolveMvIdForSong(target.songId) > 0L }.getOrDefault(false)
-                        }
-                    }
-                }
+                runCatching { ncmApi.getSongDynamicCover(target.songId)?.videoUrl?.isNotBlank() == true }
+                    .getOrDefault(false)
             }
             assetAvailabilityCache[assetKey] = available
             if (currentProbedAssetKey == assetKey) {
@@ -560,10 +520,9 @@ class PlayerDynamicBgController @Inject constructor(
             return
         }
 
-        val priority = ThemePrefs.dynamicBgSourcePriority
         val preferredRes = sessionManager.getActiveDynamicBgResolution(isWifi)
-        val requestKey = "${target.songId}|${target.knownMvId}|${priority.key}|${preferredRes.value}"
-        if (loadedKey == requestKey && bgPlayer != null && currentSourceType != DynamicBgSourceType.NONE) {
+        val requestKey = "canvas|${target.songId}"
+        if (loadedKey == requestKey && bgPlayer != null && currentSourceType == DynamicBgSourceType.DYNAMIC_COVER) {
             syncActiveTextureView()
             syncPlayState()
             if (syncJob?.isActive != true) {
@@ -579,15 +538,15 @@ class PlayerDynamicBgController @Inject constructor(
                 hasCanvasAsset = currentHasCanvasAsset
             )
             val resolved = withContext(Dispatchers.IO) {
-                resolveDynamicBgSource(target, priority, preferredRes)
+                tryDynamicCover(target.songId)
             }
             if (!shouldRunNow() || isInlineMvRequested) return@launch
+            val assetKey = "canvas|${target.songId}"
             if (resolved == null) {
                 AppLogger.i(
                     "[AME_DYNAMIC_BG]",
-                    "No dynamic bg video available for songId=${target.songId}, priority=${priority.key}"
+                    "No Canvas dynamic cover available for songId=${target.songId}"
                 )
-                val assetKey = "${target.songId}|${target.knownMvId}|${priority.key}"
                 assetAvailabilityCache[assetKey] = false
                 if (currentProbedAssetKey == assetKey) {
                     currentHasCanvasAsset = false
@@ -596,33 +555,10 @@ class PlayerDynamicBgController @Inject constructor(
                 return@launch
             }
 
-            val assetKey = "${target.songId}|${target.knownMvId}|${priority.key}"
             assetAvailabilityCache[assetKey] = true
             if (currentProbedAssetKey == assetKey) {
                 currentHasCanvasAsset = true
             }
-            startResolvedSource(
-                target = target,
-                preferredRes = preferredRes,
-                requestKey = requestKey,
-                resolved = resolved,
-                forInlineMv = false
-            )
-        }
-    }
-
-    private fun loadFallbackOfficialMv(target: DynamicBgTrackTarget, preferredRes: MvResolution) {
-        loadJob?.cancel()
-        loadJob = mainScope.launch {
-            val resolved = withContext(Dispatchers.IO) {
-                tryOfficialMv(target, preferredRes)
-            }
-            if (!shouldRunNow() || isInlineMvRequested) return@launch
-            if (resolved == null) {
-                clearActiveVideo()
-                return@launch
-            }
-            val requestKey = "${target.songId}|${target.knownMvId}|${ThemePrefs.dynamicBgSourcePriority.key}|${preferredRes.value}"
             startResolvedSource(
                 target = target,
                 preferredRes = preferredRes,
@@ -735,19 +671,6 @@ class PlayerDynamicBgController @Inject constructor(
             mvId = mvId,
             resolution = stream.resolution
         )
-    }
-
-    private suspend fun resolveDynamicBgSource(
-        target: DynamicBgTrackTarget,
-        priority: DynamicBgSourcePriority,
-        preferredRes: MvResolution
-    ): ResolvedBgSource? {
-        return when (priority) {
-            DynamicBgSourcePriority.DYNAMIC_COVER_THEN_MV ->
-                tryDynamicCover(target.songId) ?: tryOfficialMv(target, preferredRes)
-            DynamicBgSourcePriority.DYNAMIC_COVER_ONLY -> tryDynamicCover(target.songId)
-            DynamicBgSourcePriority.MV_ONLY -> tryOfficialMv(target, preferredRes)
-        }
     }
 
     private fun shouldRunNow(): Boolean {
