@@ -66,6 +66,8 @@ sealed class BgSyncAction {
  */
 object MvBgSyncPolicy {
     const val MAX_SYNCABLE_DURATION_DIFF_MS = 20_000L
+    const val INITIAL_SYNC_SEEK_THRESHOLD_MS = 250L
+    const val MAX_INITIAL_SYNC_ATTEMPTS = 2
     const val HARD_SEEK_THRESHOLD_MS = 2_000L
     const val SPEED_ADJUST_THRESHOLD_MS = 300L
     const val NORMAL_SPEED_RESTORE_THRESHOLD_MS = 100L
@@ -88,7 +90,8 @@ object MvBgSyncPolicy {
         videoPositionMs: Long,
         songDurationMs: Long,
         videoDurationMs: Long,
-        currentVideoSpeed: Float = 1.0f
+        currentVideoSpeed: Float = 1.0f,
+        hardSeekThresholdMs: Long = HARD_SEEK_THRESHOLD_MS
     ): BgSyncAction {
         if (!isSyncEligible(sourceType, videoDurationMs, songDurationMs)) {
             return if (abs(currentVideoSpeed - 1.0f) > 0.001f) {
@@ -103,7 +106,7 @@ object MvBgSyncPolicy {
         val absDiff = abs(diff)
 
         return when {
-            absDiff > HARD_SEEK_THRESHOLD_MS -> BgSyncAction.SeekTo(targetPos)
+            absDiff > hardSeekThresholdMs -> BgSyncAction.SeekTo(targetPos)
             absDiff > SPEED_ADJUST_THRESHOLD_MS -> {
                 val desiredSpeed = if (diff > 0L) CATCH_UP_SPEED else SLOW_DOWN_SPEED
                 if (abs(currentVideoSpeed - desiredSpeed) > 0.001f) {

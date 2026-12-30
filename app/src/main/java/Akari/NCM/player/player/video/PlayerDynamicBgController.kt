@@ -121,6 +121,7 @@ class PlayerDynamicBgController @Inject constructor(
     private var lastFallbackSongId: String? = null
     private var currentSourceType: DynamicBgSourceType = DynamicBgSourceType.NONE
     private var currentVideoDurationMs: Long = 0L
+    private var pendingInitialInlineMvSyncAttempts: Int = 0
 
     private val _uiState = MutableStateFlow(DynamicBgUiState())
     val uiState: StateFlow<DynamicBgUiState> = _uiState.asStateFlow()
@@ -132,6 +133,7 @@ class PlayerDynamicBgController @Inject constructor(
                 "First frame rendered: songId=${_uiState.value.activeSongId}, source=$currentSourceType, inlineMv=$isInlineMvRequested"
             )
             if (isInlineMvRequested) {
+                performInitialInlineMvSync(reason = "firstFrame")
                 _uiState.value = _uiState.value.copy(
                     isFirstFrameRendered = false,
                     isInlineMvActive = true,
@@ -161,6 +163,9 @@ class PlayerDynamicBgController @Inject constructor(
             val dur = bgPlayer?.duration?.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
             if (dur > 0L) {
                 currentVideoDurationMs = dur
+            }
+            if (playbackState == Player.STATE_READY && isInlineMvRequested) {
+                performInitialInlineMvSync(reason = "stateReady")
             }
         }
 
@@ -256,16 +261,19 @@ class PlayerDynamicBgController @Inject constructor(
         ) {
             loadedKey = inlineRequestKey
             syncActiveTextureView()
-            if (initialPositionMs > 0L) {
-                val safeTarget = if (currentVideoDurationMs > 0L) {
-                    initialPositionMs.coerceIn(0L, currentVideoDurationMs)
-                } else {
-                    initialPositionMs
-                }
-                if (kotlin.math.abs(existingPlayer.currentPosition - safeTarget) > MvBgSyncPolicy.HARD_SEEK_THRESHOLD_MS) {
-                    existingPlayer.seekTo(safeTarget)
+            val liveTargetPos = playerEngine.currentPositionMs.value.coerceAtLeast(0L)
+            val safeTarget = if (currentVideoDurationMs > 0L) {
+                liveTargetPos.coerceIn(0L, currentVideoDurationMs)
+            } else {
+                liveTargetPos
+            }
+            if (kotlin.math.abs(existingPlayer.currentPosition - safeTarget) > MvBgSyncPolicy.INITIAL_SYNC_SEEK_THRESHOLD_MS) {
+                existingPlayer.seekTo(safeTarget)
+                if (existingPlayer.playbackParameters.speed != 1.0f) {
+                    existingPlayer.setPlaybackParameters(PlaybackParameters(1.0f))
                 }
             }
+            pendingInitialInlineMvSyncAttempts = MvBgSyncPolicy.MAX_INITIAL_SYNC_ATTEMPTS
             _uiState.value = _uiState.value.copy(
                 activeSongId = songId ?: _uiState.value.activeSongId,
                 sourceType = DynamicBgSourceType.OFFICIAL_MV,
@@ -310,6 +318,7 @@ class PlayerDynamicBgController @Inject constructor(
         isInlineMvRequested = false
         inlineMvId = 0L
         inlineMvSongId = null
+        pendingInitialInlineMvSyncAttempts = 0
         loadJob?.cancel()
         loadJob = null
 
@@ -610,15 +619,18 @@ class PlayerDynamicBgController @Inject constructor(
             .build()
         player.repeatMode = Player.REPEAT_MODE_ONE
         player.setPlaybackParameters(PlaybackParameters(1.0f))
-        player.setMediaItem(mediaItem)
-        if (forInlineMv && initialPositionMs > 0L) {
-            val seekTarget = if (resolved.durationMs > 0L) {
-                initialPositionMs.coerceIn(0L, resolved.durationMs)
-            } else {
-                initialPositionMs
-            }
-            player.seekTo(seekTarget)
+        val liveStartPos = if (forInlineMv) {
+            val livePos = playerEngine.currentPositionMs.value.coerceAtLeast(0L)
+            if (resolved.durationMs > 0L) livePos.coerceIn(0L, resolved.durationMs) else livePos
+        } else {
+            0L
         }
+        pendingInitialInlineMvSyncAttempts = if (forInlineMv) {
+            MvBgSyncPolicy.MAX_INITIAL_SYNC_ATTEMPTS
+        } else {
+            0
+        }
+        player.setMediaItem(mediaItem, liveStartPos)
         player.prepare()
         syncPlayState()
         startSyncLoop()
@@ -740,6 +752,45 @@ class PlayerDynamicBgController @Inject constructor(
         player.playWhenReady = shouldPlay
     }
 
+    private fun performInitialInlineMvSync(reason: String) {
+        if (!isInlineMvRequested || !shouldRunNow() || pendingInitialInlineMvSyncAttempts <= 0) return
+        val player = bgPlayer ?: return
+        val videoDurationMs = currentVideoDurationMs.takeIf { it > 0L }
+            ?: player.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+            ?: return
+        val songPositionMs = playerEngine.currentPositionMs.value.coerceAtLeast(0L)
+        val videoPositionMs = player.currentPosition.coerceAtLeast(0L)
+        val action = MvBgSyncPolicy.computeBgSyncAction(
+            sourceType = currentSourceType,
+            songPositionMs = songPositionMs,
+            videoPositionMs = videoPositionMs,
+            songDurationMs = playerEngine.durationMs.value,
+            videoDurationMs = videoDurationMs,
+            currentVideoSpeed = player.playbackParameters.speed,
+            hardSeekThresholdMs = MvBgSyncPolicy.INITIAL_SYNC_SEEK_THRESHOLD_MS
+        )
+        when (action) {
+            is BgSyncAction.SeekTo -> {
+                pendingInitialInlineMvSyncAttempts--
+                AppLogger.i(
+                    "[AME_DYNAMIC_BG]",
+                    "Initial inline MV snap sync ($reason): songPos=${songPositionMs}ms, videoPos=${videoPositionMs}ms -> seekTo=${action.positionMs}ms (remaining=$pendingInitialInlineMvSyncAttempts)"
+                )
+                player.seekTo(action.positionMs)
+                if (player.playbackParameters.speed != 1.0f) {
+                    player.setPlaybackParameters(PlaybackParameters(1.0f))
+                }
+            }
+            BgSyncAction.RestoreNormalSpeed -> {
+                pendingInitialInlineMvSyncAttempts = 0
+                player.setPlaybackParameters(PlaybackParameters(1.0f))
+            }
+            is BgSyncAction.AdjustSpeed, BgSyncAction.NoOp -> {
+                pendingInitialInlineMvSyncAttempts = 0
+            }
+        }
+    }
+
     private fun startSyncLoop() {
         syncJob?.cancel()
         syncJob = mainScope.launch {
@@ -777,7 +828,7 @@ class PlayerDynamicBgController @Inject constructor(
                         }
                     }
                 }
-                delay(500L)
+                delay(if (isInlineMvRequested) INLINE_MV_SYNC_INTERVAL_MS else AMBIENT_SYNC_INTERVAL_MS)
             }
         }
     }
@@ -801,6 +852,7 @@ class PlayerDynamicBgController @Inject constructor(
     private fun clearActiveVideo(preserveInlineRequest: Boolean = false) {
         syncJob?.cancel()
         syncJob = null
+        pendingInitialInlineMvSyncAttempts = 0
         loadedKey = null
         loadedMvId = 0L
         loadedMvResolution = 0
@@ -843,5 +895,7 @@ class PlayerDynamicBgController @Inject constructor(
 
     companion object {
         private const val DECODER_RELEASE_DELAY_MS = 3_000L
+        private const val INLINE_MV_SYNC_INTERVAL_MS = 250L
+        private const val AMBIENT_SYNC_INTERVAL_MS = 500L
     }
 }

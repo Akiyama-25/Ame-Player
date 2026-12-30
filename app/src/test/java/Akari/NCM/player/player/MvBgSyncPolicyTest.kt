@@ -269,4 +269,66 @@ class MvBgSyncPolicyTest {
             )
         )
     }
+
+    @Test
+    fun officialMv_initialToggleOnSync_snapsImmediatelyAbove250msDrift() {
+        // Repro: user toggles MV ON near 0:00; after stream fetch + buffering, audio is at 1,200ms while video is at 0ms
+        val snapBehind = MvBgSyncPolicy.computeBgSyncAction(
+            sourceType = DynamicBgSourceType.OFFICIAL_MV,
+            songPositionMs = 1_200L,
+            videoPositionMs = 0L,
+            songDurationMs = 199_000L,
+            videoDurationMs = 200_000L,
+            currentVideoSpeed = 1.0f,
+            hardSeekThresholdMs = MvBgSyncPolicy.INITIAL_SYNC_SEEK_THRESHOLD_MS
+        )
+        assertEquals(BgSyncAction.SeekTo(1_200L), snapBehind)
+
+        // Default continuous-playback threshold (2000ms) keeps using gentle speed adjustment for 1,200ms drift
+        val steadyCatchUp = MvBgSyncPolicy.computeBgSyncAction(
+            sourceType = DynamicBgSourceType.OFFICIAL_MV,
+            songPositionMs = 1_200L,
+            videoPositionMs = 0L,
+            songDurationMs = 199_000L,
+            videoDurationMs = 200_000L,
+            currentVideoSpeed = 1.0f
+        )
+        assertEquals(BgSyncAction.AdjustSpeed(MvBgSyncPolicy.CATCH_UP_SPEED), steadyCatchUp)
+
+        // Video ahead by 500ms on toggle-on snaps back to live audio position
+        val snapAhead = MvBgSyncPolicy.computeBgSyncAction(
+            sourceType = DynamicBgSourceType.OFFICIAL_MV,
+            songPositionMs = 18_000L,
+            videoPositionMs = 18_500L,
+            songDurationMs = 199_000L,
+            videoDurationMs = 200_000L,
+            currentVideoSpeed = 1.0f,
+            hardSeekThresholdMs = MvBgSyncPolicy.INITIAL_SYNC_SEEK_THRESHOLD_MS
+        )
+        assertEquals(BgSyncAction.SeekTo(18_000L), snapAhead)
+
+        // Within 250ms initial tolerance -> NoOp (and restores speed if non-1.0f)
+        val aligned = MvBgSyncPolicy.computeBgSyncAction(
+            sourceType = DynamicBgSourceType.OFFICIAL_MV,
+            songPositionMs = 18_200L,
+            videoPositionMs = 18_000L,
+            songDurationMs = 199_000L,
+            videoDurationMs = 200_000L,
+            currentVideoSpeed = 1.0f,
+            hardSeekThresholdMs = MvBgSyncPolicy.INITIAL_SYNC_SEEK_THRESHOLD_MS
+        )
+        assertEquals(BgSyncAction.NoOp, aligned)
+
+        // Story MV (>20s duration diff) must still skip hard seek even on initial toggle-on
+        val longStoryMv = MvBgSyncPolicy.computeBgSyncAction(
+            sourceType = DynamicBgSourceType.OFFICIAL_MV,
+            songPositionMs = 18_000L,
+            videoPositionMs = 0L,
+            songDurationMs = 200_000L,
+            videoDurationMs = 260_000L,
+            currentVideoSpeed = 1.0f,
+            hardSeekThresholdMs = MvBgSyncPolicy.INITIAL_SYNC_SEEK_THRESHOLD_MS
+        )
+        assertEquals(BgSyncAction.NoOp, longStoryMv)
+    }
 }
