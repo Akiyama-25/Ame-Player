@@ -179,27 +179,58 @@ fun ParametricEqContent(
                 EqMode.HEADPHONE_MATCH to "耳机模拟 A→B"
             )
         }
-        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            modeEntries.forEachIndexed { index, (mode, label) ->
-                val tag = when (mode) {
-                    EqMode.MANUAL -> "eq_mode_manual"
-                    EqMode.HEADPHONE_CORRECTION -> "eq_mode_correction"
-                    EqMode.HEADPHONE_MATCH -> "eq_mode_match"
-                }
-                SegmentedButton(
-                    selected = eqState.mode == mode,
-                    onClick = { callbacks.onSetMode(mode) },
-                    shape = SegmentedButtonDefaults.itemShape(index = index, count = modeEntries.size),
-                    modifier = Modifier.testTag(tag),
-                    icon = {}
-                ) {
-                    Text(
-                        text = label,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (eqState.mode == mode) FontWeight.SemiBold else FontWeight.Normal
-                    )
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(100.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                modeEntries.forEach { (mode, label) ->
+                    val tag = when (mode) {
+                        EqMode.MANUAL -> "eq_mode_manual"
+                        EqMode.HEADPHONE_CORRECTION -> "eq_mode_correction"
+                        EqMode.HEADPHONE_MATCH -> "eq_mode_match"
+                    }
+                    val selected = eqState.mode == mode
+                    Surface(
+                        selected = selected,
+                        onClick = { callbacks.onSetMode(mode) },
+                        shape = RoundedCornerShape(100.dp),
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            Color.Transparent
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag(tag)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -623,15 +654,33 @@ private fun ManualPeqSection(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     eqState.userPresets.forEach { preset ->
-                        InputChip(
-                            selected = false,
-                            onClick = { callbacks.onApplyUserPreset(preset) },
-                            label = { Text(preset.name, maxLines = 1) },
-                            modifier = Modifier.testTag("eq_user_preset_${preset.id}"),
-                            trailingIcon = {
+                        Surface(
+                            shape = RoundedCornerShape(100.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(20.dp)
+                                        .clickable { callbacks.onApplyUserPreset(preset) }
+                                        .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
+                                        .testTag("eq_user_preset_${preset.id}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = preset.name,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .padding(end = 6.dp)
+                                        .size(28.dp)
+                                        .clip(CircleShape)
                                         .clickable { callbacks.onDeleteUserPreset(preset.id) }
                                         .testTag("eq_delete_preset_${preset.id}"),
                                     contentAlignment = Alignment.Center
@@ -639,11 +688,12 @@ private fun ManualPeqSection(
                                     Icon(
                                         imageVector = Icons.Rounded.Close,
                                         contentDescription = "删除预设 ${preset.name}",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
                             }
-                        )
+                        }
                     }
                 }
             }
