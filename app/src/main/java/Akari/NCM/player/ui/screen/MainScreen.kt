@@ -4018,15 +4018,6 @@ fun SongItem(
         },
         trailingContent = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (media.isLocal && (media as? PlayableMedia.LocalNcm)?.isNcm == true) {
-                    SuggestionChip(
-                        onClick = {},
-                        label = { Text("NCM", style = MaterialTheme.typography.labelSmall) },
-                        modifier = Modifier.height(24.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                }
-
                 androidx.compose.animation.AnimatedVisibility(
                     visible = isMultiSelectMode && canDragReorder,
                     enter = fadeIn(tween(240)) + expandHorizontally(tween(260, easing = FastOutSlowInEasing)),

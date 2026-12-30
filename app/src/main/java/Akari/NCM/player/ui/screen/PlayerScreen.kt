@@ -4025,17 +4025,6 @@ private fun QuickFunctionsCards(
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text("Canvas 动态背景", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = cardText)
-                Text(
-                    text = if (isCanvasBgEnabled) {
-                        "已开启 · 全屏 9:16 静音动态循环，隐藏静态封面"
-                    } else {
-                        "开启后播放页展示全屏动态背景（零音频干扰）"
-                    },
-                    fontSize = 12.sp,
-                    color = cardSubText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
             }
             Switch(
                 checked = isCanvasBgEnabled,

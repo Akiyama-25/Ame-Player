@@ -12,12 +12,14 @@ import Akari.NCM.player.core.PlaylistSourceType
 import Akari.NCM.player.core.RepeatMode
 import Akari.NCM.player.core.UsbDeviceDetails
 import Akari.NCM.player.core.loudness.LoudnessNormalizationState
+import Akari.NCM.player.data.PlayerBackgroundMode
 import Akari.NCM.player.data.ThemePrefs
 import Akari.NCM.player.data.UsbAudioManager
 import Akari.NCM.player.data.UserSessionManager
 import Akari.NCM.player.player.AmePlayerEngine
 import Akari.NCM.player.ui.screen.MainScreen
 import Akari.NCM.player.ui.screen.PlayerScreen
+import Akari.NCM.player.ui.screen.SongItem
 import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
@@ -406,5 +408,86 @@ class QueueQuickFunctionsAndUsbStateUiTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("quick_playlist_name_input").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("quick_functions_sheet", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun testSongItem_localNcmTrack_hidesVisibleNcmBadgeWhilePreservingNcmFlag() {
+        val ncmTrack = PlayableMedia.LocalNcm(
+            id = "202",
+            title = "Kizuna Music",
+            artist = "Poppin'Party",
+            album = "Kizuna Music",
+            uri = "file:///storage/emulated/0/Music/kizuna.ncm",
+            format = AudioFormat.FLAC,
+            isNcm = true,
+            durationMs = 240_000L
+        )
+        assertTrue(ncmTrack.isNcm)
+
+        composeTestRule.setContent {
+            SongItem(
+                media = ncmTrack,
+                isCurrentTrack = false,
+                isPlaying = false,
+                isLocalMatch = true,
+                onClick = {},
+                onActionClick = {}
+            )
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithText("Kizuna Music").assertIsDisplayed()
+        assertEquals(
+            "Visible NCM badge must not be rendered in SongItem",
+            0,
+            composeTestRule.onAllNodesWithText("NCM", useUnmergedTree = true).fetchSemanticsNodes().size
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h1200dp")
+    fun testPlayerScreen_canvasQuickToggle_omitsDescriptionSubtitleInBothStates() {
+        val fakePlayer = FakePlayerStateController(sampleTrack)
+
+        composeTestRule.setContent {
+            PlayerScreen(
+                playerState = fakePlayer,
+                playerController = fakePlayer,
+                ncmApi = ncmApi,
+                onBackClick = {},
+                onAddToPlaylistClick = {},
+                onToggleQueueClick = {}
+            )
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("btn_quick_functions").performClick()
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("quick_toggle_canvas_bg").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Canvas 动态背景").assertIsDisplayed()
+        assertEquals(
+            0,
+            composeTestRule.onAllNodesWithText("零音频干扰", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size
+        )
+        assertEquals(
+            0,
+            composeTestRule.onAllNodesWithText("全屏 9:16", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size
+        )
+
+        composeTestRule.onNodeWithTag("quick_toggle_canvas_bg").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(PlayerBackgroundMode.DYNAMIC_VIDEO, ThemePrefs.playerBackgroundMode)
+
+        composeTestRule.onNodeWithText("Canvas 动态背景").assertIsDisplayed()
+        assertEquals(
+            0,
+            composeTestRule.onAllNodesWithText("全屏 9:16", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size
+        )
+        assertEquals(
+            0,
+            composeTestRule.onAllNodesWithText("零音频干扰", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size
+        )
     }
 }
