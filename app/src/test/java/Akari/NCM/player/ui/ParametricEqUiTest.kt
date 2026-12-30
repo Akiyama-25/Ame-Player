@@ -317,11 +317,11 @@ class ParametricEqUiTest {
 
         val filtered = filterOpraCatalog(
             catalog = largeCatalog,
-            searchQuery = "vendor12 model 212",
+            searchQuery = "vendor12 model 11212",
             formFactorFilter = HeadphoneFormFactor.OVER_EAR
         )
         assertEquals(1, filtered.size)
-        assertEquals("opra_preset_212", filtered.first().id)
+        assertEquals("opra_preset_11212", filtered.first().id)
     }
 
     @Test
