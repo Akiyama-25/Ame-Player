@@ -8,6 +8,7 @@ import Akari.NCM.player.player.video.MvBgSyncPolicy
 import Akari.NCM.player.player.video.PlayerVisualMode
 import Akari.NCM.player.player.video.resolveDynamicBgTrackTarget
 import Akari.NCM.player.player.video.resolvePlayerVisualMode
+import Akari.NCM.player.player.video.shouldShowTopCanvasToggle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -208,6 +209,50 @@ class MvBgSyncPolicyTest {
                 isDynamicVideoModeEnabled = true,
                 isCanvasFirstFrameRendered = true,
                 isLyricsExpanded = false
+            )
+        )
+    }
+
+    @Test
+    fun shouldShowTopCanvasToggle_onlyVisibleWhenAssetExistsAndNotInLyricsOrInlineMv() {
+        assertTrue(
+            shouldShowTopCanvasToggle(
+                isLyricsMode = false,
+                isLyricCopyMode = false,
+                isInlineMvVisual = false,
+                hasCanvasAsset = true
+            )
+        )
+        assertFalse(
+            shouldShowTopCanvasToggle(
+                isLyricsMode = false,
+                isLyricCopyMode = false,
+                isInlineMvVisual = false,
+                hasCanvasAsset = false
+            )
+        )
+        assertFalse(
+            shouldShowTopCanvasToggle(
+                isLyricsMode = true,
+                isLyricCopyMode = false,
+                isInlineMvVisual = false,
+                hasCanvasAsset = true
+            )
+        )
+        assertFalse(
+            shouldShowTopCanvasToggle(
+                isLyricsMode = false,
+                isLyricCopyMode = true,
+                isInlineMvVisual = false,
+                hasCanvasAsset = true
+            )
+        )
+        assertFalse(
+            shouldShowTopCanvasToggle(
+                isLyricsMode = false,
+                isLyricCopyMode = false,
+                isInlineMvVisual = true,
+                hasCanvasAsset = true
             )
         )
     }

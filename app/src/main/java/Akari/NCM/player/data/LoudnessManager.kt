@@ -70,6 +70,7 @@ class LoudnessManager @Inject constructor(
         private const val MIN_VALID_ONLINE_GAIN_DB = 0.001f
         const val PREFETCH_INTER_TRACK_DELAY_MS = 120L
         const val PLATFORM_NETEASE = "netease"
+        const val PLATFORM_NETEASE_MV = "netease_mv"
         const val PLATFORM_LOCAL = "local"
     }
 
@@ -199,6 +200,27 @@ class LoudnessManager @Inject constructor(
             }
         }
         return null
+    }
+
+    /**
+     * 按平台与媒体键查询 P0 响度缓存（用于 MV 等非 PlayableMedia 资源复用 SQLite / 内存缓存）。
+     */
+    fun getCachedLoudnessByKey(
+        sourcePlatform: String,
+        mediaId: String,
+        qualityLevel: String = "",
+        fileSignature: String = ""
+    ): LoudnessData? {
+        val compositeKey = LoudnessCacheDatabase.buildCacheKey(sourcePlatform, mediaId, qualityLevel, fileSignature)
+        memoryCache[compositeKey]?.takeIf { it.source.isKnownValid }?.let { return it }
+        cacheDb.get(sourcePlatform, mediaId, qualityLevel, fileSignature)?.loudnessData
+            ?.takeIf { it.source.isKnownValid }
+            ?.let { rec ->
+                putMemoryIfHigherOrEqual(compositeKey, rec)
+                putMemoryIfHigherOrEqual(mediaId, rec)
+                return rec
+            }
+        return memoryCache[mediaId]?.takeIf { it.source.isKnownValid }
     }
 
     /**

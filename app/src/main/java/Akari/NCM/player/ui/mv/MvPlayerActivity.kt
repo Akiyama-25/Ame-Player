@@ -538,8 +538,25 @@ private fun MvPlayerScreen(
                         .fillMaxSize()
                 )
 
-                if (state.isLoading || state.isBuffering) {
-                    CircularProgressIndicator(color = Color.White, modifier = Modifier.size(36.dp))
+                if (state.isLoading || state.isBuffering || state.isCalculatingLoudness) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(color = Color.White, modifier = Modifier.size(36.dp))
+                        if (state.isCalculatingLoudness) {
+                            Text(
+                                text = "正在计算 MV 响度...",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xB3000000))
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    .testTag("mv_loudness_calculating_hint")
+                            )
+                        }
+                    }
                 }
 
                 if (state.errorMessage != null && !state.isLoading) {
@@ -630,6 +647,21 @@ private fun MvPlayerScreen(
                                     text = metaParts.joinToString(" · "),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (state.loudnessState.isEnabled) {
+                                val targetStr = String.format(java.util.Locale.US, "%.1f", state.loudnessState.targetLufs)
+                                val summaryText = if (state.isCalculatingLoudness) {
+                                    "音量均衡 · 目标 $targetStr LUFS · 计算中..."
+                                } else {
+                                    "音量均衡 · 目标 $targetStr LUFS · ${state.loudnessState.statusSummary}"
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = summaryText,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.testTag("mv_loudness_status")
                                 )
                             }
                             val desc = state.detail?.description.orEmpty().trim()

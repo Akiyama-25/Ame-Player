@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -50,7 +51,8 @@ data class DynamicBgUiState(
     val isInlineMvFirstFrameRendered: Boolean = false,
     val inlineMvId: Long = 0L,
     val inlineMvResolution: Int = 0,
-    val inlineMvError: String? = null
+    val inlineMvError: String? = null,
+    val hasCanvasAsset: Boolean = false
 )
 
 internal data class DynamicBgTrackTarget(
@@ -98,8 +100,13 @@ class PlayerDynamicBgController @Inject constructor(
     private var attachedTextureView: TextureView? = null
     private var inlineMvTextureView: TextureView? = null
     private var loadJob: Job? = null
+    private var assetProbeJob: Job? = null
     private var syncJob: Job? = null
     private var releaseJob: Job? = null
+
+    private val assetAvailabilityCache = ConcurrentHashMap<String, Boolean>()
+    private var currentProbedAssetKey: String? = null
+    private var currentHasCanvasAsset: Boolean = false
 
     private var isPlayerScreenVisible = false
     private var isSuppressedByMv = false
@@ -355,7 +362,8 @@ class PlayerDynamicBgController @Inject constructor(
             isInlineMvFirstFrameRendered = false,
             inlineMvId = mvId,
             inlineMvResolution = 0,
-            inlineMvError = null
+            inlineMvError = null,
+            hasCanvasAsset = currentHasCanvasAsset
         )
         syncActiveTextureView()
 
@@ -396,14 +404,92 @@ class PlayerDynamicBgController @Inject constructor(
         evaluateLifecycle()
     }
 
+    private fun updateCanvasAssetAvailability(target: DynamicBgTrackTarget?) {
+        val priority = ThemePrefs.dynamicBgSourcePriority
+        if (target == null) {
+            assetProbeJob?.cancel()
+            assetProbeJob = null
+            currentProbedAssetKey = null
+            currentHasCanvasAsset = false
+            if (_uiState.value.hasCanvasAsset) {
+                _uiState.value = _uiState.value.copy(hasCanvasAsset = false)
+            }
+            return
+        }
+
+        val assetKey = "${target.songId}|${target.knownMvId}|${priority.key}"
+        if (priority != DynamicBgSourcePriority.DYNAMIC_COVER_ONLY && target.knownMvId > 0L) {
+            assetProbeJob?.cancel()
+            assetProbeJob = null
+            currentProbedAssetKey = assetKey
+            currentHasCanvasAsset = true
+            assetAvailabilityCache[assetKey] = true
+            if (!_uiState.value.hasCanvasAsset) {
+                _uiState.value = _uiState.value.copy(hasCanvasAsset = true)
+            }
+            return
+        }
+
+        assetAvailabilityCache[assetKey]?.let { cached ->
+            assetProbeJob?.cancel()
+            assetProbeJob = null
+            currentProbedAssetKey = assetKey
+            currentHasCanvasAsset = cached
+            if (_uiState.value.hasCanvasAsset != cached) {
+                _uiState.value = _uiState.value.copy(hasCanvasAsset = cached)
+            }
+            return
+        }
+
+        if (currentProbedAssetKey == assetKey && assetProbeJob?.isActive == true) {
+            return
+        }
+
+        assetProbeJob?.cancel()
+        currentProbedAssetKey = assetKey
+        currentHasCanvasAsset = false
+        if (_uiState.value.hasCanvasAsset) {
+            _uiState.value = _uiState.value.copy(hasCanvasAsset = false)
+        }
+
+        assetProbeJob = mainScope.launch {
+            val available = withContext(Dispatchers.IO) {
+                when (priority) {
+                    DynamicBgSourcePriority.DYNAMIC_COVER_ONLY -> {
+                        runCatching { ncmApi.getSongDynamicCover(target.songId)?.videoUrl?.isNotBlank() == true }
+                            .getOrDefault(false)
+                    }
+                    DynamicBgSourcePriority.MV_ONLY -> {
+                        target.knownMvId > 0L ||
+                            runCatching { ncmApi.resolveMvIdForSong(target.songId) > 0L }.getOrDefault(false)
+                    }
+                    DynamicBgSourcePriority.DYNAMIC_COVER_THEN_MV -> {
+                        val hasCover = runCatching {
+                            ncmApi.getSongDynamicCover(target.songId)?.videoUrl?.isNotBlank() == true
+                        }.getOrDefault(false)
+                        if (hasCover) {
+                            true
+                        } else {
+                            target.knownMvId > 0L ||
+                                runCatching { ncmApi.resolveMvIdForSong(target.songId) > 0L }.getOrDefault(false)
+                        }
+                    }
+                }
+            }
+            assetAvailabilityCache[assetKey] = available
+            if (currentProbedAssetKey == assetKey) {
+                currentHasCanvasAsset = available
+                if (_uiState.value.hasCanvasAsset != available) {
+                    _uiState.value = _uiState.value.copy(hasCanvasAsset = available)
+                }
+            }
+        }
+    }
+
     fun onTrackOrSettingsChanged(media: PlayableMedia?, resolvedSongId: String? = null) {
         if (media != null && !resolvedSongId.isNullOrBlank()) {
             lastFallbackMediaId = media.id
             lastFallbackSongId = resolvedSongId
-        }
-        if (!shouldRunNow()) {
-            pauseAndScheduleDecoderRelease()
-            return
         }
         val effectiveFallbackSongId = resolvedSongId
             ?: if (media != null && media.id == lastFallbackMediaId) lastFallbackSongId else null
@@ -412,6 +498,15 @@ class PlayerDynamicBgController @Inject constructor(
             playlistSourceType = playerEngine.playlistSourceType.value,
             fallbackSongId = effectiveFallbackSongId
         )
+
+        if (isPlayerScreenVisible) {
+            updateCanvasAssetAvailability(target)
+        }
+
+        if (!shouldRunNow()) {
+            pauseAndScheduleDecoderRelease()
+            return
+        }
 
         if (isInlineMvRequested) {
             if (target == null) {
@@ -479,7 +574,10 @@ class PlayerDynamicBgController @Inject constructor(
 
         loadJob?.cancel()
         loadJob = mainScope.launch {
-            _uiState.value = DynamicBgUiState(activeSongId = target.songId)
+            _uiState.value = DynamicBgUiState(
+                activeSongId = target.songId,
+                hasCanvasAsset = currentHasCanvasAsset
+            )
             val resolved = withContext(Dispatchers.IO) {
                 resolveDynamicBgSource(target, priority, preferredRes)
             }
@@ -489,10 +587,20 @@ class PlayerDynamicBgController @Inject constructor(
                     "[AME_DYNAMIC_BG]",
                     "No dynamic bg video available for songId=${target.songId}, priority=${priority.key}"
                 )
+                val assetKey = "${target.songId}|${target.knownMvId}|${priority.key}"
+                assetAvailabilityCache[assetKey] = false
+                if (currentProbedAssetKey == assetKey) {
+                    currentHasCanvasAsset = false
+                }
                 clearActiveVideo()
                 return@launch
             }
 
+            val assetKey = "${target.songId}|${target.knownMvId}|${priority.key}"
+            assetAvailabilityCache[assetKey] = true
+            if (currentProbedAssetKey == assetKey) {
+                currentHasCanvasAsset = true
+            }
             startResolvedSource(
                 target = target,
                 preferredRes = preferredRes,
@@ -554,7 +662,8 @@ class PlayerDynamicBgController @Inject constructor(
             isInlineMvFirstFrameRendered = false,
             inlineMvId = if (forInlineMv) resolved.mvId else 0L,
             inlineMvResolution = if (forInlineMv) resolved.resolution else 0,
-            inlineMvError = null
+            inlineMvError = null,
+            hasCanvasAsset = if (!forInlineMv) true else currentHasCanvasAsset
         )
 
         val player = ensurePlayer()
@@ -657,6 +766,20 @@ class PlayerDynamicBgController @Inject constructor(
                 onTrackOrSettingsChanged(playerEngine.currentMedia.value)
             }
         } else {
+            if (isPlayerScreenVisible) {
+                val media = playerEngine.currentMedia.value
+                val effectiveFallbackSongId = if (media != null && media.id == lastFallbackMediaId) {
+                    lastFallbackSongId
+                } else {
+                    null
+                }
+                val target = resolveDynamicBgTrackTarget(
+                    media = media,
+                    playlistSourceType = playerEngine.playlistSourceType.value,
+                    fallbackSongId = effectiveFallbackSongId
+                )
+                updateCanvasAssetAvailability(target)
+            }
             pauseAndScheduleDecoderRelease()
         }
     }
@@ -773,14 +896,19 @@ class PlayerDynamicBgController @Inject constructor(
             DynamicBgUiState(
                 activeSongId = inlineMvSongId,
                 isInlineMvActive = true,
-                inlineMvId = inlineMvId
+                inlineMvId = inlineMvId,
+                hasCanvasAsset = currentHasCanvasAsset
             )
         } else {
-            DynamicBgUiState()
+            DynamicBgUiState(hasCanvasAsset = currentHasCanvasAsset)
         }
     }
 
     fun release() {
+        assetProbeJob?.cancel()
+        assetProbeJob = null
+        currentProbedAssetKey = null
+        currentHasCanvasAsset = false
         isInlineMvRequested = false
         inlineMvId = 0L
         inlineMvSongId = null

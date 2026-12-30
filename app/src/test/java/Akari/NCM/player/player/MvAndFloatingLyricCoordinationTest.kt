@@ -1,13 +1,18 @@
 package Akari.NCM.player.player
 
+import Akari.NCM.player.core.loudness.LoudnessData
+import Akari.NCM.player.core.loudness.LoudnessSource
 import Akari.NCM.player.player.floating.computeFloatingLyricWindowFlags
 import Akari.NCM.player.player.floating.shouldShowFloatingLyricOverlay
 import Akari.NCM.player.ui.floating.resolveCompactVisibleLayers
 import Akari.NCM.player.ui.mv.MvEngineCoordinator
 import Akari.NCM.player.ui.mv.computeMvGestureSeekTargetMs
+import Akari.NCM.player.ui.mv.computeMvLoudnessState
+import Akari.NCM.player.ui.mv.selectMvLoudnessProbeResolution
 import android.view.WindowManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -180,5 +185,63 @@ class MvAndFloatingLyricCoordinationTest {
                 containerWidthPx = 1000
             )
         )
+    }
+
+    @Test
+    fun mvLoudnessProbeResolution_prefersLightweight480pWhenHigherResolutionSelected() {
+        assertEquals(480, selectMvLoudnessProbeResolution(1080, listOf(1080, 720, 480, 240)))
+        assertEquals(720, selectMvLoudnessProbeResolution(1080, listOf(1080, 720)))
+        assertEquals(240, selectMvLoudnessProbeResolution(1080, listOf(240)))
+        assertEquals(480, selectMvLoudnessProbeResolution(480, listOf(1080, 720, 480, 240)))
+        assertEquals(240, selectMvLoudnessProbeResolution(240, listOf(1080, 720, 480, 240)))
+    }
+
+    @Test
+    fun computeMvLoudnessState_followsMusicTargetLufsAndRespectsFlags() {
+        val measured = LoudnessData(
+            integratedLufs = -9.0f,
+            truePeak = 0.95f,
+            source = LoudnessSource.SPARSE_RANGE_SCAN
+        )
+        val activeState = computeMvLoudnessState(
+            enabled = true,
+            targetLufs = -14.0f,
+            peakLimitEnabled = true,
+            negativeGainOnly = false,
+            loudness = measured,
+            title = "テレパス"
+        )
+        assertTrue(activeState.isEnabled)
+        assertEquals(-14.0f, activeState.targetLufs, 0.01f)
+        assertEquals(-9.0f, activeState.sourceLoudnessLufs ?: 0f, 0.01f)
+        assertEquals(-5.0f, activeState.appliedGainDb, 0.05f)
+        assertEquals(LoudnessSource.SPARSE_RANGE_SCAN, activeState.source)
+
+        val quietTrack = LoudnessData(
+            integratedLufs = -20.0f,
+            truePeak = 0.5f,
+            source = LoudnessSource.SPARSE_RANGE_SCAN
+        )
+        val negativeOnlyState = computeMvLoudnessState(
+            enabled = true,
+            targetLufs = -14.0f,
+            peakLimitEnabled = true,
+            negativeGainOnly = true,
+            loudness = quietTrack,
+            title = "Quiet MV"
+        )
+        assertEquals(0.0f, negativeOnlyState.appliedGainDb, 0.01f)
+
+        val disabledState = computeMvLoudnessState(
+            enabled = false,
+            targetLufs = -16.0f,
+            peakLimitEnabled = true,
+            negativeGainOnly = false,
+            loudness = measured,
+            title = "テレパス"
+        )
+        assertFalse(disabledState.isEnabled)
+        assertNull(disabledState.sourceLoudnessLufs)
+        assertEquals(0.0f, disabledState.appliedGainDb, 0.01f)
     }
 }

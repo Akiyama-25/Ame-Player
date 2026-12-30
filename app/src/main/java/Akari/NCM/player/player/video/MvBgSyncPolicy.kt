@@ -32,6 +32,17 @@ internal fun resolvePlayerVisualMode(
     else -> PlayerVisualMode.AUDIO_COVER
 }
 
+/**
+ * 顶部 Canvas 快捷开关胶囊显隐判定：
+ * 仅在非歌词展开、非歌词复制、非内嵌 MV 且当前曲目确实具备可用 Canvas / 动态背景素材时显示。
+ */
+internal fun shouldShowTopCanvasToggle(
+    isLyricsMode: Boolean,
+    isLyricCopyMode: Boolean,
+    isInlineMvVisual: Boolean,
+    hasCanvasAsset: Boolean
+): Boolean = !isLyricsMode && !isLyricCopyMode && !isInlineMvVisual && hasCanvasAsset
+
 sealed class BgSyncAction {
     data object NoOp : BgSyncAction()
     data class SeekTo(val positionMs: Long) : BgSyncAction()

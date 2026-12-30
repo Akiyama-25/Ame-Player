@@ -39,6 +39,7 @@ import Akari.NCM.player.player.floating.FloatingLyricController
 import Akari.NCM.player.player.video.PlayerDynamicBgController
 import Akari.NCM.player.player.video.PlayerVisualMode
 import Akari.NCM.player.player.video.resolvePlayerVisualMode
+import Akari.NCM.player.player.video.shouldShowTopCanvasToggle
 import Akari.NCM.player.ui.component.PlayerBackgroundLayer
 import Akari.NCM.player.ui.component.applyDynamicBgMatrix
 import Akari.NCM.player.ui.mv.MvPlayerActivity
@@ -1939,24 +1940,24 @@ private fun PlayerMainContentView(
                             }
                         }
 
-                        if (!isLyricsMode && !isLyricCopyMode && (dynamicBgController != null || isInlineMvVisual)) {
+                        val showTopCanvasToggle = shouldShowTopCanvasToggle(
+                            isLyricsMode = isLyricsMode,
+                            isLyricCopyMode = isLyricCopyMode,
+                            isInlineMvVisual = isInlineMvVisual,
+                            hasCanvasAsset = dynamicBgUiState?.hasCanvasAsset == true
+                        )
+                        if (showTopCanvasToggle) {
                             Surface(
-                                onClick = {
-                                    if (isInlineMvVisual) {
-                                        onExitInlineMv()
-                                    } else {
-                                        onToggleCanvasBg()
-                                    }
-                                },
+                                onClick = onToggleCanvasBg,
                                 shape = CircleShape,
-                                color = if (isInlineMvVisual || isDynamicVideoModeEnabled) {
+                                color = if (isDynamicVideoModeEnabled) {
                                     Color(0xAA16161C)
                                 } else {
                                     palette.secondaryButtonContainer.copy(alpha = 0.62f)
                                 },
                                 border = BorderStroke(
                                     width = 1.dp,
-                                    color = if (isInlineMvVisual || isDynamicVideoModeEnabled) {
+                                    color = if (isDynamicVideoModeEnabled) {
                                         palette.primaryButtonContainer.copy(alpha = 0.55f)
                                     } else {
                                         Color.White.copy(alpha = 0.14f)
@@ -1974,7 +1975,7 @@ private fun PlayerMainContentView(
                                             .size(7.dp)
                                             .clip(CircleShape)
                                             .background(
-                                                if (isInlineMvVisual || isDynamicVideoModeEnabled) {
+                                                if (isDynamicVideoModeEnabled) {
                                                     palette.primaryButtonContainer
                                                 } else {
                                                     palette.secondaryTextColor.copy(alpha = 0.55f)
@@ -1982,14 +1983,10 @@ private fun PlayerMainContentView(
                                             )
                                     )
                                     Text(
-                                        text = when {
-                                            isInlineMvVisual -> "官方 MV · 16:9"
-                                            isDynamicVideoModeEnabled -> "Canvas · 开"
-                                            else -> "Canvas · 关"
-                                        },
+                                        text = if (isDynamicVideoModeEnabled) "Canvas · 开" else "Canvas · 关",
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (isInlineMvVisual || isDynamicVideoModeEnabled) {
+                                        color = if (isDynamicVideoModeEnabled) {
                                             Color.White
                                         } else {
                                             palette.onSecondaryButton
@@ -2075,40 +2072,24 @@ private fun PlayerMainContentView(
                                             largeCoverSizePx = coords.size.width.toFloat()
                                         }
                                 ) {
-                                    // Canvas 9:16 沉浸态下隐藏 1:1 封面，在此保留 Spotify 风格「切换视频」与「查看原图」轻量化操作胶囊
+                                    // Canvas 9:16 沉浸态下隐藏 1:1 封面，在此保留「查看原图」入口以便预览高清专辑图
                                     androidx.compose.animation.AnimatedVisibility(
-                                        visible = visualMode == PlayerVisualMode.CANVAS && !isLyricsMode && p < 0.05f,
+                                        visible = visualMode == PlayerVisualMode.CANVAS &&
+                                            !isLyricsMode &&
+                                            p < 0.05f &&
+                                            !coverUrl.isNullOrBlank(),
                                         enter = fadeIn(tween(300, easing = FastOutSlowInEasing)),
                                         exit = fadeOut(tween(180, easing = FastOutSlowInEasing)),
                                         modifier = Modifier
-                                            .align(Alignment.BottomCenter)
-                                            .fillMaxWidth()
+                                            .align(Alignment.BottomEnd)
                                             .padding(bottom = 8.dp)
                                     ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            if (activeMvId > 0L) {
-                                                SpotifySwitchModePill(
-                                                    label = "切换视频",
-                                                    icon = Icons.Rounded.PlayArrow,
-                                                    onClick = handleEnterInlineMv,
-                                                    modifier = Modifier.testTag("btn_switch_to_video")
-                                                )
-                                            } else {
-                                                Spacer(Modifier.width(1.dp))
-                                            }
-                                            if (!coverUrl.isNullOrBlank()) {
-                                                SpotifySwitchModePill(
-                                                    label = "查看原图",
-                                                    icon = Icons.Rounded.PhotoSizeSelectActual,
-                                                    onClick = onLongPressCover,
-                                                    modifier = Modifier.testTag("btn_canvas_view_cover")
-                                                )
-                                            }
-                                        }
+                                        SpotifySwitchModePill(
+                                            label = "查看原图",
+                                            icon = Icons.Rounded.PhotoSizeSelectActual,
+                                            onClick = onLongPressCover,
+                                            modifier = Modifier.testTag("btn_canvas_view_cover")
+                                        )
                                     }
                                 }
 
@@ -2161,7 +2142,6 @@ private fun PlayerMainContentView(
                                     dynamicBgState = dynamicBgUiState,
                                     coverUrl = coverUrl,
                                     palette = palette,
-                                    onSwitchToAudio = onExitInlineMv,
                                     onOpenFullscreen = onOpenFullscreenMv
                                 )
                             }
@@ -2319,19 +2299,6 @@ private fun PlayerMainContentView(
                             )
                         }
                     }
-
-                    // 1:1 封面左下角 Spotify 风格「切换视频」胶囊（有官方 MV 且处于静态封面态时展示）
-                    if (activeMvId > 0L && visualMode == PlayerVisualMode.AUDIO_COVER && !isLyricsMode && p < 0.05f && isCoverInteractive) {
-                        SpotifySwitchModePill(
-                            label = "切换视频",
-                            icon = Icons.Rounded.PlayArrow,
-                            onClick = handleEnterInlineMv,
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .padding(12.dp)
-                                .testTag("btn_switch_to_video")
-                        )
-                    }
                 }
             }
         }
@@ -2380,7 +2347,6 @@ private fun PortraitInlineMvStage(
     dynamicBgState: Akari.NCM.player.player.video.DynamicBgUiState?,
     coverUrl: String?,
     palette: PlayerExpressivePalette,
-    onSwitchToAudio: () -> Unit,
     onOpenFullscreen: () -> Unit
 ) {
     val density = LocalDensity.current
@@ -2533,28 +2499,15 @@ private fun PortraitInlineMvStage(
             }
         }
 
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(10.dp))
 
-        // ── 视频框正下方操作栏：左下「♫ 切换音频」胶囊 + 右侧画质/同步状态 ──
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            SpotifySwitchModePill(
-                label = "切换音频",
-                icon = Icons.Rounded.MusicNote,
-                onClick = onSwitchToAudio,
-                modifier = Modifier.testTag("btn_switch_to_audio")
-            )
-            Text(
-                text = resolutionLabel,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White.copy(alpha = 0.62f),
-                maxLines = 1
-            )
-        }
+        Text(
+            text = resolutionLabel,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White.copy(alpha = 0.62f),
+            maxLines = 1
+        )
     }
 }
 
