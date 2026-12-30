@@ -8,6 +8,30 @@ enum class DynamicBgSourceType {
     OFFICIAL_MV
 }
 
+enum class PlayerVisualMode {
+    AUDIO_COVER,
+    CANVAS,
+    INLINE_MV
+}
+
+/**
+ * 播放页视觉呈现模式纯函数判定（单解码器互斥）：
+ * - 优先判定同页 16:9 内嵌 MV（进入后立即压制 Canvas 与静态封面）
+ * - 其次仅当动态背景开启、非歌词展开态且首帧已渲染时进入 Canvas 9:16 铺底态（隐藏 1:1 静态封面）
+ * - 其余情况一律回退为标准 1:1 专辑封面态，避免无片源或首帧未就绪时出现空白区
+ */
+internal fun resolvePlayerVisualMode(
+    isInlineMvRequested: Boolean,
+    hasActiveMv: Boolean,
+    isDynamicVideoModeEnabled: Boolean,
+    isCanvasFirstFrameRendered: Boolean,
+    isLyricsExpanded: Boolean
+): PlayerVisualMode = when {
+    isInlineMvRequested && hasActiveMv -> PlayerVisualMode.INLINE_MV
+    !isLyricsExpanded && isDynamicVideoModeEnabled && isCanvasFirstFrameRendered -> PlayerVisualMode.CANVAS
+    else -> PlayerVisualMode.AUDIO_COVER
+}
+
 sealed class BgSyncAction {
     data object NoOp : BgSyncAction()
     data class SeekTo(val positionMs: Long) : BgSyncAction()

@@ -5,7 +5,9 @@ import Akari.NCM.player.core.PlaylistSourceType
 import Akari.NCM.player.player.video.BgSyncAction
 import Akari.NCM.player.player.video.DynamicBgSourceType
 import Akari.NCM.player.player.video.MvBgSyncPolicy
+import Akari.NCM.player.player.video.PlayerVisualMode
 import Akari.NCM.player.player.video.resolveDynamicBgTrackTarget
+import Akari.NCM.player.player.video.resolvePlayerVisualMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -139,5 +141,74 @@ class MvBgSyncPolicyTest {
             fallbackSongId = "2013921197"
         )
         assertEquals("2013921197", fallbackTarget?.songId)
+    }
+
+    @Test
+    fun resolvePlayerVisualMode_enforcesSingleDecoderPriorityAndCanvasFirstFrameGuard() {
+        // Inline MV takes priority over Canvas when an official MV is available
+        assertEquals(
+            PlayerVisualMode.INLINE_MV,
+            resolvePlayerVisualMode(
+                isInlineMvRequested = true,
+                hasActiveMv = true,
+                isDynamicVideoModeEnabled = true,
+                isCanvasFirstFrameRendered = true,
+                isLyricsExpanded = false
+            )
+        )
+
+        // Inline MV request without an active MV falls back to Canvas if ready, or Audio Cover otherwise
+        assertEquals(
+            PlayerVisualMode.CANVAS,
+            resolvePlayerVisualMode(
+                isInlineMvRequested = true,
+                hasActiveMv = false,
+                isDynamicVideoModeEnabled = true,
+                isCanvasFirstFrameRendered = true,
+                isLyricsExpanded = false
+            )
+        )
+        assertEquals(
+            PlayerVisualMode.AUDIO_COVER,
+            resolvePlayerVisualMode(
+                isInlineMvRequested = true,
+                hasActiveMv = false,
+                isDynamicVideoModeEnabled = false,
+                isCanvasFirstFrameRendered = false,
+                isLyricsExpanded = false
+            )
+        )
+
+        // Canvas requires dynamic mode ON, first frame rendered, and lyrics collapsed
+        assertEquals(
+            PlayerVisualMode.AUDIO_COVER,
+            resolvePlayerVisualMode(
+                isInlineMvRequested = false,
+                hasActiveMv = true,
+                isDynamicVideoModeEnabled = true,
+                isCanvasFirstFrameRendered = false,
+                isLyricsExpanded = false
+            )
+        )
+        assertEquals(
+            PlayerVisualMode.AUDIO_COVER,
+            resolvePlayerVisualMode(
+                isInlineMvRequested = false,
+                hasActiveMv = true,
+                isDynamicVideoModeEnabled = true,
+                isCanvasFirstFrameRendered = true,
+                isLyricsExpanded = true
+            )
+        )
+        assertEquals(
+            PlayerVisualMode.CANVAS,
+            resolvePlayerVisualMode(
+                isInlineMvRequested = false,
+                hasActiveMv = true,
+                isDynamicVideoModeEnabled = true,
+                isCanvasFirstFrameRendered = true,
+                isLyricsExpanded = false
+            )
+        )
     }
 }

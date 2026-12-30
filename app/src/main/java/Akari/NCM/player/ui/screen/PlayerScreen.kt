@@ -37,8 +37,12 @@ import Akari.NCM.player.data.DynamicBgFillMode
 import Akari.NCM.player.data.PlayerBackgroundMode
 import Akari.NCM.player.player.floating.FloatingLyricController
 import Akari.NCM.player.player.video.PlayerDynamicBgController
+import Akari.NCM.player.player.video.PlayerVisualMode
+import Akari.NCM.player.player.video.resolvePlayerVisualMode
 import Akari.NCM.player.ui.component.PlayerBackgroundLayer
+import Akari.NCM.player.ui.component.applyDynamicBgMatrix
 import Akari.NCM.player.ui.mv.MvPlayerActivity
+import android.view.TextureView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -115,6 +119,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
@@ -133,6 +138,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import androidx.core.view.WindowCompat
@@ -259,6 +265,7 @@ fun PlayerScreen(
         }
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            dynamicBgController?.exitInlineMv()
             dynamicBgController?.setPlayerScreenVisible(false)
             floatingLyricController?.setPlayerScreenVisible(false)
         }
@@ -411,6 +418,86 @@ fun PlayerScreen(
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE ||
         configuration.screenWidthDp > configuration.screenHeightDp
 
+    val isCanvasBgEnabled = playerBackgroundMode == PlayerBackgroundMode.DYNAMIC_VIDEO
+    var lastNonDynamicBlurPref by remember {
+        mutableStateOf(
+            if (playerBackgroundMode == PlayerBackgroundMode.DYNAMIC_VIDEO) true
+            else playerBackgroundMode == PlayerBackgroundMode.BLUR_COVER
+        )
+    }
+    LaunchedEffect(playerBackgroundMode) {
+        if (playerBackgroundMode != PlayerBackgroundMode.DYNAMIC_VIDEO) {
+            lastNonDynamicBlurPref = playerBackgroundMode == PlayerBackgroundMode.BLUR_COVER
+        }
+    }
+    val onToggleCanvasBg: () -> Unit = {
+        if (playerBackgroundMode == PlayerBackgroundMode.DYNAMIC_VIDEO) {
+            ThemePrefs.playerBackgroundMode = if (lastNonDynamicBlurPref) {
+                PlayerBackgroundMode.BLUR_COVER
+            } else {
+                PlayerBackgroundMode.SOLID_THEME
+            }
+        } else {
+            lastNonDynamicBlurPref = playerBackgroundMode == PlayerBackgroundMode.BLUR_COVER
+            ThemePrefs.playerBackgroundMode = PlayerBackgroundMode.DYNAMIC_VIDEO
+        }
+    }
+
+    var isInlineMvRequested by remember { mutableStateOf(false) }
+    val controllerDynamicState = dynamicBgController?.uiState?.collectAsState()?.value
+    var wasControllerInlineActive by remember { mutableStateOf(false) }
+    val controllerInlineActive = controllerDynamicState?.isInlineMvActive == true
+    LaunchedEffect(controllerInlineActive) {
+        if (wasControllerInlineActive && !controllerInlineActive && isInlineMvRequested) {
+            isInlineMvRequested = false
+        }
+        wasControllerInlineActive = controllerInlineActive
+    }
+    LaunchedEffect(isLandscape) {
+        if (isLandscape && isInlineMvRequested) {
+            isInlineMvRequested = false
+            dynamicBgController?.exitInlineMv()
+        }
+    }
+
+    val openMvActivity: (Boolean) -> Unit = { startLandscape ->
+        val mvId = resolvedMvId
+        val track = activeTrack
+        if (mvId > 0L && track != null) {
+            val resumePos = dynamicBgController?.currentInlineMvPositionMs()
+                ?: playerState.currentPositionMs.value
+            context.startActivity(
+                MvPlayerActivity.createIntent(
+                    context = context,
+                    mvId = mvId,
+                    title = track.title,
+                    artist = track.artist,
+                    initialPositionMs = resumePos,
+                    startLandscape = startLandscape
+                )
+            )
+        }
+    }
+    val enterInlineMv: () -> Unit = {
+        val mvId = resolvedMvId
+        if (mvId > 0L) {
+            if (dynamicBgController != null && !isLandscape) {
+                isInlineMvRequested = true
+                dynamicBgController.enterInlineMv(
+                    mvId = mvId,
+                    songId = candidateNcmSongId,
+                    initialPositionMs = playerState.currentPositionMs.value
+                )
+            } else {
+                openMvActivity(false)
+            }
+        }
+    }
+    val exitInlineMv: () -> Unit = {
+        isInlineMvRequested = false
+        dynamicBgController?.exitInlineMv()
+    }
+
     val queueDrawerState = rememberPullDownDrawerState(
         isOpen = showPlayQueuePage,
         isLandscape = isLandscape,
@@ -475,6 +562,11 @@ fun PlayerScreen(
                 dynamicBgController = dynamicBgController,
                 playerBackgroundMode = playerBackgroundMode,
                 dynamicBgFillMode = dynamicBgFillMode,
+                isInlineMvMode = isInlineMvRequested,
+                onToggleCanvasBg = onToggleCanvasBg,
+                onEnterInlineMv = enterInlineMv,
+                onExitInlineMv = exitInlineMv,
+                onOpenFullscreenMv = { openMvActivity(true) },
                 isQueueOpen = showPlayQueuePage || showQuickFunctionsPage || showFullScreenCover,
                 matchedQualityBadge = matchedQualityBadge,
                 canControlQuality = qualityControlTargetSong != null,
@@ -485,18 +577,10 @@ fun PlayerScreen(
                 },
                 activeMvId = resolvedMvId,
                 onWatchMvClick = {
-                    val mvId = resolvedMvId
-                    val track = activeTrack
-                    if (mvId > 0L && track != null) {
-                        context.startActivity(
-                            MvPlayerActivity.createIntent(
-                                context = context,
-                                mvId = mvId,
-                                title = track.title,
-                                artist = track.artist,
-                                initialPositionMs = playerState.currentPositionMs.value
-                            )
-                        )
+                    if (!isLandscape && dynamicBgController != null) {
+                        if (isInlineMvRequested) exitInlineMv() else enterInlineMv()
+                    } else {
+                        openMvActivity(false)
                     }
                 },
                 onBackClick = onBackClick,
@@ -578,6 +662,7 @@ fun PlayerScreen(
                         usbDeviceDetails = usbDeviceDetails,
                         loudnessState = loudnessState,
                         blurCoverBg = blurCoverBg,
+                        isCanvasBgEnabled = isCanvasBgEnabled,
                         playlistManager = effectivePlaylistManager,
                         ncmApi = ncmApi,
                         audioDownloadManager = effectiveDownloadManager,
@@ -592,6 +677,7 @@ fun PlayerScreen(
                         onToggleLoudness = {
                             playerController.setVolumeNormalizationEnabled(!loudnessState.isEnabled)
                         },
+                        onToggleCanvasBg = onToggleCanvasBg,
                         onToggleBlurCoverBg = {
                             ThemePrefs.playerBlurCoverBackground = !blurCoverBg
                         }
@@ -618,6 +704,7 @@ fun PlayerScreen(
                 usbDeviceDetails = usbDeviceDetails,
                 loudnessState = loudnessState,
                 blurCoverBg = blurCoverBg,
+                isCanvasBgEnabled = isCanvasBgEnabled,
                 playlistManager = effectivePlaylistManager,
                 ncmApi = ncmApi,
                 audioDownloadManager = effectiveDownloadManager,
@@ -636,6 +723,7 @@ fun PlayerScreen(
                 onToggleLoudness = {
                     playerController.setVolumeNormalizationEnabled(!loudnessState.isEnabled)
                 },
+                onToggleCanvasBg = onToggleCanvasBg,
                 onToggleBlurCoverBg = {
                     ThemePrefs.playerBlurCoverBackground = !blurCoverBg
                 }
@@ -791,6 +879,11 @@ private fun PlayerMainContentView(
     dynamicBgController: PlayerDynamicBgController? = null,
     playerBackgroundMode: PlayerBackgroundMode = if (blurCoverBg) PlayerBackgroundMode.BLUR_COVER else PlayerBackgroundMode.SOLID_THEME,
     dynamicBgFillMode: DynamicBgFillMode = DynamicBgFillMode.CROP_FILL,
+    isInlineMvMode: Boolean = false,
+    onToggleCanvasBg: () -> Unit = {},
+    onEnterInlineMv: () -> Unit = {},
+    onExitInlineMv: () -> Unit = {},
+    onOpenFullscreenMv: () -> Unit = {},
     isQueueOpen: Boolean = false,
     matchedQualityBadge: AudioQualityBadge? = null,
     canControlQuality: Boolean = false,
@@ -908,9 +1001,32 @@ private fun PlayerMainContentView(
         val isShortLandscape = isLandscape && maxHeight < 500.dp
         val supportsLyricsToggle = !isLandscape || isShortLandscape
 
+        val dynamicBgUiState = dynamicBgController?.uiState?.collectAsState()?.value
+        val isDynamicVideoModeEnabled = playerBackgroundMode == PlayerBackgroundMode.DYNAMIC_VIDEO &&
+            dynamicBgController != null
+        val isCanvasFirstFrameRendered = dynamicBgUiState?.isFirstFrameRendered == true
+        val visualMode = resolvePlayerVisualMode(
+            isInlineMvRequested = isInlineMvMode && !isLandscape,
+            hasActiveMv = activeMvId > 0L,
+            isDynamicVideoModeEnabled = isDynamicVideoModeEnabled,
+            isCanvasFirstFrameRendered = isCanvasFirstFrameRendered,
+            isLyricsExpanded = isLyricsMode
+        )
+        val isInlineMvVisual = visualMode == PlayerVisualMode.INLINE_MV
+        val handleEnterInlineMv: () -> Unit = {
+            if (isLyricsMode) {
+                goToCover()
+            }
+            onEnterInlineMv()
+        }
+
         BackHandler(enabled = isLyricCopyMode && !isQueueOpen) {
             isLyricCopyMode = false
             selectedLyricIndices = emptySet()
+        }
+
+        BackHandler(enabled = isInlineMvVisual && !isQueueOpen && !isLyricCopyMode) {
+            onExitInlineMv()
         }
 
         PredictiveBackHandler(enabled = isLyricsMode && supportsLyricsToggle && !isQueueOpen && !isLyricCopyMode) { backEvents ->
@@ -945,14 +1061,15 @@ private fun PlayerMainContentView(
             }
         }
 
-        // ── 播放页背景层（支持动态视频背景与模糊封面兜底） ──
+        // ── 播放页背景层（支持动态视频背景、Canvas 纵收动画与内嵌 MV 影院哑光底） ──
         PlayerBackgroundLayer(
             coverUrl = coverUrl,
             blurCoverBg = blurCoverBg,
             palette = palette,
             dynamicBgController = dynamicBgController,
             backgroundMode = playerBackgroundMode,
-            dynamicBgFillMode = dynamicBgFillMode
+            dynamicBgFillMode = dynamicBgFillMode,
+            isInlineMvActive = isInlineMvVisual
         )
 
         val TitleAndArtistBlock: @Composable (Modifier) -> Unit = { modifier ->
@@ -1156,7 +1273,14 @@ private fun PlayerMainContentView(
                 canControlQuality = canControlQuality,
                 onQualityBadgeClick = onQualityBadgeClick,
                 activeMvId = activeMvId,
-                onWatchMvClick = onWatchMvClick
+                isInlineMvActive = isInlineMvVisual,
+                onWatchMvClick = {
+                    if (!isLandscape && dynamicBgController != null) {
+                        if (isInlineMvVisual) onExitInlineMv() else handleEnterInlineMv()
+                    } else {
+                        onWatchMvClick()
+                    }
+                }
             )
         }
 
@@ -1815,6 +1939,67 @@ private fun PlayerMainContentView(
                             }
                         }
 
+                        if (!isLyricsMode && !isLyricCopyMode && (dynamicBgController != null || isInlineMvVisual)) {
+                            Surface(
+                                onClick = {
+                                    if (isInlineMvVisual) {
+                                        onExitInlineMv()
+                                    } else {
+                                        onToggleCanvasBg()
+                                    }
+                                },
+                                shape = CircleShape,
+                                color = if (isInlineMvVisual || isDynamicVideoModeEnabled) {
+                                    Color(0xAA16161C)
+                                } else {
+                                    palette.secondaryButtonContainer.copy(alpha = 0.62f)
+                                },
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (isInlineMvVisual || isDynamicVideoModeEnabled) {
+                                        palette.primaryButtonContainer.copy(alpha = 0.55f)
+                                    } else {
+                                        Color.White.copy(alpha = 0.14f)
+                                    }
+                                ),
+                                modifier = Modifier.testTag("btn_player_top_canvas_toggle")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (isInlineMvVisual || isDynamicVideoModeEnabled) {
+                                                    palette.primaryButtonContainer
+                                                } else {
+                                                    palette.secondaryTextColor.copy(alpha = 0.55f)
+                                                }
+                                            )
+                                    )
+                                    Text(
+                                        text = when {
+                                            isInlineMvVisual -> "官方 MV · 16:9"
+                                            isDynamicVideoModeEnabled -> "Canvas · 开"
+                                            else -> "Canvas · 关"
+                                        },
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isInlineMvVisual || isDynamicVideoModeEnabled) {
+                                            Color.White
+                                        } else {
+                                            palette.onSecondaryButton
+                                        },
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+
                         LyricTranslateToggleButton(
                             hasTranslation = lyricResult.hasTranslation,
                             hasRomaji = lyricResult.hasRomaji,
@@ -1863,6 +2048,11 @@ private fun PlayerMainContentView(
                     }
 
                     // ── 内容区 ────────────────────────────────────────────────────────
+                    val audioPocketAlpha by animateFloatAsState(
+                        targetValue = if (isInlineMvVisual) 0f else 1f,
+                        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+                        label = "AudioPocketAlpha"
+                    )
                     BoxWithConstraints(
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                         contentAlignment = Alignment.Center
@@ -1871,27 +2061,64 @@ private fun PlayerMainContentView(
 
                         if (p < 1f) {
                             Column(
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer { alpha = audioPocketAlpha },
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Box(
                                     modifier = Modifier
                                         .padding(top = 12.dp)
                                         .size(maxCoverSize)
-                                        .graphicsLayer { alpha = 0f }
                                         .onGloballyPositioned { coords ->
                                             largeCoverTopLeft = coords.positionInRoot()
                                             largeCoverSizePx = coords.size.width.toFloat()
                                         }
-                                )
+                                ) {
+                                    // Canvas 9:16 沉浸态下隐藏 1:1 封面，在此保留 Spotify 风格「切换视频」与「查看原图」轻量化操作胶囊
+                                    androidx.compose.animation.AnimatedVisibility(
+                                        visible = visualMode == PlayerVisualMode.CANVAS && !isLyricsMode && p < 0.05f,
+                                        enter = fadeIn(tween(300, easing = FastOutSlowInEasing)),
+                                        exit = fadeOut(tween(180, easing = FastOutSlowInEasing)),
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .fillMaxWidth()
+                                            .padding(bottom = 8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            if (activeMvId > 0L) {
+                                                SpotifySwitchModePill(
+                                                    label = "切换视频",
+                                                    icon = Icons.Rounded.PlayArrow,
+                                                    onClick = handleEnterInlineMv,
+                                                    modifier = Modifier.testTag("btn_switch_to_video")
+                                                )
+                                            } else {
+                                                Spacer(Modifier.width(1.dp))
+                                            }
+                                            if (!coverUrl.isNullOrBlank()) {
+                                                SpotifySwitchModePill(
+                                                    label = "查看原图",
+                                                    icon = Icons.Rounded.PhotoSizeSelectActual,
+                                                    onClick = onLongPressCover,
+                                                    modifier = Modifier.testTag("btn_canvas_view_cover")
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
 
-                                // 未展开时的歌词区域作为展开歌词的触发范围
+                                // 未展开时的歌词区域作为展开歌词的触发范围（内嵌 MV 时自动淡出收起，不推动底部控件）
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxWidth()
                                         .clickable(
-                                            enabled = !isLyricsMode,
+                                            enabled = !isLyricsMode && !isInlineMvVisual,
                                             interactionSource = remember { MutableInteractionSource() },
                                             indication = null,
                                             onClick = { goToLyrics() }
@@ -1910,6 +2137,33 @@ private fun PlayerMainContentView(
                                         CurrentLyricBlock(Alignment.CenterHorizontally)
                                     }
                                 }
+                            }
+                        }
+
+                        // ── 同页竖屏全出血 16:9 内嵌 MV 舞台（复用单例静音解码器，零音频干扰）──
+                        if (dynamicBgController != null) {
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = isInlineMvVisual && !isLyricsMode,
+                                enter = fadeIn(tween(380, delayMillis = 60, easing = FastOutSlowInEasing)) +
+                                    scaleIn(
+                                        initialScale = 0.90f,
+                                        animationSpec = tween(420, easing = FastOutSlowInEasing)
+                                    ),
+                                exit = fadeOut(tween(240, easing = FastOutSlowInEasing)) +
+                                    scaleOut(
+                                        targetScale = 0.92f,
+                                        animationSpec = tween(260, easing = FastOutSlowInEasing)
+                                    ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                PortraitInlineMvStage(
+                                    dynamicBgController = dynamicBgController,
+                                    dynamicBgState = dynamicBgUiState,
+                                    coverUrl = coverUrl,
+                                    palette = palette,
+                                    onSwitchToAudio = onExitInlineMv,
+                                    onOpenFullscreen = onOpenFullscreenMv
+                                )
                             }
                         }
 
@@ -1977,56 +2231,329 @@ private fun PlayerMainContentView(
             }
         }
 
-        // ── 封面覆层 (仅在 Portrait 模式下显示：歌单与歌词均未展开时长按封面可全屏查看原图并保存，展开歌词后允许点击顶部小封面收起) ──
+        // ── 封面覆层 (仅在 Portrait 模式下显示：Canvas / 内嵌 MV 态编排退场，歌词展开时始终保留顶部小封面) ──
         if (!isLandscape && largeCoverSizePx > 0f && miniCoverTopLeft != Offset.Zero) {
-            Box(
-                modifier = Modifier
-                    .absoluteOffset {
-                        IntOffset(coverX.roundToInt(), coverY.roundToInt())
-                    }
-                    .size(with(density) { coverW.toDp() })
-                    .clip(RoundedCornerShape(cornerDp))
-                    .background(palette.secondaryButtonContainer)
-                    .then(
-                        when {
-                            p >= 0.5f -> Modifier.clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) {
-                                goToCover()
-                            }
-                            !isQueueOpen && !coverUrl.isNullOrBlank() -> Modifier.combinedClickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = {},
-                                onLongClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onLongPressCover()
-                                }
-                            )
-                            else -> Modifier
+            val hideLargeCover = p < 0.05f && visualMode != PlayerVisualMode.AUDIO_COVER
+            val coverLayerAlpha by animateFloatAsState(
+                targetValue = if (hideLargeCover) 0f else 1f,
+                animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+                label = "PlayerCoverLayerAlpha"
+            )
+            val coverLayerScaleX by animateFloatAsState(
+                targetValue = when {
+                    !hideLargeCover -> 1f
+                    visualMode == PlayerVisualMode.INLINE_MV -> 1.20f
+                    else -> 1.08f
+                },
+                animationSpec = spring(
+                    dampingRatio = 0.82f,
+                    stiffness = Spring.StiffnessMediumLow
+                ),
+                label = "PlayerCoverLayerScaleX"
+            )
+            val coverLayerScaleY by animateFloatAsState(
+                targetValue = when {
+                    !hideLargeCover -> 1f
+                    visualMode == PlayerVisualMode.INLINE_MV -> 0.76f
+                    else -> 1.08f
+                },
+                animationSpec = spring(
+                    dampingRatio = 0.82f,
+                    stiffness = Spring.StiffnessMediumLow
+                ),
+                label = "PlayerCoverLayerScaleY"
+            )
+            val isCoverInteractive = coverLayerAlpha > 0.5f
+
+            if (coverLayerAlpha > 0.005f) {
+                Box(
+                    modifier = Modifier
+                        .absoluteOffset {
+                            IntOffset(coverX.roundToInt(), coverY.roundToInt())
                         }
-                    )
-                    .testTag("player_album_cover")
-            ) {
-                if (coverUrl != null) {
-                    AsyncImage(
-                        model = coverUrl,
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop
-                    )
-                } else {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Icon(
-                            painter = androidx.compose.ui.res.painterResource(id = Akari.NCM.player.R.drawable.ic_ame_status),
+                        .size(with(density) { coverW.toDp() })
+                        .graphicsLayer {
+                            alpha = coverLayerAlpha
+                            scaleX = coverLayerScaleX
+                            scaleY = coverLayerScaleY
+                        }
+                        .clip(RoundedCornerShape(cornerDp))
+                        .background(palette.secondaryButtonContainer)
+                        .then(
+                            when {
+                                !isCoverInteractive -> Modifier
+                                p >= 0.5f -> Modifier.clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) {
+                                    goToCover()
+                                }
+                                !isQueueOpen && !coverUrl.isNullOrBlank() -> Modifier.combinedClickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = {},
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onLongPressCover()
+                                    }
+                                )
+                                else -> Modifier
+                            }
+                        )
+                        .testTag("player_album_cover")
+                ) {
+                    if (coverUrl != null) {
+                        AsyncImage(
+                            model = coverUrl,
                             contentDescription = null,
-                            tint = palette.onSecondaryButton,
-                            modifier = Modifier.size(with(density) { (coverW * 0.45f).toDp() })
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop
+                        )
+                    } else {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Icon(
+                                painter = androidx.compose.ui.res.painterResource(id = Akari.NCM.player.R.drawable.ic_ame_status),
+                                contentDescription = null,
+                                tint = palette.onSecondaryButton,
+                                modifier = Modifier.size(with(density) { (coverW * 0.45f).toDp() })
+                            )
+                        }
+                    }
+
+                    // 1:1 封面左下角 Spotify 风格「切换视频」胶囊（有官方 MV 且处于静态封面态时展示）
+                    if (activeMvId > 0L && visualMode == PlayerVisualMode.AUDIO_COVER && !isLyricsMode && p < 0.05f && isCoverInteractive) {
+                        SpotifySwitchModePill(
+                            label = "切换视频",
+                            icon = Icons.Rounded.PlayArrow,
+                            onClick = handleEnterInlineMv,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(12.dp)
+                                .testTag("btn_switch_to_video")
                         )
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SpotifySwitchModePill(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = Color(0xBD121216),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f)),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = label,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun PortraitInlineMvStage(
+    dynamicBgController: PlayerDynamicBgController,
+    dynamicBgState: Akari.NCM.player.player.video.DynamicBgUiState?,
+    coverUrl: String?,
+    palette: PlayerExpressivePalette,
+    onSwitchToAudio: () -> Unit,
+    onOpenFullscreen: () -> Unit
+) {
+    val density = LocalDensity.current
+    val horizontalBleedPx = with(density) { 24.dp.roundToPx() }
+    var textureRef by remember { mutableStateOf<TextureView?>(null) }
+    var viewWidthPx by remember { mutableIntStateOf(0) }
+    var viewHeightPx by remember { mutableIntStateOf(0) }
+
+    DisposableEffect(dynamicBgController) {
+        onDispose {
+            textureRef?.let { dynamicBgController.detachInlineMvTextureView(it) }
+        }
+    }
+
+    val isRendered = dynamicBgState?.isInlineMvFirstFrameRendered == true
+    val isLoading = dynamicBgState?.isInlineMvLoading == true
+    val errorText = dynamicBgState?.inlineMvError
+    val resolutionLabel = remember(dynamicBgState?.inlineMvResolution, isLoading) {
+        val res = dynamicBgState?.inlineMvResolution ?: 0
+        when {
+            res > 0 -> "${res}P · 音画同步"
+            isLoading -> "正在加载 MV..."
+            else -> "官方 MV · 音画同步"
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("player_inline_mv_stage"),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // ── 全出血 16:9 横屏视频框（左右撑满屏幕边缘）──
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .layout { measurable, constraints ->
+                    if (constraints.hasBoundedWidth) {
+                        val expandedWidth = constraints.maxWidth + horizontalBleedPx * 2
+                        val placeable = measurable.measure(
+                            constraints.copy(
+                                minWidth = expandedWidth,
+                                maxWidth = expandedWidth
+                            )
+                        )
+                        layout(constraints.maxWidth, placeable.height) {
+                            placeable.placeRelative(-horizontalBleedPx, 0)
+                        }
+                    } else {
+                        val placeable = measurable.measure(constraints)
+                        layout(placeable.width, placeable.height) {
+                            placeable.placeRelative(0, 0)
+                        }
+                    }
+                }
+                .aspectRatio(16f / 9f)
+                .background(Color.Black)
+                .testTag("player_inline_mv_surface")
+        ) {
+            if (!isRendered && !coverUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = coverUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alpha = 0.28f,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .blur(18.dp)
+                )
+            }
+
+            AndroidView(
+                factory = { ctx ->
+                    TextureView(ctx).also { tv ->
+                        tv.isOpaque = false
+                        textureRef = tv
+                        dynamicBgController.attachInlineMvTextureView(tv)
+                    }
+                },
+                update = { tv ->
+                    val vw = dynamicBgState?.videoWidth ?: 0
+                    val vh = dynamicBgState?.videoHeight ?: 0
+                    val w = tv.width.takeIf { it > 0 } ?: viewWidthPx
+                    val h = tv.height.takeIf { it > 0 } ?: viewHeightPx
+                    if (vw > 0 && vh > 0 && w > 0 && h > 0) {
+                        applyDynamicBgMatrix(tv, vw, vh, w, h, DynamicBgFillMode.FIT_WITH_BLUR)
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onSizeChanged { sz ->
+                        viewWidthPx = sz.width
+                        viewHeightPx = sz.height
+                    }
+                    .graphicsLayer { alpha = if (isRendered) 1f else 0f }
+            )
+
+            if (errorText != null) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = errorText,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White.copy(alpha = 0.88f),
+                        textAlign = TextAlign.Center
+                    )
+                    SpotifySwitchModePill(
+                        label = "重试加载",
+                        icon = Icons.Rounded.Refresh,
+                        onClick = { dynamicBgController.retryInlineMv() },
+                        modifier = Modifier.testTag("btn_inline_mv_retry")
+                    )
+                }
+            } else if (isLoading || !isRendered) {
+                CircularProgressIndicator(
+                    color = palette.primaryButtonContainer,
+                    strokeWidth = 3.dp,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(34.dp)
+                )
+            }
+
+            // 右下角「⤢」横屏全屏展开按钮（无缝接力进入 MvPlayerActivity 横屏）
+            Surface(
+                onClick = onOpenFullscreen,
+                shape = CircleShape,
+                color = Color(0xA6000000),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(12.dp)
+                    .size(38.dp)
+                    .testTag("btn_inline_mv_fullscreen")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.OpenInFull,
+                        contentDescription = "横屏全屏播放 MV",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        // ── 视频框正下方操作栏：左下「♫ 切换音频」胶囊 + 右侧画质/同步状态 ──
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SpotifySwitchModePill(
+                label = "切换音频",
+                icon = Icons.Rounded.MusicNote,
+                onClick = onSwitchToAudio,
+                modifier = Modifier.testTag("btn_switch_to_audio")
+            )
+            Text(
+                text = resolutionLabel,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White.copy(alpha = 0.62f),
+                maxLines = 1
+            )
         }
     }
 }
@@ -2364,6 +2891,7 @@ private fun PlayerProgressBarSection(
     canControlQuality: Boolean = false,
     onQualityBadgeClick: () -> Unit = {},
     activeMvId: Long = 0L,
+    isInlineMvActive: Boolean = false,
     onWatchMvClick: () -> Unit = {}
 ) {
     val positionMs by playerState.currentPositionMs.collectAsState()
@@ -2477,7 +3005,11 @@ private fun PlayerProgressBarSection(
                     if (activeMvId > 0L) {
                         Surface(
                             shape = RoundedCornerShape(6.dp),
-                            color = palette.secondaryButtonContainer.copy(alpha = 0.72f),
+                            color = if (isInlineMvActive) {
+                                palette.primaryButtonContainer
+                            } else {
+                                palette.secondaryButtonContainer.copy(alpha = 0.72f)
+                            },
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
                                 .clickable(onClick = onWatchMvClick)
@@ -2487,7 +3019,11 @@ private fun PlayerProgressBarSection(
                                 text = "MV",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = palette.secondaryTextColor,
+                                color = if (isInlineMvActive) {
+                                    palette.onPrimaryButton
+                                } else {
+                                    palette.secondaryTextColor
+                                },
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                             )
                         }
@@ -3288,6 +3824,7 @@ private fun SaltQuickFunctionsView(
     usbDeviceDetails: Akari.NCM.player.core.UsbDeviceDetails? = null,
     loudnessState: Akari.NCM.player.core.loudness.LoudnessNormalizationState,
     blurCoverBg: Boolean,
+    isCanvasBgEnabled: Boolean = false,
     playlistManager: PlaylistManager,
     ncmApi: NcmApi,
     audioDownloadManager: AudioDownloadManager,
@@ -3300,6 +3837,7 @@ private fun SaltQuickFunctionsView(
     onToggleUsbExclusive: (Boolean) -> Unit,
     onRequestUsbPermission: () -> Unit,
     onToggleLoudness: () -> Unit,
+    onToggleCanvasBg: () -> Unit = {},
     onToggleBlurCoverBg: () -> Unit
 ) {
     val coverUrl = displayedTrack?.coverUrl
@@ -3456,6 +3994,7 @@ private fun SaltQuickFunctionsView(
                     usbDeviceDetails = usbDeviceDetails,
                     loudnessState = loudnessState,
                     blurCoverBg = blurCoverBg,
+                    isCanvasBgEnabled = isCanvasBgEnabled,
                     playlistManager = playlistManager,
                     ncmApi = ncmApi,
                     audioDownloadManager = audioDownloadManager,
@@ -3464,6 +4003,7 @@ private fun SaltQuickFunctionsView(
                     onToggleUsbExclusive = onToggleUsbExclusive,
                     onRequestUsbPermission = onRequestUsbPermission,
                     onToggleLoudness = onToggleLoudness,
+                    onToggleCanvasBg = onToggleCanvasBg,
                     onToggleBlurCoverBg = onToggleBlurCoverBg
                 )
                 Spacer(Modifier.height(navBarBottom + 24.dp))
@@ -3484,6 +4024,7 @@ private fun QuickFunctionsCards(
     usbDeviceDetails: Akari.NCM.player.core.UsbDeviceDetails? = null,
     loudnessState: Akari.NCM.player.core.loudness.LoudnessNormalizationState,
     blurCoverBg: Boolean,
+    isCanvasBgEnabled: Boolean = false,
     playlistManager: PlaylistManager,
     ncmApi: NcmApi,
     audioDownloadManager: AudioDownloadManager,
@@ -3492,6 +4033,7 @@ private fun QuickFunctionsCards(
     onToggleUsbExclusive: (Boolean) -> Unit,
     onRequestUsbPermission: () -> Unit,
     onToggleLoudness: () -> Unit,
+    onToggleCanvasBg: () -> Unit = {},
     onToggleBlurCoverBg: () -> Unit
 ) {
     val surfaceColor = palette.cardSurfaceColor.copy(alpha = 0.85f)
@@ -3502,6 +4044,52 @@ private fun QuickFunctionsCards(
 
     fun toggleSubMenu(target: QuickSubMenu) {
         expandedSubMenu = if (expandedSubMenu == target) null else target
+    }
+
+    // ── 0. Spotify 风格 Canvas 动态背景开关 ──
+    Surface(
+        onClick = onToggleCanvasBg,
+        shape = RoundedCornerShape(20.dp),
+        color = surfaceColor,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("quick_toggle_canvas_bg")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                Icons.Rounded.AutoAwesome,
+                contentDescription = null,
+                tint = palette.playedLyricColor,
+                modifier = Modifier.size(24.dp)
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Canvas 动态背景", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = cardText)
+                Text(
+                    text = if (isCanvasBgEnabled) {
+                        "已开启 · 全屏 9:16 静音动态循环，隐藏静态封面"
+                    } else {
+                        "开启后播放页展示全屏动态背景（零音频干扰）"
+                    },
+                    fontSize = 12.sp,
+                    color = cardSubText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Switch(
+                checked = isCanvasBgEnabled,
+                onCheckedChange = { onToggleCanvasBg() },
+                colors = playerSwitchColors(palette),
+                modifier = Modifier.testTag("switch_player_canvas_bg")
+            )
+        }
     }
 
     // ── 1. 播放页模糊封面背景切换开关 ──

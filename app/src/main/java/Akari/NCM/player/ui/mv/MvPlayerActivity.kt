@@ -124,7 +124,11 @@ class MvPlayerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        isLandscapeState.value = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val startLandscape = intent?.getBooleanExtra(EXTRA_START_LANDSCAPE, false) == true
+        if (startLandscape) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
+        isLandscapeState.value = startLandscape || resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         updateSystemBars(isLandscapeState.value)
 
         ContextCompat.registerReceiver(
@@ -320,6 +324,7 @@ class MvPlayerActivity : ComponentActivity() {
         const val EXTRA_FALLBACK_TITLE = "extra_fallback_title"
         const val EXTRA_FALLBACK_ARTIST = "extra_fallback_artist"
         const val EXTRA_INITIAL_POSITION_MS = "extra_initial_position_ms"
+        const val EXTRA_START_LANDSCAPE = "extra_start_landscape"
         private const val ACTION_PIP_TOGGLE_PLAY = "Akari.NCM.player.action.MV_PIP_TOGGLE_PLAY"
 
         fun createIntent(
@@ -327,13 +332,15 @@ class MvPlayerActivity : ComponentActivity() {
             mvId: Long,
             title: String = "",
             artist: String = "",
-            initialPositionMs: Long = 0L
+            initialPositionMs: Long = 0L,
+            startLandscape: Boolean = false
         ): Intent {
             return Intent(context, MvPlayerActivity::class.java).apply {
                 putExtra(EXTRA_MV_ID, mvId)
                 putExtra(EXTRA_FALLBACK_TITLE, title)
                 putExtra(EXTRA_FALLBACK_ARTIST, artist)
                 putExtra(EXTRA_INITIAL_POSITION_MS, initialPositionMs)
+                putExtra(EXTRA_START_LANDSCAPE, startLandscape)
             }
         }
     }

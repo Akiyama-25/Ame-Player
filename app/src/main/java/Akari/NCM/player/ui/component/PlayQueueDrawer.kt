@@ -73,6 +73,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
@@ -107,6 +108,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -389,7 +391,8 @@ fun PlayerBackgroundLayer(
     palette: PlayerExpressivePalette,
     dynamicBgController: PlayerDynamicBgController? = null,
     backgroundMode: PlayerBackgroundMode = if (blurCoverBg) PlayerBackgroundMode.BLUR_COVER else PlayerBackgroundMode.SOLID_THEME,
-    dynamicBgFillMode: DynamicBgFillMode = DynamicBgFillMode.CROP_FILL
+    dynamicBgFillMode: DynamicBgFillMode = DynamicBgFillMode.CROP_FILL,
+    isInlineMvActive: Boolean = false
 ) {
     var retainedCoverUrl by remember { mutableStateOf(coverUrl) }
     if (coverUrl != null) {
@@ -417,10 +420,23 @@ fun PlayerBackgroundLayer(
     )
 
     val dynamicBgState = dynamicBgController?.uiState?.collectAsState()?.value
+    val isCanvasRendered = isDynamicVideoMode &&
+        !isInlineMvActive &&
+        dynamicBgState?.isFirstFrameRendered == true
     val videoOverlayAlpha by animateFloatAsState(
-        targetValue = if (isDynamicVideoMode && dynamicBgState?.isFirstFrameRendered == true) 1f else 0f,
-        animationSpec = tween(durationMillis = 400, easing = FastOutSlowInEasing),
+        targetValue = if (isCanvasRendered) 1f else 0f,
+        animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
         label = "PlayerDynamicVideoBgAlpha"
+    )
+    val canvasCinchProgress by animateFloatAsState(
+        targetValue = if (isInlineMvActive) 1f else 0f,
+        animationSpec = tween(durationMillis = 460, easing = FastOutSlowInEasing),
+        label = "PlayerCanvasCinchProgress"
+    )
+    val mvMatteAlpha by animateFloatAsState(
+        targetValue = if (isInlineMvActive) 1f else 0f,
+        animationSpec = tween(durationMillis = 400, easing = FastOutSlowInEasing),
+        label = "PlayerInlineMvMatteAlpha"
     )
 
     val effectiveCoverUrl = coverUrl ?: retainedCoverUrl
@@ -489,15 +505,36 @@ fun PlayerBackgroundLayer(
                         textureViewWidth = sz.width
                         textureViewHeight = sz.height
                     }
-                    .graphicsLayer { alpha = videoOverlayAlpha }
+                    .graphicsLayer {
+                        alpha = videoOverlayAlpha
+                        val scale = 1f - 0.015f * canvasCinchProgress
+                        scaleX = scale
+                        scaleY = scale
+                        if (canvasCinchProgress > 0.001f) {
+                            clip = true
+                            shape = GenericShape { size, _ ->
+                                val topInset = size.height * 0.25f * canvasCinchProgress
+                                val bottomInset = size.height * 0.34f * canvasCinchProgress
+                                addRect(
+                                    Rect(
+                                        left = 0f,
+                                        top = topInset,
+                                        right = size.width,
+                                        bottom = (size.height - bottomInset).coerceAtLeast(topInset + 1f)
+                                    )
+                                )
+                            }
+                        }
+                    }
                     .testTag("player_dynamic_video_overlay")
             )
         }
 
-        if (blurOverlayAlpha > 0.001f || videoOverlayAlpha > 0.001f) {
+        if (blurOverlayAlpha > 0.001f) {
             Box(
                 Modifier
                     .fillMaxSize()
+                    .graphicsLayer { alpha = (blurOverlayAlpha * (1f - videoOverlayAlpha)).coerceIn(0f, 1f) }
                     .background(
                         Brush.verticalGradient(
                             listOf(
@@ -509,10 +546,39 @@ fun PlayerBackgroundLayer(
                     )
             )
         }
+
+        // Spotify Canvas 护眼暗角渐层：顶部与底部加深确保控件高对比，中部安全区透亮展示 9:16 动态画面
+        if (videoOverlayAlpha > 0.001f) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = videoOverlayAlpha }
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color(0xA806060A),
+                            0.20f to Color(0x2A06060A),
+                            0.56f to Color(0x1806060A),
+                            0.78f to Color(0xA606060A),
+                            1.0f to Color(0xDE06060A)
+                        )
+                    )
+            )
+        }
+
+        // 内嵌 16:9 MV 影院哑光暗色底板（彻底收起模糊底与 Canvas 干扰）
+        if (mvMatteAlpha > 0.001f) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = mvMatteAlpha }
+                    .background(Color(0xFF141418))
+                    .testTag("player_inline_mv_matte_backdrop")
+            )
+        }
     }
 }
 
-private fun applyDynamicBgMatrix(
+internal fun applyDynamicBgMatrix(
     textureView: TextureView,
     videoWidth: Int,
     videoHeight: Int,
