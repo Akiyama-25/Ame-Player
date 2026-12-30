@@ -627,14 +627,21 @@ private fun ManualPeqSection(
                             selected = false,
                             onClick = { callbacks.onApplyUserPreset(preset) },
                             label = { Text(preset.name, maxLines = 1) },
+                            modifier = Modifier.testTag("eq_user_preset_${preset.id}"),
                             trailingIcon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "删除预设 ${preset.name}",
+                                Box(
                                     modifier = Modifier
-                                        .size(16.dp)
+                                        .size(20.dp)
                                         .clickable { callbacks.onDeleteUserPreset(preset.id) }
-                                )
+                                        .testTag("eq_delete_preset_${preset.id}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "删除预设 ${preset.name}",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
                         )
                     }

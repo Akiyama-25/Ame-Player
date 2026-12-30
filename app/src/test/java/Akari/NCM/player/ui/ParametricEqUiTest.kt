@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOn
@@ -130,8 +131,26 @@ class ParametricEqUiTest {
             EqOutputRouteStatus.SYSTEM_BYPASS to "系统通道 · 直通"
         )
 
+        val statusState = mutableStateOf(EqOutputRouteStatus.BIT_PERFECT_DIRECT)
+        composeTestRule.setContent {
+            MaterialTheme {
+                ParametricEqContent(
+                    eqState = EqState(outputRouteStatus = statusState.value),
+                    callbacks = ParametricEqCallbacks(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
         statusLabels.forEach { (status, expectedLabel) ->
-            render(EqState(outputRouteStatus = status))
+            composeTestRule.runOnUiThread {
+                statusState.value = status
+            }
+            composeTestRule.waitForIdle()
             composeTestRule.onNodeWithText(expectedLabel).assertIsDisplayed()
         }
     }
@@ -155,18 +174,34 @@ class ParametricEqUiTest {
     @Test
     fun modeTabs_invokeOnSetModeCallback() {
         var selectedMode: EqMode? = null
-        render(
-            state = EqState(mode = EqMode.MANUAL),
-            callbacks = ParametricEqCallbacks(onSetMode = { selectedMode = it })
-        )
+        val modeState = mutableStateOf(EqMode.MANUAL)
+        composeTestRule.setContent {
+            MaterialTheme {
+                ParametricEqContent(
+                    eqState = EqState(mode = modeState.value),
+                    callbacks = ParametricEqCallbacks(onSetMode = {
+                        selectedMode = it
+                        modeState.value = it
+                    }),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithTag("eq_mode_correction").performClick()
+        composeTestRule.onNodeWithTag("eq_mode_correction").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
         assertEquals(EqMode.HEADPHONE_CORRECTION, selectedMode)
 
-        composeTestRule.onNodeWithTag("eq_mode_match").performClick()
+        composeTestRule.onNodeWithTag("eq_mode_match").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
         assertEquals(EqMode.HEADPHONE_MATCH, selectedMode)
 
-        composeTestRule.onNodeWithTag("eq_mode_manual").performClick()
+        composeTestRule.onNodeWithTag("eq_mode_manual").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
         assertEquals(EqMode.MANUAL, selectedMode)
     }
 
@@ -194,9 +229,11 @@ class ParametricEqUiTest {
 
         composeTestRule.onNodeWithTag("eq_band_card_0").assertIsDisplayed()
         composeTestRule.onNodeWithTag("eq_add_band").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
         assertEquals(2, updatedBands?.size)
 
-        composeTestRule.onNodeWithText("夜间人声").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("eq_user_preset_u1").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
         assertEquals("u1", appliedPreset?.id)
     }
 
