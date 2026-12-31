@@ -2,6 +2,7 @@ package Akari.NCM.player.ui.component
 
 import Akari.NCM.player.core.eq.AudioOutputDeviceType
 import Akari.NCM.player.core.eq.EqBand
+import Akari.NCM.player.core.eq.EqCatalogSource
 import Akari.NCM.player.core.eq.EqMode
 import Akari.NCM.player.core.eq.EqOutputRouteStatus
 import Akari.NCM.player.core.eq.EqResponseCalculator
@@ -10,6 +11,8 @@ import Akari.NCM.player.core.eq.FilterType
 import Akari.NCM.player.core.eq.HeadphoneFormFactor
 import Akari.NCM.player.core.eq.MatchCompatibility
 import Akari.NCM.player.core.eq.OpraHeadphonePreset
+import Akari.NCM.player.core.eq.SquigTargetCurve
+import Akari.NCM.player.core.eq.SquiglinkParser
 import Akari.NCM.player.core.eq.UserEqPreset
 import Akari.NCM.player.ui.theme.EdgeToEdgeDialogWindowEffect
 import androidx.compose.foundation.BorderStroke
@@ -126,6 +129,8 @@ data class ParametricEqCallbacks(
     val onDeleteUserPreset: (String) -> Unit = {},
     val onSetRememberPerOutputDevice: (Boolean) -> Unit = {},
     val onSetPreferUsbHardwareVolume: (Boolean) -> Unit = {},
+    val onSetCatalogSource: (EqCatalogSource) -> Unit = {},
+    val onSetSquigTargetCurve: (SquigTargetCurve) -> Unit = {},
     val onRefreshOpraCatalog: () -> Unit = {},
     val onEnsureOpraCatalog: () -> Unit = onRefreshOpraCatalog
 )
@@ -1145,7 +1150,9 @@ private fun LazyListScope.headphoneCorrectionItems(
     item(key = "opra_correction_header", contentType = "opra_header") {
         OpraCatalogHeaderCard(
             eqState = eqState,
-            onRefresh = callbacks.onRefreshOpraCatalog
+            onRefresh = callbacks.onRefreshOpraCatalog,
+            onSetCatalogSource = callbacks.onSetCatalogSource,
+            onSetSquigTargetCurve = callbacks.onSetSquigTargetCurve
         )
     }
 
@@ -1216,7 +1223,9 @@ private fun LazyListScope.headphoneMatchItems(
     item(key = "opra_match_header", contentType = "opra_header") {
         OpraCatalogHeaderCard(
             eqState = eqState,
-            onRefresh = callbacks.onRefreshOpraCatalog
+            onRefresh = callbacks.onRefreshOpraCatalog,
+            onSetCatalogSource = callbacks.onSetCatalogSource,
+            onSetSquigTargetCurve = callbacks.onSetSquigTargetCurve
         )
     }
 
@@ -1401,7 +1410,9 @@ private fun LazyListScope.headphoneMatchItems(
 @Composable
 private fun OpraCatalogHeaderCard(
     eqState: EqState,
-    onRefresh: () -> Unit
+    onRefresh: () -> Unit,
+    onSetCatalogSource: (EqCatalogSource) -> Unit = {},
+    onSetSquigTargetCurve: (SquigTargetCurve) -> Unit = {}
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -1419,7 +1430,11 @@ private fun OpraCatalogHeaderCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "OPRA 在线耳机预设库",
+                        text = if (eqState.catalogSource == EqCatalogSource.SQUIGLINK) {
+                            "Squig.link 在线频响库"
+                        } else {
+                            "OPRA 在线耳机预设库"
+                        },
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -1457,6 +1472,76 @@ private fun OpraCatalogHeaderCard(
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(if (eqState.opraCatalog.isEmpty()) "获取" else "刷新")
                     }
+                }
+            }
+
+            // Catalog source switcher: Squig.link (live multi-site FR + local PEQ fit) vs OPRA
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = eqState.catalogSource == EqCatalogSource.SQUIGLINK,
+                    onClick = { onSetCatalogSource(EqCatalogSource.SQUIGLINK) },
+                    label = { Text("Squig.link 多站源") },
+                    modifier = Modifier.testTag("eq_source_squiglink")
+                )
+                FilterChip(
+                    selected = eqState.catalogSource == EqCatalogSource.OPRA,
+                    onClick = { onSetCatalogSource(EqCatalogSource.OPRA) },
+                    label = { Text("OPRA 预设库") },
+                    modifier = Modifier.testTag("eq_source_opra")
+                )
+            }
+
+            // Target curve selector when using Squig.link on-device AutoEQ fitting
+            if (eqState.catalogSource == EqCatalogSource.SQUIGLINK) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "目标曲线（端侧 Biquad 拟合）",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SquigTargetCurve.entries.forEach { target ->
+                            FilterChip(
+                                selected = eqState.squigTargetCurve == target,
+                                onClick = { onSetSquigTargetCurve(target) },
+                                label = { Text(target.shortLabel) },
+                                modifier = Modifier.testTag("eq_squig_target_${target.name}")
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (eqState.isFittingSquigEq) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f))
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("eq_squig_fitting"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp
+                    )
+                    Text(
+                        text = "正在下载频响曲线并在端侧拟合 AutoEQ 参数…",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
                 }
             }
 
@@ -1666,6 +1751,19 @@ private fun OpraAttributionCard(
     presetA: OpraHeadphonePreset?,
     presetB: OpraHeadphonePreset?
 ) {
+    val activePresets = listOfNotNull(presetA, presetB)
+    val hasSquig = activePresets.any {
+        it.source.equals(SquiglinkParser.SQUIGLINK_SOURCE, ignoreCase = true) || it.squigMeasurement != null
+    }
+    val hasOpra = activePresets.any {
+        !it.source.equals(SquiglinkParser.SQUIGLINK_SOURCE, ignoreCase = true) && it.squigMeasurement == null
+    }
+    val attributionTitle = when {
+        hasSquig && hasOpra -> "数据来源：Squig.link + OPRA (CC BY-SA 4.0)"
+        hasSquig -> "数据来源：Squig.link 社区频响 · 端侧 Biquad AutoEQ 拟合"
+        else -> "数据来源：OPRA (CC BY-SA 4.0)"
+    }
+
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -1678,7 +1776,7 @@ private fun OpraAttributionCard(
             verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             Text(
-                text = "数据来源：OPRA (CC BY-SA 4.0)",
+                text = attributionTitle,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface
@@ -1708,6 +1806,14 @@ private fun OpraPresetRow(
     selectionTag: String?,
     onClick: () -> Unit
 ) {
+    val subtitle = if (preset.bands.isNotEmpty()) {
+        "${preset.author} · ${preset.targetCurve} · ${preset.bands.size} 频段"
+    } else if (preset.squigMeasurement != null) {
+        "${preset.author} · ${preset.targetCurve} · 点击实时拟合"
+    } else {
+        "${preset.author} · ${preset.targetCurve}"
+    }
+
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -1737,7 +1843,7 @@ private fun OpraPresetRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${preset.author} · ${preset.targetCurve} · ${preset.bands.size} 频段",
+                    text = subtitle,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

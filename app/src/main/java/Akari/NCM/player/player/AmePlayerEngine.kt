@@ -90,6 +90,7 @@ import Akari.NCM.player.core.eq.AudioDeviceEqProfile
 import Akari.NCM.player.core.eq.AudioOutputDevice
 import Akari.NCM.player.core.eq.AutoEqDeviceSwitchPlanner
 import Akari.NCM.player.core.eq.EqBand
+import Akari.NCM.player.core.eq.EqCatalogSource
 import Akari.NCM.player.core.eq.EqMode
 import Akari.NCM.player.core.eq.EqOutputRouteStatus
 import Akari.NCM.player.core.eq.EqPrefs
@@ -99,6 +100,8 @@ import Akari.NCM.player.core.eq.HeadphoneMatchEngine
 import Akari.NCM.player.core.eq.NativeEqBridge
 import Akari.NCM.player.core.eq.OpraHeadphonePreset
 import Akari.NCM.player.core.eq.OpraRepository
+import Akari.NCM.player.core.eq.SquigTargetCurve
+import Akari.NCM.player.core.eq.SquiglinkRepository
 import Akari.NCM.player.core.eq.UserEqPreset
 import Akari.NCM.player.data.UserSessionManager
 import Akari.NCM.player.data.UsbAudioManager
@@ -183,9 +186,12 @@ class AmePlayerEngine @Inject constructor(
 
     val parametricEqAudioProcessor = ParametricEqAudioProcessor()
     private val opraRepository = OpraRepository()
+    private val squiglinkRepository = SquiglinkRepository()
     private val _eqState = MutableStateFlow(EqState())
     override val eqState: StateFlow<EqState> = _eqState.asStateFlow()
     private var opraFetchJob: Job? = null
+    private var squigFitJobA: Job? = null
+    private var squigFitJobB: Job? = null
     @Volatile
     private var lastExclusiveEffectiveVol: Float = 1.0f
     private var lastBoundOutputDeviceKey: String? = null
@@ -3862,7 +3868,9 @@ class AmePlayerEngine @Inject constructor(
             activeOutputDeviceName = initialOutput.displayName,
             activeOutputDeviceType = initialOutput.type,
             savedDeviceProfileCount = EqPrefs.getDeviceProfilesMap().size,
-            preferUsbHardwareVolume = EqPrefs.getPreferUsbHardwareVolume()
+            preferUsbHardwareVolume = EqPrefs.getPreferUsbHardwareVolume(),
+            catalogSource = EqPrefs.getCatalogSource(),
+            squigTargetCurve = EqPrefs.getSquigTargetCurve()
         )
     }
 
@@ -3906,6 +3914,8 @@ class AmePlayerEngine @Inject constructor(
         EqPrefs.setUserPresets(state.userPresets)
         EqPrefs.setRememberPerOutputDevice(state.rememberPerOutputDevice)
         EqPrefs.setPreferUsbHardwareVolume(state.preferUsbHardwareVolume)
+        EqPrefs.setCatalogSource(state.catalogSource)
+        EqPrefs.setSquigTargetCurve(state.squigTargetCurve)
 
         if (state.mode == EqMode.MANUAL) {
             EqPrefs.clearActiveOpraCache()
@@ -4123,21 +4133,105 @@ class AmePlayerEngine @Inject constructor(
     }
 
     override fun selectOpraHeadphoneA(preset: OpraHeadphonePreset?) {
-        val current = _eqState.value
-        _eqState.value = current.copy(selectedHeadphoneA = preset)
-        if (preset == null && current.selectedHeadphoneB == null) {
-            EqPrefs.clearActiveOpraCache()
+        squigFitJobA?.cancel()
+        squigFitJobA = null
+        if (preset == null) {
+            val current = _eqState.value
+            _eqState.value = current.copy(
+                selectedHeadphoneA = null,
+                isFittingSquigEq = squigFitJobB?.isActive == true
+            )
+            if (current.selectedHeadphoneB == null) {
+                EqPrefs.clearActiveOpraCache()
+            }
+            recomputeAndApplyEq()
+            return
         }
+        if (preset.squigMeasurement != null && preset.bands.isEmpty()) {
+            fitAndApplySquigPreset(preset = preset, isSlotA = true)
+            return
+        }
+        _eqState.value = _eqState.value.copy(
+            selectedHeadphoneA = preset,
+            opraError = null,
+            isFittingSquigEq = squigFitJobB?.isActive == true
+        )
         recomputeAndApplyEq()
     }
 
     override fun selectOpraHeadphoneB(preset: OpraHeadphonePreset?) {
-        val current = _eqState.value
-        _eqState.value = current.copy(selectedHeadphoneB = preset)
-        if (preset == null && current.selectedHeadphoneA == null) {
-            EqPrefs.clearActiveOpraCache()
+        squigFitJobB?.cancel()
+        squigFitJobB = null
+        if (preset == null) {
+            val current = _eqState.value
+            _eqState.value = current.copy(
+                selectedHeadphoneB = null,
+                isFittingSquigEq = squigFitJobA?.isActive == true
+            )
+            if (current.selectedHeadphoneA == null) {
+                EqPrefs.clearActiveOpraCache()
+            }
+            recomputeAndApplyEq()
+            return
         }
+        if (preset.squigMeasurement != null && preset.bands.isEmpty()) {
+            fitAndApplySquigPreset(preset = preset, isSlotA = false)
+            return
+        }
+        _eqState.value = _eqState.value.copy(
+            selectedHeadphoneB = preset,
+            opraError = null,
+            isFittingSquigEq = squigFitJobA?.isActive == true
+        )
         recomputeAndApplyEq()
+    }
+
+    private fun fitAndApplySquigPreset(
+        preset: OpraHeadphonePreset,
+        isSlotA: Boolean
+    ) {
+        val targetCurve = _eqState.value.squigTargetCurve
+        val sampleRate = currentEqSampleRate()
+        _eqState.value = _eqState.value.copy(
+            isFittingSquigEq = true,
+            opraError = null
+        )
+        val job = scope.launch {
+            val result = squiglinkRepository.resolveAndFitPreset(
+                preset = preset,
+                targetCurve = targetCurve,
+                sampleRate = sampleRate
+            )
+            val otherActive = if (isSlotA) squigFitJobB?.isActive == true else squigFitJobA?.isActive == true
+            result.onSuccess { fitted ->
+                val current = _eqState.value
+                _eqState.value = if (isSlotA) {
+                    current.copy(
+                        selectedHeadphoneA = fitted,
+                        isFittingSquigEq = otherActive,
+                        opraError = null
+                    )
+                } else {
+                    current.copy(
+                        selectedHeadphoneB = fitted,
+                        isFittingSquigEq = otherActive,
+                        opraError = null
+                    )
+                }
+                recomputeAndApplyEq()
+            }.onFailure { err ->
+                _eqState.value = _eqState.value.copy(
+                    isFittingSquigEq = otherActive,
+                    opraError = err.message ?: "频响下载或拟合失败"
+                )
+                AppLogger.w("AME_SQUIG", "Failed to fit '${preset.displayName}': ${err.message}")
+            }
+        }
+        if (isSlotA) {
+            squigFitJobA = job
+        } else {
+            squigFitJobB = job
+        }
     }
 
     override fun saveUserEqPreset(name: String) {
@@ -4203,26 +4297,80 @@ class AmePlayerEngine @Inject constructor(
         applyEffectiveVolume()
     }
 
+    override fun setEqCatalogSource(source: EqCatalogSource) {
+        val current = _eqState.value
+        if (current.catalogSource == source) return
+        EqPrefs.setCatalogSource(source)
+        _eqState.value = current.copy(
+            catalogSource = source,
+            opraCatalog = emptyList(),
+            opraError = null
+        )
+        refreshOpraCatalog(forceRefresh = false)
+    }
+
+    override fun setSquigTargetCurve(target: SquigTargetCurve) {
+        val current = _eqState.value
+        if (current.squigTargetCurve == target) return
+        EqPrefs.setSquigTargetCurve(target)
+        val relabeledCatalog = if (current.catalogSource == EqCatalogSource.SQUIGLINK) {
+            squiglinkRepository.relabelCatalogTarget(current.opraCatalog, target)
+        } else {
+            current.opraCatalog
+        }
+        _eqState.value = current.copy(
+            squigTargetCurve = target,
+            opraCatalog = relabeledCatalog
+        )
+        // Re-fit active Squig.link headphone(s) immediately using cached raw FR curves
+        current.selectedHeadphoneA?.takeIf { it.squigMeasurement != null }?.let { activeA ->
+            squigFitJobA?.cancel()
+            fitAndApplySquigPreset(activeA.copy(bands = emptyList()), isSlotA = true)
+        }
+        if (current.mode == EqMode.HEADPHONE_MATCH) {
+            current.selectedHeadphoneB?.takeIf { it.squigMeasurement != null }?.let { activeB ->
+                squigFitJobB?.cancel()
+                fitAndApplySquigPreset(activeB.copy(bands = emptyList()), isSlotA = false)
+            }
+        }
+    }
+
     override fun refreshOpraCatalog(forceRefresh: Boolean) {
-        if (!forceRefresh && (_eqState.value.opraCatalog.isNotEmpty() || _eqState.value.isOpraLoading)) return
+        val current = _eqState.value
+        if (!forceRefresh && (current.opraCatalog.isNotEmpty() || current.isOpraLoading)) return
         opraFetchJob?.cancel()
-        _eqState.value = _eqState.value.copy(isOpraLoading = true, opraError = null)
-        AppLogger.i("AME_OPRA", "refreshOpraCatalog started (forceRefresh=$forceRefresh)")
+        val source = current.catalogSource
+        val targetCurve = current.squigTargetCurve
+        _eqState.value = current.copy(isOpraLoading = true, opraError = null)
+        AppLogger.i("AME_OPRA", "refreshOpraCatalog started (source=$source, forceRefresh=$forceRefresh)")
         opraFetchJob = scope.launch {
-            val result = opraRepository.fetchOnlineCatalog(forceRefresh = forceRefresh)
+            val result = when (source) {
+                EqCatalogSource.SQUIGLINK -> squiglinkRepository.fetchOnlineCatalog(
+                    forceRefresh = forceRefresh,
+                    targetCurve = targetCurve
+                )
+                EqCatalogSource.OPRA -> opraRepository.fetchOnlineCatalog(forceRefresh = forceRefresh)
+            }
+            // Discard stale result if user switched catalog source while fetching
+            if (_eqState.value.catalogSource != source) return@launch
             result.onSuccess { catalog ->
                 _eqState.value = _eqState.value.copy(
                     isOpraLoading = false,
                     opraError = null,
                     opraCatalog = catalog
                 )
-                AppLogger.i("AME_OPRA", "refreshOpraCatalog applied ${catalog.size} presets to EqState")
+                AppLogger.i("AME_OPRA", "refreshOpraCatalog applied ${catalog.size} presets from $source to EqState")
             }.onFailure { err ->
+                val defaultMsg = if (source == EqCatalogSource.SQUIGLINK) {
+                    "无法加载 Squig.link 在线目录"
+                } else {
+                    "无法加载 OPRA 在线目录"
+                }
                 _eqState.value = _eqState.value.copy(
                     isOpraLoading = false,
-                    opraError = err.message ?: "无法加载 OPRA 在线目录"
+                    opraError = err.message ?: defaultMsg
                 )
-                AppLogger.w("AME_OPRA", "refreshOpraCatalog failed: ${err.message}")
+                AppLogger.w("AME_OPRA", "refreshOpraCatalog ($source) failed: ${err.message}")
             }
         }
     }
@@ -4241,6 +4389,8 @@ class AmePlayerEngine @Inject constructor(
         interTrackWaitJob?.cancel()
         prefetchLoudnessJob?.cancel()
         opraFetchJob?.cancel()
+        squigFitJobA?.cancel()
+        squigFitJobB?.cancel()
         loudnessManager.cancelPrefetch()
         persistPlaylistJob?.cancel()
         scanJob?.cancel()

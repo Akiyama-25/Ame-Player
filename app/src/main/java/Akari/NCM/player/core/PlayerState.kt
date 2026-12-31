@@ -146,6 +146,8 @@ interface PlayerController {
     fun deleteUserEqPreset(presetId: String) {}
     fun setEqRememberPerOutputDevice(enabled: Boolean) {}
     fun setUsbPreferHardwareVolume(enabled: Boolean) {}
+    fun setEqCatalogSource(source: Akari.NCM.player.core.eq.EqCatalogSource) {}
+    fun setSquigTargetCurve(target: Akari.NCM.player.core.eq.SquigTargetCurve) {}
     fun refreshOpraCatalog(forceRefresh: Boolean = false) {}
     fun switchCurrentTrackQuality(quality: QualityLevel) {}
     fun insertAsNext(media: PlayableMedia)

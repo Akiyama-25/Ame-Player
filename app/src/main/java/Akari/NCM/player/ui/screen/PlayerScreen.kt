@@ -311,6 +311,8 @@ fun PlayerScreen(
             onDeleteUserPreset = { playerController.deleteUserEqPreset(it) },
             onSetRememberPerOutputDevice = { playerController.setEqRememberPerOutputDevice(it) },
             onSetPreferUsbHardwareVolume = { playerController.setUsbPreferHardwareVolume(it) },
+            onSetCatalogSource = { playerController.setEqCatalogSource(it) },
+            onSetSquigTargetCurve = { playerController.setSquigTargetCurve(it) },
             onRefreshOpraCatalog = { playerController.refreshOpraCatalog(forceRefresh = true) },
             onEnsureOpraCatalog = { playerController.refreshOpraCatalog(forceRefresh = false) }
         )

@@ -384,4 +384,53 @@ class ParametricEqUiTest {
         composeTestRule.onNodeWithText("预设加载失败：网络不可用").assertIsDisplayed()
         composeTestRule.onNodeWithText("重试").assertIsDisplayed()
     }
+
+    @Test
+    fun squiglinkMode_rendersSourceAndTargetSelectorsFittingBannerAndAttribution() {
+        var switchedSource: Akari.NCM.player.core.eq.EqCatalogSource? = null
+        var switchedTarget: Akari.NCM.player.core.eq.SquigTargetCurve? = null
+
+        val squigPreset = OpraHeadphonePreset(
+            id = "squig:superreview_iem:moondrop starfield 3",
+            vendor = "Moondrop",
+            model = "Starfield 3",
+            formFactor = HeadphoneFormFactor.IN_EAR,
+            author = "Super* Review",
+            targetCurve = "Harman IE 2019 (711)",
+            source = "Squig.link",
+            bands = listOf(EqBand(FilterType.LOW_SHELF, 105.0, 3.5, 0.71, true)),
+            license = "Squig.link Community Measurements",
+            squigMeasurement = Akari.NCM.player.core.eq.SquigMeasurementRef(
+                siteId = "superreview_iem",
+                siteName = "Super* Review",
+                dataBaseUrl = "https://squig.link/data",
+                fileStem = "Moondrop Starfield 3"
+            )
+        )
+
+        render(
+            state = EqState(
+                mode = EqMode.HEADPHONE_CORRECTION,
+                catalogSource = Akari.NCM.player.core.eq.EqCatalogSource.SQUIGLINK,
+                squigTargetCurve = Akari.NCM.player.core.eq.SquigTargetCurve.AUTO,
+                isFittingSquigEq = true,
+                opraCatalog = listOf(squigPreset),
+                selectedHeadphoneA = squigPreset
+            ),
+            callbacks = ParametricEqCallbacks(
+                onSetCatalogSource = { switchedSource = it },
+                onSetSquigTargetCurve = { switchedTarget = it }
+            )
+        )
+
+        composeTestRule.onNodeWithText("Squig.link 在线频响库").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("eq_squig_fitting").assertIsDisplayed()
+        composeTestRule.onNodeWithText("数据来源：Squig.link 社区频响 · 端侧 Biquad AutoEQ 拟合").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("eq_squig_target_ORATORY_IE").performClick()
+        assertEquals(Akari.NCM.player.core.eq.SquigTargetCurve.ORATORY_IE, switchedTarget)
+
+        composeTestRule.onNodeWithTag("eq_source_opra").performClick()
+        assertEquals(Akari.NCM.player.core.eq.EqCatalogSource.OPRA, switchedSource)
+    }
 }

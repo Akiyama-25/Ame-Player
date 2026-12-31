@@ -1910,6 +1910,8 @@ fun MainScreen(
                         onDeleteUserPreset = { playerEngine.deleteUserEqPreset(it) },
                         onSetRememberPerOutputDevice = { playerEngine.setEqRememberPerOutputDevice(it) },
                         onSetPreferUsbHardwareVolume = { playerEngine.setUsbPreferHardwareVolume(it) },
+                        onSetCatalogSource = { playerEngine.setEqCatalogSource(it) },
+                        onSetSquigTargetCurve = { playerEngine.setSquigTargetCurve(it) },
                         onRefreshOpraCatalog = { playerEngine.refreshOpraCatalog(forceRefresh = true) },
                         onEnsureOpraCatalog = { playerEngine.refreshOpraCatalog(forceRefresh = false) }
                     )
@@ -2007,6 +2009,8 @@ fun MainScreen(
                         onDeleteUserPreset = { playerEngine.deleteUserEqPreset(it) },
                         onSetRememberPerOutputDevice = { playerEngine.setEqRememberPerOutputDevice(it) },
                         onSetPreferUsbHardwareVolume = { playerEngine.setUsbPreferHardwareVolume(it) },
+                        onSetCatalogSource = { playerEngine.setEqCatalogSource(it) },
+                        onSetSquigTargetCurve = { playerEngine.setSquigTargetCurve(it) },
                         onRefreshOpraCatalog = { playerEngine.refreshOpraCatalog(forceRefresh = true) },
                         onEnsureOpraCatalog = { playerEngine.refreshOpraCatalog(forceRefresh = false) }
                     )

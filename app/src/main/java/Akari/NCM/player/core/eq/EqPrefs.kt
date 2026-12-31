@@ -47,6 +47,8 @@ object EqPrefs {
     private const val KEY_DEVICE_PROFILES_MAP = "device_profiles_map"
     private const val KEY_ACTIVE_OPRA_HEADPHONE_A = "active_opra_headphone_a"
     private const val KEY_ACTIVE_OPRA_HEADPHONE_B = "active_opra_headphone_b"
+    private const val KEY_CATALOG_SOURCE = "eq_catalog_source"
+    private const val KEY_SQUIG_TARGET_CURVE = "eq_squig_target_curve"
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -121,6 +123,24 @@ object EqPrefs {
     /** Default false: use smooth software volume unless user enables DAC hardware volume preference. */
     fun getPreferUsbHardwareVolume(): Boolean = getBoolean(KEY_PREFER_USB_HARDWARE_VOLUME, false)
     fun setPreferUsbHardwareVolume(enabled: Boolean) = putBoolean(KEY_PREFER_USB_HARDWARE_VOLUME, enabled)
+
+    fun getCatalogSource(): EqCatalogSource {
+        val raw = getString(KEY_CATALOG_SOURCE) ?: return EqCatalogSource.SQUIGLINK
+        return EqCatalogSource.entries.firstOrNull { it.name == raw } ?: EqCatalogSource.SQUIGLINK
+    }
+
+    fun setCatalogSource(source: EqCatalogSource) {
+        putString(KEY_CATALOG_SOURCE, source.name)
+    }
+
+    fun getSquigTargetCurve(): SquigTargetCurve {
+        val raw = getString(KEY_SQUIG_TARGET_CURVE) ?: return SquigTargetCurve.AUTO
+        return SquigTargetCurve.entries.firstOrNull { it.name == raw } ?: SquigTargetCurve.AUTO
+    }
+
+    fun setSquigTargetCurve(target: SquigTargetCurve) {
+        putString(KEY_SQUIG_TARGET_CURVE, target.name)
+    }
 
     fun getDeviceProfilesMap(): Map<String, AudioDeviceEqProfile> {
         val raw = getString(KEY_DEVICE_PROFILES_MAP) ?: return emptyMap()

@@ -60,6 +60,48 @@ enum class EqOutputRouteStatus {
 }
 
 @Serializable
+enum class EqCatalogSource {
+    SQUIGLINK,
+    OPRA
+}
+
+@Serializable
+enum class SquigMeasurementRig(val shortLabel: String) {
+    IEC_711("711"),
+    BK_5128("5128"),
+    OVER_EAR_GRAS("头戴")
+}
+
+@Serializable
+enum class SquigChannelFileStyle {
+    LR_PLAIN,
+    LR_NUMBERED,
+    SINGLE_TXT
+}
+
+@Serializable
+enum class SquigTargetCurve(val displayName: String, val shortLabel: String) {
+    AUTO("自动匹配目标", "自动"),
+    HARMAN_IE_2019("Harman IE 2019", "Harman IE"),
+    ORATORY_IE("oratory1990 In-Ear", "oratory IE"),
+    JM1_5128("JM-1 + Harman (5128)", "JM-1"),
+    HARMAN_OE_2018("Harman OE 2018", "Harman OE"),
+    ORATORY_OE("oratory1990 Optimum HiFi", "Optimum OE"),
+    DF_5128_TILT("DF 5128 (-1 dB/oct)", "DF 5128")
+}
+
+@Serializable
+@Immutable
+data class SquigMeasurementRef(
+    val siteId: String,
+    val siteName: String,
+    val dataBaseUrl: String,
+    val fileStem: String,
+    val rig: SquigMeasurementRig = SquigMeasurementRig.IEC_711,
+    val preferredChannelStyle: SquigChannelFileStyle = SquigChannelFileStyle.LR_PLAIN
+)
+
+@Serializable
 @Immutable
 data class OpraHeadphonePreset(
     val id: String,
@@ -71,14 +113,21 @@ data class OpraHeadphonePreset(
     val source: String = "OPRA",
     val bands: List<EqBand>,
     val originalPreampDb: Double = 0.0,
-    val license: String = "CC BY-SA 4.0"
+    val license: String = "CC BY-SA 4.0",
+    val squigMeasurement: SquigMeasurementRef? = null
 ) {
     @Transient
-    val displayName: String = "$vendor $model".trim()
+    val displayName: String = if (vendor.isBlank()) {
+        model.trim()
+    } else if (model.trim().startsWith(vendor.trim(), ignoreCase = true)) {
+        model.trim()
+    } else {
+        "$vendor $model".trim()
+    }
 
     @Transient
     internal val searchIndex: String =
-        "$displayName\u0000$author\u0000$targetCurve".lowercase(Locale.ROOT)
+        "$displayName\u0000$vendor\u0000$model\u0000$author\u0000$targetCurve\u0000$source".lowercase(Locale.ROOT)
 }
 
 @Serializable
@@ -126,6 +175,9 @@ data class EqState(
     val preferUsbHardwareVolume: Boolean = false,
     val isUsbHardwareVolumeActive: Boolean = false,
     val outputRouteStatus: EqOutputRouteStatus = EqOutputRouteStatus.SYSTEM_BYPASS,
+    val catalogSource: EqCatalogSource = EqCatalogSource.SQUIGLINK,
+    val squigTargetCurve: SquigTargetCurve = SquigTargetCurve.AUTO,
+    val isFittingSquigEq: Boolean = false,
     val isOpraLoading: Boolean = false,
     val opraError: String? = null,
     val opraCatalog: List<OpraHeadphonePreset> = emptyList()
