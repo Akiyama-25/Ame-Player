@@ -1,5 +1,6 @@
 package Akari.NCM.player.ui.component
 
+import Akari.NCM.player.core.eq.AudioOutputDeviceType
 import Akari.NCM.player.core.eq.EqBand
 import Akari.NCM.player.core.eq.EqMode
 import Akari.NCM.player.core.eq.EqOutputRouteStatus
@@ -10,6 +11,7 @@ import Akari.NCM.player.core.eq.HeadphoneFormFactor
 import Akari.NCM.player.core.eq.MatchCompatibility
 import Akari.NCM.player.core.eq.OpraHeadphonePreset
 import Akari.NCM.player.core.eq.UserEqPreset
+import Akari.NCM.player.ui.theme.EdgeToEdgeDialogWindowEffect
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -21,10 +23,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -34,13 +41,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.Cable
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Speaker
+import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -104,7 +115,6 @@ private const val SEARCH_DEBOUNCE_MS = 100L
 
 data class ParametricEqCallbacks(
     val onSetEnabled: (Boolean) -> Unit = {},
-    val onSetBypassed: (Boolean) -> Unit = {},
     val onSetMode: (EqMode) -> Unit = {},
     val onUpdateManualBands: (List<EqBand>) -> Unit = {},
     val onSetAutoPreamp: (Boolean) -> Unit = {},
@@ -114,7 +124,7 @@ data class ParametricEqCallbacks(
     val onSaveUserPreset: (String) -> Unit = {},
     val onApplyUserPreset: (UserEqPreset) -> Unit = {},
     val onDeleteUserPreset: (String) -> Unit = {},
-    val onSetRememberPerUsbDevice: (Boolean) -> Unit = {},
+    val onSetRememberPerOutputDevice: (Boolean) -> Unit = {},
     val onSetPreferUsbHardwareVolume: (Boolean) -> Unit = {},
     val onRefreshOpraCatalog: () -> Unit = {},
     val onEnsureOpraCatalog: () -> Unit = onRefreshOpraCatalog
@@ -147,13 +157,18 @@ fun ParametricEqSheet(
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        dragHandle = { BottomSheetDefaults.DragHandle() }
+        dragHandle = { BottomSheetDefaults.DragHandle() },
+        contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
     ) {
+        EdgeToEdgeDialogWindowEffect()
+        val bottomInset = WindowInsets.navigationBars.union(WindowInsets.ime)
+            .asPaddingValues()
+            .calculateBottomPadding()
         ParametricEqContent(
             eqState = eqState,
             callbacks = callbacks,
             modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp)
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = bottomInset + 28.dp)
         )
     }
 }
@@ -216,8 +231,7 @@ fun ParametricEqContent(
         item(key = "eq_header", contentType = "header") {
             HeaderSection(
                 eqState = eqState,
-                onSetEnabled = callbacks.onSetEnabled,
-                onSetBypassed = callbacks.onSetBypassed
+                onSetEnabled = callbacks.onSetEnabled
             )
         }
 
@@ -276,7 +290,7 @@ fun ParametricEqContent(
                 )
                 DeviceAndSafetyFooter(
                     eqState = eqState,
-                    onSetRememberPerUsbDevice = callbacks.onSetRememberPerUsbDevice,
+                    onSetRememberPerOutputDevice = callbacks.onSetRememberPerOutputDevice,
                     onSetPreferUsbHardwareVolume = callbacks.onSetPreferUsbHardwareVolume
                 )
             }
@@ -439,8 +453,7 @@ private fun EqModeTabsSection(
 @Composable
 private fun HeaderSection(
     eqState: EqState,
-    onSetEnabled: (Boolean) -> Unit,
-    onSetBypassed: (Boolean) -> Unit
+    onSetEnabled: (Boolean) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
@@ -477,14 +490,13 @@ private fun HeaderSection(
                 modifier = Modifier.weight(1f, fill = false)
             )
 
-            Spacer(modifier = Modifier.weight(1f))
-
-            FilterChip(
-                selected = eqState.isBypassed,
-                onClick = { onSetBypassed(!eqState.isBypassed) },
-                label = { Text("旁路对比", maxLines = 1) },
-                modifier = Modifier.testTag("eq_bypass_toggle")
-            )
+            val outputName = eqState.activeOutputDeviceName?.takeIf { it.isNotBlank() }
+            if (outputName != null) {
+                ActiveOutputDevicePill(
+                    deviceName = outputName,
+                    deviceType = eqState.activeOutputDeviceType
+                )
+            }
         }
 
         Text(
@@ -493,6 +505,47 @@ private fun HeaderSection(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontWeight = FontWeight.Medium
         )
+    }
+}
+
+@Composable
+private fun ActiveOutputDevicePill(
+    deviceName: String,
+    deviceType: AudioOutputDeviceType,
+    modifier: Modifier = Modifier
+) {
+    val icon = when (deviceType) {
+        AudioOutputDeviceType.BLUETOOTH -> Icons.Rounded.BluetoothAudio
+        AudioOutputDeviceType.USB_AUDIO -> Icons.Rounded.Usb
+        AudioOutputDeviceType.WIRED_HEADSET -> Icons.Rounded.Headphones
+        AudioOutputDeviceType.LINE_OUT, AudioOutputDeviceType.HDMI -> Icons.Rounded.Cable
+        AudioOutputDeviceType.BUILTIN_SPEAKER, AudioOutputDeviceType.OTHER -> Icons.Rounded.Speaker
+    }
+    Surface(
+        modifier = modifier.testTag("eq_active_output_device_pill"),
+        shape = RoundedCornerShape(100.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = deviceName,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -1773,7 +1826,7 @@ private fun WarningBanner(
 @Composable
 private fun DeviceAndSafetyFooter(
     eqState: EqState,
-    onSetRememberPerUsbDevice: (Boolean) -> Unit,
+    onSetRememberPerOutputDevice: (Boolean) -> Unit,
     onSetPreferUsbHardwareVolume: (Boolean) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1786,28 +1839,42 @@ private fun DeviceAndSafetyFooter(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { onSetRememberPerUsbDevice(!eqState.rememberPerUsbDevice) }
+                .clickable { onSetRememberPerOutputDevice(!eqState.rememberPerOutputDevice) }
                 .padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val deviceLabel = eqState.boundUsbDeviceName
-            Text(
-                text = if (!deviceLabel.isNullOrBlank()) {
-                    "按 USB 设备记住 EQ 预设（$deviceLabel）"
-                } else {
-                    "按 USB 设备记住 EQ 预设"
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
+            val deviceLabel = eqState.activeOutputDeviceName?.takeIf { it.isNotBlank() }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "按输出设备自动切换 EQ 预设",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val subtitle = buildString {
+                    if (deviceLabel != null) {
+                        append("当前设备：$deviceLabel")
+                        if (eqState.savedDeviceProfileCount > 0) {
+                            append(" · 已记忆 ${eqState.savedDeviceProfileCount} 个设备")
+                        }
+                    } else {
+                        append("切换蓝牙、有线、USB 或扬声器时自动切换方案")
+                    }
+                }
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             Spacer(modifier = Modifier.width(12.dp))
             Switch(
-                checked = eqState.rememberPerUsbDevice,
-                onCheckedChange = onSetRememberPerUsbDevice,
-                modifier = Modifier.testTag("eq_remember_usb_switch")
+                checked = eqState.rememberPerOutputDevice,
+                onCheckedChange = onSetRememberPerOutputDevice,
+                modifier = Modifier.testTag("eq_remember_device_switch")
             )
         }
 

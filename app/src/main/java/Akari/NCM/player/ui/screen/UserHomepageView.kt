@@ -76,7 +76,8 @@ fun UserHomepageView(
     refreshTrigger: Int = 0,
     onPlaylistClick: (OnlinePlaylistTarget) -> Unit,
     onDailyRecommendClick: () -> Unit,
-    onInfinitePlayClick: ((InfinitePlayMode, List<PlayableMedia>, String) -> Unit)? = null
+    onInfinitePlayClick: ((InfinitePlayMode, List<PlayableMedia>, String) -> Unit)? = null,
+    applyNavBarBottomInset: Boolean = false
 ) {
     val mode by sessionManager.homepageModeState.collectAsState()
     
@@ -94,10 +95,22 @@ fun UserHomepageView(
                 refreshTrigger = refreshTrigger,
                 onPlaylistClick = onPlaylistClick,
                 onDailyRecommendClick = onDailyRecommendClick,
-                onInfinitePlayClick = onInfinitePlayClick
+                onInfinitePlayClick = onInfinitePlayClick,
+                applyNavBarBottomInset = applyNavBarBottomInset
             )
-            HomepageMode.DAILY_ONLY -> DailyOnlyHomepage(ncmApi, sessionManager, refreshTrigger, onPlaylistClick)
-            HomepageMode.HIGH_QUALITY_ONLY -> HighQualityOnlyHomepage(ncmApi, refreshTrigger, onPlaylistClick)
+            HomepageMode.DAILY_ONLY -> DailyOnlyHomepage(
+                ncmApi = ncmApi,
+                sessionManager = sessionManager,
+                refreshTrigger = refreshTrigger,
+                onPlaylistClick = onPlaylistClick,
+                applyNavBarBottomInset = applyNavBarBottomInset
+            )
+            HomepageMode.HIGH_QUALITY_ONLY -> HighQualityOnlyHomepage(
+                ncmApi = ncmApi,
+                refreshTrigger = refreshTrigger,
+                onPlaylistClick = onPlaylistClick,
+                applyNavBarBottomInset = applyNavBarBottomInset
+            )
         }
     }
 }
@@ -109,7 +122,8 @@ internal fun DiscoverBlocksHomepage(
     refreshTrigger: Int = 0,
     onPlaylistClick: (OnlinePlaylistTarget) -> Unit,
     onDailyRecommendClick: () -> Unit,
-    onInfinitePlayClick: ((InfinitePlayMode, List<PlayableMedia>, String) -> Unit)? = null
+    onInfinitePlayClick: ((InfinitePlayMode, List<PlayableMedia>, String) -> Unit)? = null,
+    applyNavBarBottomInset: Boolean = false
 ) {
     val cookieState by sessionManager.cookieState.collectAsState()
     val isLoggedIn = remember(cookieState) { sessionManager.isLoggedIn() }
@@ -268,9 +282,15 @@ internal fun DiscoverBlocksHomepage(
                 baseTextStyle.copy(fontSize = creativeTitleSize, lineHeight = creativeLineHeight)
             }
 
+            val navBarBottom = if (applyNavBarBottomInset) {
+                WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            } else {
+                0.dp
+            }
+
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 96.dp)
+                contentPadding = PaddingValues(bottom = navBarBottom + 96.dp)
             ) {
                 // Dragon Balls
                 if (dragonBalls.isNotEmpty()) {
@@ -499,7 +519,13 @@ internal fun DiscoverBlocksHomepage(
 }
 
 @Composable
-internal fun DailyOnlyHomepage(ncmApi: NcmApi, sessionManager: UserSessionManager, refreshTrigger: Int = 0, onPlaylistClick: (OnlinePlaylistTarget) -> Unit) {
+internal fun DailyOnlyHomepage(
+    ncmApi: NcmApi,
+    sessionManager: UserSessionManager,
+    refreshTrigger: Int = 0,
+    onPlaylistClick: (OnlinePlaylistTarget) -> Unit,
+    applyNavBarBottomInset: Boolean = false
+) {
     var playlists by remember { mutableStateOf(emptyList<NcmUserPlaylist>()) }
     var isLoading by remember { mutableStateOf(true) }
     val cookieState by sessionManager.cookieState.collectAsState()
@@ -528,13 +554,22 @@ internal fun DailyOnlyHomepage(ncmApi: NcmApi, sessionManager: UserSessionManage
                 LoadingIndicator()
             }
         } else {
-            PlaylistGrid(playlists, onPlaylistClick)
+            PlaylistGrid(
+                playlists = playlists,
+                onPlaylistClick = onPlaylistClick,
+                applyNavBarBottomInset = applyNavBarBottomInset
+            )
         }
     }
 }
 
 @Composable
-internal fun HighQualityOnlyHomepage(ncmApi: NcmApi, refreshTrigger: Int = 0, onPlaylistClick: (OnlinePlaylistTarget) -> Unit) {
+internal fun HighQualityOnlyHomepage(
+    ncmApi: NcmApi,
+    refreshTrigger: Int = 0,
+    onPlaylistClick: (OnlinePlaylistTarget) -> Unit,
+    applyNavBarBottomInset: Boolean = false
+) {
     var playlists by remember { mutableStateOf(emptyList<NcmUserPlaylist>()) }
     var isLoading by remember { mutableStateOf(true) }
 
@@ -554,7 +589,11 @@ internal fun HighQualityOnlyHomepage(ncmApi: NcmApi, refreshTrigger: Int = 0, on
                 LoadingIndicator()
             }
         } else {
-            PlaylistGrid(playlists, onPlaylistClick)
+            PlaylistGrid(
+                playlists = playlists,
+                onPlaylistClick = onPlaylistClick,
+                applyNavBarBottomInset = applyNavBarBottomInset
+            )
         }
     }
 }
@@ -563,8 +602,14 @@ internal fun HighQualityOnlyHomepage(ncmApi: NcmApi, refreshTrigger: Int = 0, on
 internal fun PlaylistGrid(
     playlists: List<NcmUserPlaylist>,
     onPlaylistClick: (OnlinePlaylistTarget) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    applyNavBarBottomInset: Boolean = false
 ) {
+    val navBarBottom = if (applyNavBarBottomInset) {
+        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    } else {
+        0.dp
+    }
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val width = maxWidth
         val isExpanded = width >= 840.dp
@@ -580,10 +625,7 @@ internal fun PlaylistGrid(
             isMedium -> 16.dp
             else -> 12.dp
         }
-        val bottomPadding = when {
-            isExpanded -> 96.dp
-            else -> 96.dp
-        }
+        val bottomPadding = navBarBottom + 96.dp
         val horizontalSpacing = when {
             isExpanded -> 16.dp
             isMedium -> 14.dp

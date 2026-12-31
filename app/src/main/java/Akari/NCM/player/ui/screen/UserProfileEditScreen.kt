@@ -208,8 +208,10 @@ fun UserProfileEditSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
     ) {
+        Akari.NCM.player.ui.theme.EdgeToEdgeDialogWindowEffect()
         UserProfileEditContent(
             sessionManager = sessionManager,
             ncmApi = ncmApi,

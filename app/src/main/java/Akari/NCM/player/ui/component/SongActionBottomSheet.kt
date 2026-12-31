@@ -2,6 +2,7 @@ package Akari.NCM.player.ui.component
 
 import Akari.NCM.player.core.PlayableMedia
 import Akari.NCM.player.data.CustomPlaylist
+import Akari.NCM.player.ui.theme.EdgeToEdgeDialogWindowEffect
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -55,8 +56,10 @@ fun SongActionBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.background,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        dragHandle = { BottomSheetDefaults.DragHandle() }
+        dragHandle = { BottomSheetDefaults.DragHandle() },
+        contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
     ) {
+        EdgeToEdgeDialogWindowEffect()
         SongActionSheetContent(
             media = media,
             currentPlaylist = currentPlaylist,
@@ -102,6 +105,7 @@ internal fun SongActionSheetContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .navigationBarsPadding()
             .padding(bottom = 24.dp)
     ) {
         // ── 歌曲 Header 卡片 ─────────────────────────────────────────

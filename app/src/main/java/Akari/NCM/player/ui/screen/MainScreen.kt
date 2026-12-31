@@ -722,7 +722,8 @@ fun MainScreen(
                                                                 onInfinitePlayClick = { mode, initialTracks, toastMsg ->
                                                                     playerEngine.startInfinitePlayback(mode, initialTracks)
                                                                     Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
-                                                                }
+                                                                },
+                                                                applyNavBarBottomInset = useNavRail
                                                             )
                                                         }
                                                     }
@@ -815,7 +816,8 @@ fun MainScreen(
                                                                 onInfinitePlayClick = { mode, initialTracks, toastMsg ->
                                                                     playerEngine.startInfinitePlayback(mode, initialTracks)
                                                                     Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
-                                                                }
+                                                                },
+                                                                applyNavBarBottomInset = useNavRail
                                                             )
                                                         }
                                                     }
@@ -872,7 +874,8 @@ fun MainScreen(
                                                                     }
                                                                 },
                                                                 onOpenProfileEdit = { showProfileEditDialog = true },
-                                                                onOpenLogin = { showWebLoginScreen = true }
+                                                                onOpenLogin = { showWebLoginScreen = true },
+                                                                applyNavBarBottomInset = useNavRail
                                                             )
                                                         }
                                                     }
@@ -1746,7 +1749,8 @@ fun MainScreen(
                                                                     }
                                                                 },
                                                                 onOpenProfileEdit = { showProfileEditDialog = true },
-                                                                onOpenLogin = { showWebLoginScreen = true }
+                                                                onOpenLogin = { showWebLoginScreen = true },
+                                                                applyNavBarBottomInset = useNavRail
                                                             )
                                                         }
                                                     }
@@ -1895,7 +1899,6 @@ fun MainScreen(
                 val eqCallbacks = remember(playerEngine) {
                     Akari.NCM.player.ui.component.ParametricEqCallbacks(
                         onSetEnabled = { playerEngine.setEqEnabled(it) },
-                        onSetBypassed = { playerEngine.setEqBypassed(it) },
                         onSetMode = { playerEngine.setEqMode(it) },
                         onUpdateManualBands = { playerEngine.updateManualEqBands(it) },
                         onSetAutoPreamp = { playerEngine.setEqAutoPreamp(it) },
@@ -1905,7 +1908,7 @@ fun MainScreen(
                         onSaveUserPreset = { playerEngine.saveUserEqPreset(it) },
                         onApplyUserPreset = { playerEngine.applyUserEqPreset(it) },
                         onDeleteUserPreset = { playerEngine.deleteUserEqPreset(it) },
-                        onSetRememberPerUsbDevice = { playerEngine.setEqRememberPerUsbDevice(it) },
+                        onSetRememberPerOutputDevice = { playerEngine.setEqRememberPerOutputDevice(it) },
                         onSetPreferUsbHardwareVolume = { playerEngine.setUsbPreferHardwareVolume(it) },
                         onRefreshOpraCatalog = { playerEngine.refreshOpraCatalog(forceRefresh = true) },
                         onEnsureOpraCatalog = { playerEngine.refreshOpraCatalog(forceRefresh = false) }
@@ -1993,7 +1996,6 @@ fun MainScreen(
                 val eqCallbacks = remember(playerEngine) {
                     Akari.NCM.player.ui.component.ParametricEqCallbacks(
                         onSetEnabled = { playerEngine.setEqEnabled(it) },
-                        onSetBypassed = { playerEngine.setEqBypassed(it) },
                         onSetMode = { playerEngine.setEqMode(it) },
                         onUpdateManualBands = { playerEngine.updateManualEqBands(it) },
                         onSetAutoPreamp = { playerEngine.setEqAutoPreamp(it) },
@@ -2003,7 +2005,7 @@ fun MainScreen(
                         onSaveUserPreset = { playerEngine.saveUserEqPreset(it) },
                         onApplyUserPreset = { playerEngine.applyUserEqPreset(it) },
                         onDeleteUserPreset = { playerEngine.deleteUserEqPreset(it) },
-                        onSetRememberPerUsbDevice = { playerEngine.setEqRememberPerUsbDevice(it) },
+                        onSetRememberPerOutputDevice = { playerEngine.setEqRememberPerOutputDevice(it) },
                         onSetPreferUsbHardwareVolume = { playerEngine.setUsbPreferHardwareVolume(it) },
                         onRefreshOpraCatalog = { playerEngine.refreshOpraCatalog(forceRefresh = true) },
                         onEnsureOpraCatalog = { playerEngine.refreshOpraCatalog(forceRefresh = false) }
@@ -2778,7 +2780,8 @@ private fun PlaylistsView(
     onSyncCloudPlaylists: () -> Unit,
     onSyncPlaylistOrder: (List<Long>) -> Unit = {},
     onOpenProfileEdit: () -> Unit,
-    onOpenLogin: () -> Unit
+    onOpenLogin: () -> Unit,
+    applyNavBarBottomInset: Boolean = false
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -3036,7 +3039,14 @@ private fun PlaylistsView(
                         }
                     )
                 },
-            contentPadding = PaddingValues(top = 8.dp, bottom = 104.dp)
+            contentPadding = PaddingValues(
+                top = 8.dp,
+                bottom = (if (applyNavBarBottomInset) {
+                    WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                } else {
+                    0.dp
+                }) + 104.dp
+            )
         ) {
             // ── 顶部个人信息区（参考 Spotify 个人页排版，保留本应用 Material3 设计语言） ──
             item(key = "my_profile_header") {

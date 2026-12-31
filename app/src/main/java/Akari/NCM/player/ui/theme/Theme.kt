@@ -223,6 +223,63 @@ private fun SystemBarAppearanceEffect(
     }
 }
 
+private fun findDialogWindow(view: android.view.View): android.view.Window? {
+    var parent = view.parent
+    while (parent != null) {
+        if (parent is androidx.compose.ui.window.DialogWindowProvider) {
+            return parent.window
+        }
+        parent = parent.parent
+    }
+    return null
+}
+
+/**
+ * Configures Compose [androidx.compose.material3.ModalBottomSheet] and fullscreen
+ * [androidx.compose.ui.window.Dialog] windows for true edge-to-edge rendering under both
+ * the status bar and bottom navigation/gesture bar without OEM contrast scrims.
+ */
+@Composable
+fun EdgeToEdgeDialogWindowEffect(
+    isLightStatusBars: Boolean? = null,
+    isLightNavigationBars: Boolean? = null
+) {
+    val view = LocalView.current
+    val darkTheme = rememberIsDarkTheme()
+    val effectiveLightStatusBars = isLightStatusBars ?: !darkTheme
+    val effectiveLightNavigationBars = isLightNavigationBars ?: !darkTheme
+
+    if (!view.isInEditMode) {
+        SideEffect {
+            val dialogWindow = findDialogWindow(view) ?: return@SideEffect
+            WindowCompat.setDecorFitsSystemWindows(dialogWindow, false)
+            @Suppress("DEPRECATION")
+            dialogWindow.statusBarColor = android.graphics.Color.TRANSPARENT
+            @Suppress("DEPRECATION")
+            dialogWindow.navigationBarColor = android.graphics.Color.TRANSPARENT
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val desiredCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                } else {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+                if (dialogWindow.attributes.layoutInDisplayCutoutMode != desiredCutoutMode) {
+                    dialogWindow.attributes = dialogWindow.attributes.apply {
+                        layoutInDisplayCutoutMode = desiredCutoutMode
+                    }
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                dialogWindow.isStatusBarContrastEnforced = false
+                dialogWindow.isNavigationBarContrastEnforced = false
+            }
+            val insetsController = WindowCompat.getInsetsController(dialogWindow, view)
+            insetsController.isAppearanceLightStatusBars = effectiveLightStatusBars
+            insetsController.isAppearanceLightNavigationBars = effectiveLightNavigationBars
+        }
+    }
+}
+
 @Composable
 fun AmePlayerTheme(
     content: @Composable () -> Unit

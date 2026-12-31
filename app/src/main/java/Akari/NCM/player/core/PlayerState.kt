@@ -135,7 +135,6 @@ interface PlayerController {
     fun setVolumeNormalizationEnabled(enabled: Boolean) {}
     fun setTargetLoudness(targetLufs: Float) {}
     fun setEqEnabled(enabled: Boolean) {}
-    fun setEqBypassed(bypassed: Boolean) {}
     fun setEqMode(mode: Akari.NCM.player.core.eq.EqMode) {}
     fun updateManualEqBands(bands: List<Akari.NCM.player.core.eq.EqBand>) {}
     fun setEqAutoPreamp(enabled: Boolean) {}
@@ -145,7 +144,7 @@ interface PlayerController {
     fun saveUserEqPreset(name: String) {}
     fun applyUserEqPreset(preset: Akari.NCM.player.core.eq.UserEqPreset) {}
     fun deleteUserEqPreset(presetId: String) {}
-    fun setEqRememberPerUsbDevice(enabled: Boolean) {}
+    fun setEqRememberPerOutputDevice(enabled: Boolean) {}
     fun setUsbPreferHardwareVolume(enabled: Boolean) {}
     fun refreshOpraCatalog(forceRefresh: Boolean = false) {}
     fun switchCurrentTrackQuality(quality: QualityLevel) {}

@@ -1,5 +1,6 @@
 package Akari.NCM.player.ui
 
+import Akari.NCM.player.core.eq.AudioOutputDeviceType
 import Akari.NCM.player.core.eq.EqBand
 import Akari.NCM.player.core.eq.EqMode
 import Akari.NCM.player.core.eq.EqOutputRouteStatus
@@ -90,33 +91,38 @@ class ParametricEqUiTest {
     }
 
     @Test
-    fun header_rendersTitleBadgesAndTriggersMasterAndBypassCallbacks() {
+    fun header_rendersTitleOutputDeviceBadgeAndTriggersMasterWithoutBypass() {
         var enabledChangedTo: Boolean? = null
-        var bypassedChangedTo: Boolean? = null
 
         render(
             state = EqState(
                 isEnabled = false,
-                isBypassed = false,
                 effectivePreampDb = -3.2,
+                activeOutputDeviceKey = "bt:wh_1000xm5",
+                activeOutputDeviceName = "WH-1000XM5",
+                activeOutputDeviceType = AudioOutputDeviceType.BLUETOOTH,
                 outputRouteStatus = EqOutputRouteStatus.USB_EXCLUSIVE_DSP_EQ
             ),
             callbacks = ParametricEqCallbacks(
-                onSetEnabled = { enabledChangedTo = it },
-                onSetBypassed = { bypassedChangedTo = it }
+                onSetEnabled = { enabledChangedTo = it }
             )
         )
 
         composeTestRule.onNodeWithText("参数均衡器 (PEQ)").assertIsDisplayed()
         composeTestRule.onNodeWithText("USB 独占 · DSP EQ (不重采样)").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("eq_active_output_device_pill").assertIsDisplayed()
+        composeTestRule.onNodeWithText("WH-1000XM5").assertIsDisplayed()
         composeTestRule.onNodeWithText("前级衰减: -3.2 dB").assertIsDisplayed()
         composeTestRule.onNodeWithTag("eq_response_chart").assertIsDisplayed()
 
+        // Bypass toggle must be completely removed
+        assertEquals(
+            0,
+            composeTestRule.onAllNodesWithTag("eq_bypass_toggle").fetchSemanticsNodes().size
+        )
+
         composeTestRule.onNodeWithTag("eq_master_switch").performClick()
         assertEquals(true, enabledChangedTo)
-
-        composeTestRule.onNodeWithTag("eq_bypass_toggle").performClick()
-        assertEquals(true, bypassedChangedTo)
     }
 
     @Test
@@ -325,27 +331,32 @@ class ParametricEqUiTest {
     }
 
     @Test
-    fun footer_showsUsbDeviceNameHardwareVolumeSwitchAndSafetyNote() {
+    fun footer_showsActiveOutputDeviceSwitchHardwareVolumeSwitchAndSafetyNote() {
         var hwVolChangedTo: Boolean? = null
-        var rememberUsbChangedTo: Boolean? = null
+        var rememberDeviceChangedTo: Boolean? = null
 
         render(
             state = EqState(
-                rememberPerUsbDevice = true,
-                boundUsbDeviceName = "MOONDROP Dawn Pro",
+                rememberPerOutputDevice = true,
+                activeOutputDeviceKey = "2FC6:F016",
+                activeOutputDeviceName = "MOONDROP Dawn Pro",
+                activeOutputDeviceType = AudioOutputDeviceType.USB_AUDIO,
+                savedDeviceProfileCount = 2,
                 preferUsbHardwareVolume = false,
                 isUsbHardwareVolumeActive = false
             ),
             callbacks = ParametricEqCallbacks(
                 onSetPreferUsbHardwareVolume = { hwVolChangedTo = it },
-                onSetRememberPerUsbDevice = { rememberUsbChangedTo = it }
+                onSetRememberPerOutputDevice = { rememberDeviceChangedTo = it }
             )
         )
 
         composeTestRule.onNodeWithTag("parametric_eq_content")
             .performScrollToNode(hasText("独占模式可能绕过系统音量，调整前请先调低音量"))
 
-        composeTestRule.onNodeWithText("按 USB 设备记住 EQ 预设（MOONDROP Dawn Pro）")
+        composeTestRule.onNodeWithText("按输出设备自动切换 EQ 预设")
+            .assertIsDisplayed()
+        composeTestRule.onNodeWithText("当前设备：MOONDROP Dawn Pro · 已记忆 2 个设备")
             .assertIsDisplayed()
         composeTestRule.onNodeWithText("USB 独占优先 DAC 硬件音量")
             .assertIsDisplayed()
@@ -355,8 +366,8 @@ class ParametricEqUiTest {
         composeTestRule.onNodeWithTag("eq_hw_vol_switch").performClick()
         assertEquals(true, hwVolChangedTo)
 
-        composeTestRule.onNodeWithTag("eq_remember_usb_switch").performClick()
-        assertEquals(false, rememberUsbChangedTo)
+        composeTestRule.onNodeWithTag("eq_remember_device_switch").performClick()
+        assertEquals(false, rememberDeviceChangedTo)
     }
 
     @Test

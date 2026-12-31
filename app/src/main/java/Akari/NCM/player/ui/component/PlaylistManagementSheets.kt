@@ -81,11 +81,14 @@ fun PlaylistMenuBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.background,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        dragHandle = { BottomSheetDefaults.DragHandle() }
+        dragHandle = { BottomSheetDefaults.DragHandle() },
+        contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
     ) {
+        Akari.NCM.player.ui.theme.EdgeToEdgeDialogWindowEffect()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(bottom = 24.dp)
                 .testTag("playlist_menu_sheet")
         ) {
@@ -541,12 +544,15 @@ fun PlaylistSortBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.background,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        dragHandle = { BottomSheetDefaults.DragHandle() }
+        dragHandle = { BottomSheetDefaults.DragHandle() },
+        contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
     ) {
+        Akari.NCM.player.ui.theme.EdgeToEdgeDialogWindowEffect()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 620.dp)
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp)
                 .testTag("playlist_sort_sheet")
@@ -806,12 +812,15 @@ fun DownloadQueueStatusSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.background,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        dragHandle = { BottomSheetDefaults.DragHandle() }
+        dragHandle = { BottomSheetDefaults.DragHandle() },
+        contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
     ) {
+        Akari.NCM.player.ui.theme.EdgeToEdgeDialogWindowEffect()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 580.dp)
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp)
                 .testTag("download_queue_status_sheet")

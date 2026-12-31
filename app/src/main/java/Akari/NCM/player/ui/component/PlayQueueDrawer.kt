@@ -66,6 +66,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -1581,12 +1582,18 @@ fun SaltLandscapePlayQueueSheet(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(topStart = topCornerRadius, topEnd = topCornerRadius),
         containerColor = palette.cardSurfaceColor,
-        contentColor = palette.primaryTextColor
+        contentColor = palette.primaryTextColor,
+        contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
     ) {
+        Akari.NCM.player.ui.theme.EdgeToEdgeDialogWindowEffect(
+            isLightStatusBars = palette.isLightBackground,
+            isLightNavigationBars = palette.isLightBackground
+        )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = configuration.screenHeightDp.dp * 0.85f)
+                .navigationBarsPadding()
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 16.dp)
         ) {

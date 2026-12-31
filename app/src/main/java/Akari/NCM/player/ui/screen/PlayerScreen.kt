@@ -300,7 +300,6 @@ fun PlayerScreen(
     val effectiveEqCallbacks = eqCallbacksOverride ?: remember(playerController) {
         Akari.NCM.player.ui.component.ParametricEqCallbacks(
             onSetEnabled = { playerController.setEqEnabled(it) },
-            onSetBypassed = { playerController.setEqBypassed(it) },
             onSetMode = { playerController.setEqMode(it) },
             onUpdateManualBands = { playerController.updateManualEqBands(it) },
             onSetAutoPreamp = { playerController.setEqAutoPreamp(it) },
@@ -310,9 +309,10 @@ fun PlayerScreen(
             onSaveUserPreset = { playerController.saveUserEqPreset(it) },
             onApplyUserPreset = { playerController.applyUserEqPreset(it) },
             onDeleteUserPreset = { playerController.deleteUserEqPreset(it) },
-            onSetRememberPerUsbDevice = { playerController.setEqRememberPerUsbDevice(it) },
+            onSetRememberPerOutputDevice = { playerController.setEqRememberPerOutputDevice(it) },
             onSetPreferUsbHardwareVolume = { playerController.setUsbPreferHardwareVolume(it) },
-            onRefreshOpraCatalog = { playerController.refreshOpraCatalog(forceRefresh = true) }
+            onRefreshOpraCatalog = { playerController.refreshOpraCatalog(forceRefresh = true) },
+            onEnsureOpraCatalog = { playerController.refreshOpraCatalog(forceRefresh = false) }
         )
     }
     var showParametricEqSheet by remember { mutableStateOf(false) }
@@ -657,14 +657,20 @@ fun PlayerScreen(
             ModalBottomSheet(
                 onDismissRequest = { showQuickFunctionsPage = false },
                 containerColor = palette.cardSurfaceColor,
-                contentColor = palette.primaryTextColor
+                contentColor = palette.primaryTextColor,
+                contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
             ) {
+                Akari.NCM.player.ui.theme.EdgeToEdgeDialogWindowEffect(
+                    isLightStatusBars = palette.isLightBackground,
+                    isLightNavigationBars = palette.isLightBackground
+                )
                 Column(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = configuration.screenHeightDp.dp * 0.85f)
                         .verticalScroll(rememberScrollState())
+                        .navigationBarsPadding()
                         .padding(horizontal = 20.dp)
                         .padding(bottom = 20.dp)
                 ) {
@@ -4416,21 +4422,7 @@ private fun QuickFunctionsCards(
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("参数均衡器 (PEQ)", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = cardText)
-                    if (eqState.isEnabled && eqState.isBypassed) {
-                        Spacer(Modifier.width(6.dp))
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = palette.secondaryButtonContainer
-                        ) {
-                            Text(
-                                "已旁路",
-                                fontSize = 10.sp,
-                                color = palette.onSecondaryButton,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                            )
-                        }
-                    } else if (eqState.isEnabled) {
+                    if (eqState.isEnabled) {
                         Spacer(Modifier.width(6.dp))
                         Surface(
                             shape = RoundedCornerShape(6.dp),
@@ -4448,7 +4440,6 @@ private fun QuickFunctionsCards(
                 }
                 val eqStatusSummary = when {
                     !eqState.isEnabled -> "已关闭"
-                    eqState.isBypassed -> "已旁路"
                     eqState.mode == Akari.NCM.player.core.eq.EqMode.HEADPHONE_MATCH -> {
                         val a = eqState.selectedHeadphoneA?.displayName
                         val b = eqState.selectedHeadphoneB?.displayName

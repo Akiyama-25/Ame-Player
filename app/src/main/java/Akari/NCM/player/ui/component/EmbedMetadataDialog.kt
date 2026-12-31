@@ -71,8 +71,10 @@ fun EmbedMetadataDialog(
         onDismissRequest = { if (!isEmbedding) onDismiss() },
         containerColor = MaterialTheme.colorScheme.background,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        dragHandle = { BottomSheetDefaults.DragHandle() }
+        dragHandle = { BottomSheetDefaults.DragHandle() },
+        contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
     ) {
+        Akari.NCM.player.ui.theme.EdgeToEdgeDialogWindowEffect()
         EmbedMetadataSheetContent(
             localMedia = localMedia,
             ncmApi = ncmApi,
@@ -140,6 +142,8 @@ internal fun EmbedMetadataSheetContent(
         modifier = Modifier
             .fillMaxWidth()
             .fillMaxHeight(0.86f)
+            .navigationBarsPadding()
+            .imePadding()
             .padding(horizontal = 20.dp)
             .padding(bottom = 20.dp)
             .testTag("embed_metadata_dialog")

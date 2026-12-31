@@ -2,6 +2,9 @@ package Akari.NCM.player.data
 
 import Akari.NCM.player.core.AppLogger
 import Akari.NCM.player.core.UsbDeviceDetails
+import Akari.NCM.player.core.eq.AudioOutputDevice
+import Akari.NCM.player.core.eq.AudioOutputDeviceResolver
+import Akari.NCM.player.core.eq.RawAudioOutputDescriptor
 import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -12,9 +15,11 @@ import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbManager
+import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.MediaRouter
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -33,10 +38,26 @@ class UsbAudioManager @Inject constructor(
     companion object {
         private const val TAG = "AME_USB_AUDIO"
         private const val ACTION_USB_PERMISSION = "Akari.NCM.player.USB_PERMISSION"
+        private const val ACTION_A2DP_ACTIVE_DEVICE_CHANGED =
+            "android.bluetooth.a2dp.profile.action.ACTIVE_DEVICE_CHANGED"
+        private const val ACTION_A2DP_CONNECTION_STATE_CHANGED =
+            "android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED"
+        private const val ACTION_LE_AUDIO_ACTIVE_DEVICE_CHANGED =
+            "android.bluetooth.action.LE_AUDIO_ACTIVE_DEVICE_CHANGED"
+        private const val ACTION_LE_AUDIO_CONNECTION_STATE_CHANGED =
+            "android.bluetooth.action.LE_AUDIO_CONNECTION_STATE_CHANGED"
+
+        private val MUSIC_AUDIO_ATTRIBUTES: AudioAttributes by lazy {
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build()
+        }
     }
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val usbManager = context.getSystemService(Context.USB_SERVICE) as UsbManager
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private val _isExclusiveModeEnabled = MutableStateFlow(ThemePrefs.usbExclusiveMode)
     val isExclusiveModeEnabled: StateFlow<Boolean> = _isExclusiveModeEnabled.asStateFlow()
@@ -52,6 +73,9 @@ class UsbAudioManager @Inject constructor(
 
     private val _usbDeviceDetails = MutableStateFlow<UsbDeviceDetails?>(null)
     val usbDeviceDetails: StateFlow<UsbDeviceDetails?> = _usbDeviceDetails.asStateFlow()
+
+    private val _activeOutputDevice = MutableStateFlow(AudioOutputDevice.BUILTIN_SPEAKER)
+    val activeOutputDevice: StateFlow<AudioOutputDevice> = _activeOutputDevice.asStateFlow()
 
     private var isReceiverRegistered = false
     private var lastDetectedDeviceKey: String? = null
@@ -94,14 +118,47 @@ class UsbAudioManager @Inject constructor(
         }
     }
 
+    private val audioRouteReceiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context?, intent: Intent?) {
+            val action = intent?.action ?: return
+            AppLogger.i(TAG, "Audio route broadcast received: $action")
+            refreshActiveOutputDevice()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private val mediaRouterCallback = object : MediaRouter.SimpleCallback() {
+        override fun onRouteSelected(router: MediaRouter?, type: Int, info: MediaRouter.RouteInfo?) {
+            refreshActiveOutputDevice()
+        }
+
+        override fun onRouteUnselected(router: MediaRouter?, type: Int, info: MediaRouter.RouteInfo?) {
+            refreshActiveOutputDevice()
+        }
+
+        override fun onRouteAdded(router: MediaRouter?, info: MediaRouter.RouteInfo?) {
+            refreshActiveOutputDevice()
+        }
+
+        override fun onRouteRemoved(router: MediaRouter?, info: MediaRouter.RouteInfo?) {
+            refreshActiveOutputDevice()
+        }
+
+        override fun onRouteChanged(router: MediaRouter?, info: MediaRouter.RouteInfo?) {
+            refreshActiveOutputDevice()
+        }
+    }
+
     private val audioDeviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
-            AppLogger.i(TAG, "AudioDeviceCallback: output device added (${addedDevices?.size ?: 0} devices)")
+            val summary = addedDevices?.joinToString { "${it.type}:${it.productName}" }.orEmpty()
+            AppLogger.i(TAG, "AudioDeviceCallback: output device added (${addedDevices?.size ?: 0} devices: [$summary])")
             scanUsbAudioDevices()
         }
 
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
-            AppLogger.i(TAG, "AudioDeviceCallback: output device removed (${removedDevices?.size ?: 0} devices)")
+            val summary = removedDevices?.joinToString { "${it.type}:${it.productName}" }.orEmpty()
+            AppLogger.i(TAG, "AudioDeviceCallback: output device removed (${removedDevices?.size ?: 0} devices: [$summary])")
             scanUsbAudioDevices()
         }
     }
@@ -114,6 +171,7 @@ class UsbAudioManager @Inject constructor(
                 resetExclusiveSwitch("Initial startup without authorized USB DAC")
             }
         }
+        refreshActiveOutputDevice()
         registerListeners()
     }
 
@@ -141,17 +199,89 @@ class UsbAudioManager @Inject constructor(
                 addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
                 addAction(ACTION_USB_PERMISSION)
             }
+            val routeFilter = IntentFilter().apply {
+                addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+                addAction(Intent.ACTION_HEADSET_PLUG)
+                addAction(ACTION_A2DP_ACTIVE_DEVICE_CHANGED)
+                addAction(ACTION_A2DP_CONNECTION_STATE_CHANGED)
+                addAction(ACTION_LE_AUDIO_ACTIVE_DEVICE_CHANGED)
+                addAction(ACTION_LE_AUDIO_CONNECTION_STATE_CHANGED)
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 context.registerReceiver(usbReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                context.registerReceiver(audioRouteReceiver, routeFilter, Context.RECEIVER_NOT_EXPORTED)
             } else {
                 context.registerReceiver(usbReceiver, filter)
+                context.registerReceiver(audioRouteReceiver, routeFilter)
             }
-            audioManager.registerAudioDeviceCallback(audioDeviceCallback, null)
+            audioManager.registerAudioDeviceCallback(audioDeviceCallback, mainHandler)
+            mainHandler.post {
+                runCatching {
+                    @Suppress("DEPRECATION")
+                    val router = context.getSystemService(Context.MEDIA_ROUTER_SERVICE) as? MediaRouter
+                    @Suppress("DEPRECATION")
+                    router?.addCallback(
+                        MediaRouter.ROUTE_TYPE_LIVE_AUDIO,
+                        mediaRouterCallback,
+                        MediaRouter.CALLBACK_FLAG_UNFILTERED_EVENTS
+                    )
+                }.onFailure { e ->
+                    AppLogger.w(TAG, "Non-fatal: MediaRouter callback registration failed: ${e.message}")
+                }
+            }
             isReceiverRegistered = true
-            AppLogger.i(TAG, "Registered USB audio broadcast and AudioDeviceCallback listeners")
+            AppLogger.i(TAG, "Registered USB audio broadcast, audio route, MediaRouter, and AudioDeviceCallback listeners")
         } catch (e: Exception) {
             AppLogger.e(TAG, "Failed to register USB audio listeners: ${e.message}", e)
         }
+    }
+
+    private fun AudioDeviceInfo.toRawDescriptor(): RawAudioOutputDescriptor {
+        val addr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching { address }.getOrNull()
+        } else {
+            null
+        }
+        return RawAudioOutputDescriptor(
+            androidDeviceType = type,
+            productName = productName?.toString(),
+            address = addr
+        )
+    }
+
+    fun refreshActiveOutputDevice(): AudioOutputDevice {
+        val routedOutputs: List<RawAudioOutputDescriptor> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching {
+                audioManager.getAudioDevicesForAttributes(MUSIC_AUDIO_ATTRIBUTES)
+                    .map { it.toRawDescriptor() }
+            }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+        val allOutputs: List<RawAudioOutputDescriptor> = runCatching {
+            audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                .map { it.toRawDescriptor() }
+        }.getOrDefault(emptyList())
+
+        val details = _usbDeviceDetails.value
+        val isExclusiveActive = _isExclusiveModeEnabled.value && (details?.hasPermission == true)
+        val resolved = AudioOutputDeviceResolver.resolveActiveOutputDevice(
+            routedOutputs = routedOutputs,
+            allOutputs = allOutputs,
+            usbDeviceDetails = details,
+            isUsbExclusiveActive = isExclusiveActive,
+            connectedUsbDeviceName = _connectedUsbDeviceName.value,
+            deviceModelName = Build.MODEL
+        )
+        val previous = _activeOutputDevice.value
+        if (previous != resolved) {
+            _activeOutputDevice.value = resolved
+            AppLogger.i(
+                TAG,
+                "Active audio output device changed: ${previous.key} ('${previous.displayName}') -> ${resolved.key} ('${resolved.displayName}', type=${resolved.type})"
+            )
+        }
+        return resolved
     }
 
     fun scanUsbAudioDevices(isInitialScan: Boolean = false): AudioDeviceInfo? {
@@ -233,6 +363,7 @@ class UsbAudioManager @Inject constructor(
             AppLogger.i(TAG, "No USB audio output device connected")
         }
 
+        refreshActiveOutputDevice()
         return usbAudioDevice
     }
 
@@ -376,6 +507,7 @@ class UsbAudioManager @Inject constructor(
         if (enabled && matchingUsb != null && !hasPerm) {
             requestUsbPermission(matchingUsb)
         }
+        refreshActiveOutputDevice()
     }
 
     fun requestUsbPermissionForCurrentDevice(): Boolean {

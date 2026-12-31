@@ -111,8 +111,13 @@ fun ImageCropDialog(
             decorFitsSystemWindows = false
         )
     ) {
+        Akari.NCM.player.ui.theme.EdgeToEdgeDialogWindowEffect(
+            isLightStatusBars = false,
+            isLightNavigationBars = false
+        )
         Scaffold(
             containerColor = Color(0xFF0E0E10),
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(

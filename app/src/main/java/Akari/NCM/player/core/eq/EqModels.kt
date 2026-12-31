@@ -105,7 +105,6 @@ data class HeadphoneMatchResult(
 @Stable
 data class EqState(
     val isEnabled: Boolean = false,
-    val isBypassed: Boolean = false,
     val mode: EqMode = EqMode.MANUAL,
     val manualBands: List<EqBand> = emptyList(),
     val activeBands: List<EqBand> = emptyList(),
@@ -119,9 +118,11 @@ data class EqState(
     val matchCompatibility: MatchCompatibility? = null,
     val matchWarnings: List<String> = emptyList(),
     val userPresets: List<UserEqPreset> = emptyList(),
-    val rememberPerUsbDevice: Boolean = true,
-    val boundUsbDeviceKey: String? = null,
-    val boundUsbDeviceName: String? = null,
+    val rememberPerOutputDevice: Boolean = true,
+    val activeOutputDeviceKey: String? = null,
+    val activeOutputDeviceName: String? = null,
+    val activeOutputDeviceType: AudioOutputDeviceType = AudioOutputDeviceType.BUILTIN_SPEAKER,
+    val savedDeviceProfileCount: Int = 0,
     val preferUsbHardwareVolume: Boolean = false,
     val isUsbHardwareVolumeActive: Boolean = false,
     val outputRouteStatus: EqOutputRouteStatus = EqOutputRouteStatus.SYSTEM_BYPASS,
@@ -130,7 +131,7 @@ data class EqState(
     val opraCatalog: List<OpraHeadphonePreset> = emptyList()
 ) {
     val isActive: Boolean
-        get() = isEnabled && !isBypassed && activeBands.any { it.enabled && abs(it.gainDb) >= 1e-4 }
+        get() = isEnabled && (activeBands.any { it.enabled && abs(it.gainDb) >= 1e-4 } || abs(effectivePreampDb) >= 1e-4)
 }
 
 interface EqBackend {

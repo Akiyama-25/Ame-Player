@@ -86,6 +86,9 @@ import Akari.NCM.player.data.LoudnessManager
 import Akari.NCM.player.data.LyricResult
 import Akari.NCM.player.data.LyricsManager
 import Akari.NCM.player.data.ThemePrefs
+import Akari.NCM.player.core.eq.AudioDeviceEqProfile
+import Akari.NCM.player.core.eq.AudioOutputDevice
+import Akari.NCM.player.core.eq.AutoEqDeviceSwitchPlanner
 import Akari.NCM.player.core.eq.EqBand
 import Akari.NCM.player.core.eq.EqMode
 import Akari.NCM.player.core.eq.EqOutputRouteStatus
@@ -96,7 +99,6 @@ import Akari.NCM.player.core.eq.HeadphoneMatchEngine
 import Akari.NCM.player.core.eq.NativeEqBridge
 import Akari.NCM.player.core.eq.OpraHeadphonePreset
 import Akari.NCM.player.core.eq.OpraRepository
-import Akari.NCM.player.core.eq.UsbDeviceEqProfile
 import Akari.NCM.player.core.eq.UserEqPreset
 import Akari.NCM.player.data.UserSessionManager
 import Akari.NCM.player.data.UsbAudioManager
@@ -186,7 +188,7 @@ class AmePlayerEngine @Inject constructor(
     private var opraFetchJob: Job? = null
     @Volatile
     private var lastExclusiveEffectiveVol: Float = 1.0f
-    private var lastBoundUsbDeviceKey: String? = null
+    private var lastBoundOutputDeviceKey: String? = null
 
     private var loudnessJob: Job? = null
     private var interTrackWaitJob: Job? = null
@@ -939,6 +941,7 @@ class AmePlayerEngine @Inject constructor(
                 AppLogger.i("[AME_ONLINE_PLAY]", ">>> ExoPlayer onIsPlayingChanged: $isPlaying (isFadingOut=$isFadingOut)")
                 if (effectivePlaying) {
                     ensurePlaybackServiceStarted(requireForeground = true)
+                    usbAudioManager.refreshActiveOutputDevice()
                 }
                 syncIslandState()
             }
@@ -1294,7 +1297,14 @@ class AmePlayerEngine @Inject constructor(
                 Triple(isExclusive, device, details?.hasPermission == true)
             }.collect { (isExclusive, device, hasPermission) ->
                 applyUsbAudioRouting(device, isExclusive, hasPermission)
-                handleUsbDeviceDetailsChangedForEq(usbAudioManager.usbDeviceDetails.value)
+                updateEqOutputRouteStatus()
+            }
+        }
+
+        // General audio output device observer (Bluetooth, wired, USB, speaker, etc.) for AutoEQ switching
+        scope.launch {
+            usbAudioManager.activeOutputDevice.collect { device ->
+                handleAudioOutputDeviceChangedForEq(device)
             }
         }
 
@@ -3837,9 +3847,9 @@ class AmePlayerEngine @Inject constructor(
         if (mode == EqMode.MANUAL) {
             EqPrefs.clearActiveOpraCache()
         }
+        val initialOutput = usbAudioManager.activeOutputDevice.value
         _eqState.value = EqState(
             isEnabled = EqPrefs.getEqEnabled(),
-            isBypassed = EqPrefs.getEqBypassed(),
             mode = mode,
             manualBands = EqPrefs.getManualBands(),
             autoPreampEnabled = EqPrefs.getAutoPreampEnabled(),
@@ -3847,7 +3857,11 @@ class AmePlayerEngine @Inject constructor(
             selectedHeadphoneA = storedA,
             selectedHeadphoneB = storedB,
             userPresets = EqPrefs.getUserPresets(),
-            rememberPerUsbDevice = EqPrefs.getRememberPerUsbDevice(),
+            rememberPerOutputDevice = EqPrefs.getRememberPerOutputDevice(),
+            activeOutputDeviceKey = initialOutput.key,
+            activeOutputDeviceName = initialOutput.displayName,
+            activeOutputDeviceType = initialOutput.type,
+            savedDeviceProfileCount = EqPrefs.getDeviceProfilesMap().size,
             preferUsbHardwareVolume = EqPrefs.getPreferUsbHardwareVolume()
         )
     }
@@ -3855,11 +3869,6 @@ class AmePlayerEngine @Inject constructor(
     private fun currentEqSampleRate(): Double {
         val sr = exoPlayer.audioFormat?.sampleRate ?: _audioFormatInfo.value.sampleRateHz
         return if (sr > 0) sr.toDouble() else 48000.0
-    }
-
-    private fun formatUsbDeviceKey(details: UsbDeviceDetails?): String? {
-        if (details == null || (details.vendorId <= 0 && details.productId <= 0)) return null
-        return String.format("%04X:%04X", details.vendorId, details.productId)
     }
 
     private fun computeEqOutputRouteStatus(eqActive: Boolean): EqOutputRouteStatus {
@@ -3884,6 +3893,26 @@ class AmePlayerEngine @Inject constructor(
             _eqState.value = current.copy(
                 outputRouteStatus = route,
                 isUsbHardwareVolumeActive = hwVolActive
+            )
+        }
+    }
+
+    private fun persistGlobalEqPrefs(state: EqState) {
+        EqPrefs.setEqEnabled(state.isEnabled)
+        EqPrefs.setEqMode(state.mode)
+        EqPrefs.setManualBands(state.manualBands)
+        EqPrefs.setAutoPreampEnabled(state.autoPreampEnabled)
+        EqPrefs.setManualPreampDb(state.manualPreampDb)
+        EqPrefs.setUserPresets(state.userPresets)
+        EqPrefs.setRememberPerOutputDevice(state.rememberPerOutputDevice)
+        EqPrefs.setPreferUsbHardwareVolume(state.preferUsbHardwareVolume)
+
+        if (state.mode == EqMode.MANUAL) {
+            EqPrefs.clearActiveOpraCache()
+        } else {
+            EqPrefs.setActiveOpraHeadphoneA(state.selectedHeadphoneA)
+            EqPrefs.setActiveOpraHeadphoneB(
+                if (state.mode == EqMode.HEADPHONE_MATCH) state.selectedHeadphoneB else null
             )
         }
     }
@@ -3950,11 +3979,6 @@ class AmePlayerEngine @Inject constructor(
         val route = computeEqOutputRouteStatus(isEqActive)
         val hwVolActive = usbAudioSink?.isHardwareVolumeActive() == true
 
-        _eqState.value = updatedPre.copy(
-            outputRouteStatus = route,
-            isUsbHardwareVolumeActive = hwVolActive
-        )
-
         // Dual-path sync: Media3 processor + native global store (USB exclusive pipeline)
         if (isEqActive) {
             parametricEqAudioProcessor.apply(effectiveBands, effectivePreampDb)
@@ -3972,106 +3996,88 @@ class AmePlayerEngine @Inject constructor(
             )
         }
 
-        // Persist settings & OPRA active-only cache rule
+        // Persist settings, OPRA active-only cache rule, and per-output-device AutoEQ profile
         if (persistActiveProfile) {
-            EqPrefs.setEqEnabled(updatedPre.isEnabled)
-            EqPrefs.setEqBypassed(updatedPre.isBypassed)
-            EqPrefs.setEqMode(updatedPre.mode)
-            EqPrefs.setManualBands(updatedPre.manualBands)
-            EqPrefs.setAutoPreampEnabled(updatedPre.autoPreampEnabled)
-            EqPrefs.setManualPreampDb(updatedPre.manualPreampDb)
-            EqPrefs.setUserPresets(updatedPre.userPresets)
-            EqPrefs.setRememberPerUsbDevice(updatedPre.rememberPerUsbDevice)
-            EqPrefs.setPreferUsbHardwareVolume(updatedPre.preferUsbHardwareVolume)
+            persistGlobalEqPrefs(updatedPre)
 
-            if (updatedPre.mode == EqMode.MANUAL) {
-                EqPrefs.clearActiveOpraCache()
-            } else {
-                EqPrefs.setActiveOpraHeadphoneA(updatedPre.selectedHeadphoneA)
-                EqPrefs.setActiveOpraHeadphoneB(
-                    if (updatedPre.mode == EqMode.HEADPHONE_MATCH) updatedPre.selectedHeadphoneB else null
-                )
-            }
-
-            val deviceKey = formatUsbDeviceKey(usbAudioManager.usbDeviceDetails.value)
-            if (updatedPre.rememberPerUsbDevice && deviceKey != null) {
+            val activeDevice = usbAudioManager.activeOutputDevice.value
+            if (updatedPre.rememberPerOutputDevice && activeDevice.key.isNotBlank()) {
                 EqPrefs.saveDeviceProfile(
-                    deviceKey,
-                    UsbDeviceEqProfile(
-                        deviceKey = deviceKey,
-                        mode = updatedPre.mode,
-                        eqEnabled = updatedPre.isEnabled,
-                        autoPreampEnabled = updatedPre.autoPreampEnabled,
-                        manualPreampDb = updatedPre.manualPreampDb,
-                        manualBands = updatedPre.manualBands,
-                        activeOpraHeadphoneA = if (updatedPre.mode != EqMode.MANUAL) updatedPre.selectedHeadphoneA else null,
-                        activeOpraHeadphoneB = if (updatedPre.mode == EqMode.HEADPHONE_MATCH) updatedPre.selectedHeadphoneB else null
+                    activeDevice.key,
+                    AutoEqDeviceSwitchPlanner.buildProfile(
+                        deviceKey = activeDevice.key,
+                        deviceName = activeDevice.displayName,
+                        state = updatedPre
                     )
                 )
             }
         }
 
+        val savedProfileCount = EqPrefs.getDeviceProfilesMap().size
+        _eqState.value = updatedPre.copy(
+            outputRouteStatus = route,
+            isUsbHardwareVolumeActive = hwVolActive,
+            savedDeviceProfileCount = savedProfileCount
+        )
+
         runCatching { updateAudioOffloadPreferences() }
     }
 
-    private fun handleUsbDeviceDetailsChangedForEq(details: UsbDeviceDetails?) {
-        val deviceKey = formatUsbDeviceKey(details)
-        val deviceName = details?.productName?.takeIf { it.isNotBlank() }
-            ?: usbAudioManager.connectedUsbDeviceName.value
+    private fun handleAudioOutputDeviceChangedForEq(device: AudioOutputDevice) {
         val current = _eqState.value
+        val previousKey = lastBoundOutputDeviceKey
+        val previousHasSaved = previousKey != null && EqPrefs.getDeviceProfile(previousKey) != null
+        val savedForNew = EqPrefs.getDeviceProfile(device.key)
 
-        if (deviceKey == null) {
-            lastBoundUsbDeviceKey = null
-            _eqState.value = current.copy(
-                boundUsbDeviceKey = null,
-                boundUsbDeviceName = null
+        val plan = AutoEqDeviceSwitchPlanner.planDeviceSwitch(
+            currentState = current,
+            previousDeviceKey = previousKey,
+            newDevice = device,
+            previousDeviceHasSavedProfile = previousHasSaved,
+            savedProfileForNewDevice = savedForNew
+        )
+        lastBoundOutputDeviceKey = device.key
+
+        plan.snapshotPreviousProfile?.let { (prevKey, profile) ->
+            EqPrefs.saveDeviceProfile(prevKey, profile)
+            AppLogger.i(
+                "AME_EQ",
+                "AutoEQ snapshotted outgoing output device profile: key='$prevKey', enabled=${profile.eqEnabled}, mode=${profile.mode}"
             )
-            updateEqOutputRouteStatus()
-            return
         }
 
-        val deviceChanged = deviceKey != lastBoundUsbDeviceKey
-        lastBoundUsbDeviceKey = deviceKey
+        if (plan.shouldClearOpraCache) {
+            EqPrefs.clearActiveOpraCache()
+        }
 
-        if (current.rememberPerUsbDevice && deviceChanged) {
-            val saved = EqPrefs.getDeviceProfile(deviceKey)
-            if (saved != null) {
-                val restoredMode = saved.mode
-                if (restoredMode == EqMode.MANUAL) {
-                    EqPrefs.clearActiveOpraCache()
-                }
-                _eqState.value = current.copy(
-                    boundUsbDeviceKey = deviceKey,
-                    boundUsbDeviceName = deviceName,
-                    isEnabled = saved.eqEnabled,
-                    mode = restoredMode,
-                    autoPreampEnabled = saved.autoPreampEnabled,
-                    manualPreampDb = saved.manualPreampDb,
-                    manualBands = saved.manualBands,
-                    selectedHeadphoneA = if (restoredMode != EqMode.MANUAL) saved.activeOpraHeadphoneA else null,
-                    selectedHeadphoneB = if (restoredMode == EqMode.HEADPHONE_MATCH) saved.activeOpraHeadphoneB else null
+        val savedCount = EqPrefs.getDeviceProfilesMap().size
+        _eqState.value = plan.nextState.copy(savedDeviceProfileCount = savedCount)
+
+        if (plan.restoredFromProfile || plan.resetToDefaultForUnconfigured) {
+            persistGlobalEqPrefs(_eqState.value)
+            recomputeAndApplyEq(persistActiveProfile = false)
+            AppLogger.i(
+                "AME_EQ",
+                "AutoEQ switched output device ${previousKey ?: "<init>"} -> ${device.key} ('${device.displayName}', type=${device.type}): " +
+                    "restored=${plan.restoredFromProfile}, resetNeutral=${plan.resetToDefaultForUnconfigured}, " +
+                    "enabled=${_eqState.value.isEnabled}, mode=${_eqState.value.mode}, " +
+                    "presetA=${_eqState.value.selectedHeadphoneA?.displayName ?: "-"}"
+            )
+        } else {
+            updateEqOutputRouteStatus()
+            if (previousKey != device.key) {
+                AppLogger.i(
+                    "AME_EQ",
+                    "Audio output device bound: ${previousKey ?: "<init>"} -> ${device.key} ('${device.displayName}', type=${device.type}), " +
+                        "rememberPerOutputDevice=${current.rememberPerOutputDevice}"
                 )
-                recomputeAndApplyEq(persistActiveProfile = false)
-                return
             }
         }
-
-        _eqState.value = current.copy(
-            boundUsbDeviceKey = deviceKey,
-            boundUsbDeviceName = deviceName
-        )
-        updateEqOutputRouteStatus()
     }
 
     override fun setEqEnabled(enabled: Boolean) {
         if (_eqState.value.isEnabled == enabled) return
         _eqState.value = _eqState.value.copy(isEnabled = enabled)
-        recomputeAndApplyEq()
-    }
-
-    override fun setEqBypassed(bypassed: Boolean) {
-        if (_eqState.value.isBypassed == bypassed) return
-        _eqState.value = _eqState.value.copy(isBypassed = bypassed)
         recomputeAndApplyEq()
     }
 
@@ -4169,9 +4175,25 @@ class AmePlayerEngine @Inject constructor(
         EqPrefs.setUserPresets(updated)
     }
 
-    override fun setEqRememberPerUsbDevice(enabled: Boolean) {
-        _eqState.value = _eqState.value.copy(rememberPerUsbDevice = enabled)
-        EqPrefs.setRememberPerUsbDevice(enabled)
+    override fun setEqRememberPerOutputDevice(enabled: Boolean) {
+        _eqState.value = _eqState.value.copy(rememberPerOutputDevice = enabled)
+        EqPrefs.setRememberPerOutputDevice(enabled)
+        if (enabled) {
+            val activeDevice = usbAudioManager.activeOutputDevice.value
+            if (activeDevice.key.isNotBlank() && EqPrefs.getDeviceProfile(activeDevice.key) == null) {
+                EqPrefs.saveDeviceProfile(
+                    activeDevice.key,
+                    AutoEqDeviceSwitchPlanner.buildProfile(
+                        deviceKey = activeDevice.key,
+                        deviceName = activeDevice.displayName,
+                        state = _eqState.value
+                    )
+                )
+            }
+            _eqState.value = _eqState.value.copy(
+                savedDeviceProfileCount = EqPrefs.getDeviceProfilesMap().size
+            )
+        }
     }
 
     override fun setUsbPreferHardwareVolume(enabled: Boolean) {
