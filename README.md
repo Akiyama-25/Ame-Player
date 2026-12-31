@@ -259,9 +259,13 @@ cd Ame-Player
 - **[cwuom/NeriPlayer](https://github.com/cwuom/NeriPlayer)** — 提供网易云桌面端 NCBL v3 加密日志听歌上报（`#865`）与设备名称同步实现参考。
 - **应用图标来源** — [kanae3792 (Pinterest)](https://jp.pinterest.com/kanae3792/)
 - **廉价劳动力（？）**
-  - Gemini 3.8 Flash - Antigravity
-  - Gemini 4 Neon - Antigravity / AI Studio Build / Gemini APP Task
-  - Gemini 4 Hydrogen - Antigravity
+  - Gemini 3.8 Flash
+  - Gemini 4 Neon
+  - Gemini 4 Argon
+  - Gemini 4 Hydrogen
+  - Gemini 4 Helium
+  - Claude Opus 5.5
+  - Claude Sonnet 5.6
 
 ---
 
