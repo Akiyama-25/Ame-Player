@@ -189,6 +189,60 @@ class AmePlayerEngine @Inject constructor(
     private val squiglinkRepository = SquiglinkRepository()
     private val _eqState = MutableStateFlow(EqState())
     override val eqState: StateFlow<EqState> = _eqState.asStateFlow()
+
+    val listenTogetherManager = ListenTogetherManager(
+        scope = scope,
+        ncmApi = ncmApi,
+        sessionManager = sessionManager,
+        engineBridge = object : ListenTogetherEngineBridge {
+            override fun currentMedia(): PlayableMedia? = _currentMedia.value
+            override fun currentPlaylist(): List<PlayableMedia> = _playlist.value
+            override fun playlistSourceType(): PlaylistSourceType = _playlistSourceType.value
+            override fun isPlaying(): Boolean = _isPlaying.value
+            override fun currentPositionMs(): Long = runCatching {
+                exoPlayer.currentPosition.coerceAtLeast(0L)
+            }.getOrDefault(_currentPositionMs.value)
+            override fun durationMs(): Long = _durationMs.value
+            override fun isUsbBitPerfectActive(): Boolean = this@AmePlayerEngine.isUsbBitPerfectActive()
+            override fun applyRemotePlayTrack(
+                media: PlayableMedia.Online,
+                positionMs: Long,
+                shouldPlay: Boolean
+            ) {
+                load(media)
+                if (positionMs > 0L) {
+                    seekTo(positionMs)
+                }
+                if (shouldPlay) play() else pause(immediate = true)
+            }
+            override fun applyRemotePlaylist(
+                items: List<PlayableMedia.Online>,
+                targetSongId: String?,
+                positionMs: Long,
+                shouldPlay: Boolean
+            ) {
+                val startIdx = targetSongId?.let { id -> items.indexOfFirst { it.id == id } }
+                    ?.takeIf { it >= 0 } ?: 0
+                loadPlaylist(items, startIdx, PlaylistSourceType.ONLINE)
+                if (positionMs > 0L) {
+                    seekTo(positionMs)
+                }
+                if (shouldPlay) play() else pause(immediate = true)
+            }
+            override fun applyRemotePlayPause(shouldPlay: Boolean) {
+                if (shouldPlay) play() else pause(immediate = true)
+            }
+            override fun applyRemoteSeek(positionMs: Long) {
+                seekTo(positionMs)
+            }
+        }
+    )
+
+    override val listenTogetherState: StateFlow<Akari.NCM.player.core.together.ListenTogetherUiState>
+        get() = listenTogetherManager.state
+
+    override fun listenTogetherCallbacks(): Akari.NCM.player.core.together.ListenTogetherCallbacks =
+        listenTogetherManager.callbacks
     private var opraFetchJob: Job? = null
     private var squigFitJobA: Job? = null
     private var squigFitJobB: Job? = null
@@ -1041,6 +1095,10 @@ class AmePlayerEngine @Inject constructor(
 
                 if (currentMedia != null) {
                     saveLastPlaybackState(savePlaylistItems = false)
+                    listenTogetherManager.onLocalPlaybackAction(
+                        commandType = "GOTO",
+                        positionMs = player.currentPosition.coerceAtLeast(0L)
+                    )
                 }
 
                 if (currentMedia is PlayableMedia.Online) {
@@ -2917,6 +2975,7 @@ class AmePlayerEngine @Inject constructor(
         onTrackChanged(media)
         applyLoudnessNormalization(media)
         prefetchUpcomingTracksLoudness()
+        listenTogetherManager.onLocalPlaybackAction("GOTO", 0L)
     }
 
     override fun loadPlaylist(
@@ -2967,6 +3026,7 @@ class AmePlayerEngine @Inject constructor(
         onTrackChanged(startMedia)
         applyLoudnessNormalization(startMedia)
         prefetchUpcomingTracksLoudness()
+        listenTogetherManager.onLocalPlaybackAction("GOTO", 0L)
     }
 
     override fun disableInfinitePlayback() {
@@ -3400,9 +3460,11 @@ class AmePlayerEngine @Inject constructor(
                 _isPlaying.value = true
                 syncIslandState()
             }
+            listenTogetherManager.onLocalPlaybackAction("PLAY")
             return
         }
         startFadeIn()
+        listenTogetherManager.onLocalPlaybackAction("PLAY")
     }
 
     override fun pause() {
@@ -3425,6 +3487,7 @@ class AmePlayerEngine @Inject constructor(
             exoPlayer.pause()
             applyEffectiveVolume(1.0f)
             syncIslandState()
+            listenTogetherManager.onLocalPlaybackAction("PAUSE")
             return
         }
         if (isFadingOut) {
@@ -3434,6 +3497,7 @@ class AmePlayerEngine @Inject constructor(
         startFadeOut {
             exoPlayer.pause()
         }
+        listenTogetherManager.onLocalPlaybackAction("PAUSE")
     }
 
     override fun togglePlayPause() {
@@ -3564,6 +3628,7 @@ class AmePlayerEngine @Inject constructor(
         _currentPositionMs.value = positionMs
         updateCurrentLyricForPosition(positionMs)
         syncIslandState()
+        listenTogetherManager.onLocalPlaybackAction("SEEK", positionMs)
     }
 
     override fun skipToNext() {
@@ -4401,6 +4466,7 @@ class AmePlayerEngine @Inject constructor(
         isFadingOut = false
         applyEffectiveVolume(1.0f)
         playHistoryReporter.close()
+        listenTogetherManager.release()
         islandManager.cancelIsland()
         scope.cancel()
         networkCallback?.let { cb ->

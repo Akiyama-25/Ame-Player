@@ -68,8 +68,8 @@ data class AvailableSongQuality(
 
 @Singleton
 class NcmApi @Inject constructor(
-    private val sessionManager: UserSessionManager? = null,
-    private val directClient: NeteaseDirectClient = NeteaseDirectClient(sessionManager)
+    internal val sessionManager: UserSessionManager? = null,
+    internal val directClient: NeteaseDirectClient = NeteaseDirectClient(sessionManager)
 ) {
     private val baseUrl: String
         get() = sessionManager?.getApiBaseUrl() ?: UserSessionManager.DEFAULT_API_BASE_URL
@@ -94,7 +94,7 @@ class NcmApi @Inject constructor(
     private data class OptionalDynamicCover(val value: SongDynamicCover?)
 
     @OptIn(DelicateCoroutinesApi::class)
-    private val client = HttpClient(OkHttp) {
+    internal val client = HttpClient(OkHttp) {
         install(ContentNegotiation) {
             json(jsonSerializer)
         }

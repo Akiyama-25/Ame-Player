@@ -89,6 +89,8 @@ interface PlayerState {
         get() = null
     val eqState: StateFlow<Akari.NCM.player.core.eq.EqState>
         get() = MutableStateFlow(Akari.NCM.player.core.eq.EqState())
+    val listenTogetherState: StateFlow<Akari.NCM.player.core.together.ListenTogetherUiState>
+        get() = MutableStateFlow(Akari.NCM.player.core.together.ListenTogetherUiState())
 }
 
 /**
@@ -152,5 +154,7 @@ interface PlayerController {
     fun switchCurrentTrackQuality(quality: QualityLevel) {}
     fun insertAsNext(media: PlayableMedia)
     fun clearUrlCache()
+    fun listenTogetherCallbacks(): Akari.NCM.player.core.together.ListenTogetherCallbacks =
+        Akari.NCM.player.core.together.ListenTogetherCallbacks()
     fun release()
 }

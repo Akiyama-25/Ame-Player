@@ -276,8 +276,15 @@ fun PlayerScreen(
 
     var showPlayQueuePage by remember { mutableStateOf(false) }
     var showQuickFunctionsPage by remember { mutableStateOf(false) }
+    var expandListenTogetherOnQuickOpen by remember { mutableStateOf(false) }
     var showPlaybackQualityDialog by remember { mutableStateOf(false) }
     var showFullScreenCover by remember { mutableStateOf(false) }
+
+    LaunchedEffect(showQuickFunctionsPage) {
+        if (!showQuickFunctionsPage) {
+            expandListenTogetherOnQuickOpen = false
+        }
+    }
 
     LaunchedEffect(activeTrack?.id, coverUrl) {
         if (coverUrl.isNullOrBlank()) {
@@ -297,6 +304,10 @@ fun PlayerScreen(
     val loudnessState by playerState.loudnessState.collectAsState()
     val eqStateFromPlayer by playerState.eqState.collectAsState()
     val effectiveEqState = eqStateOverride ?: eqStateFromPlayer
+    val listenTogetherState by playerState.listenTogetherState.collectAsState()
+    val listenTogetherCallbacks = remember(playerController) {
+        playerController.listenTogetherCallbacks()
+    }
     val effectiveEqCallbacks = eqCallbacksOverride ?: remember(playerController) {
         Akari.NCM.player.ui.component.ParametricEqCallbacks(
             onSetEnabled = { playerController.setEqEnabled(it) },
@@ -611,7 +622,15 @@ fun PlayerScreen(
                 },
                 onBackClick = onBackClick,
                 onOpenQueueClick = { showPlayQueuePage = true },
-                onOpenQuickFunctionsClick = { showQuickFunctionsPage = true },
+                onOpenQuickFunctionsClick = {
+                    expandListenTogetherOnQuickOpen = false
+                    showQuickFunctionsPage = true
+                },
+                onOpenListenTogetherClick = {
+                    expandListenTogetherOnQuickOpen = true
+                    showQuickFunctionsPage = true
+                },
+                listenTogetherState = listenTogetherState,
                 onLongPressCover = {
                     if (!showPlayQueuePage && !showQuickFunctionsPage && !coverUrl.isNullOrBlank()) {
                         showFullScreenCover = true
@@ -694,6 +713,9 @@ fun PlayerScreen(
                         usbDeviceDetails = usbDeviceDetails,
                         loudnessState = loudnessState,
                         eqState = effectiveEqState,
+                        listenTogetherState = listenTogetherState,
+                        listenTogetherCallbacks = listenTogetherCallbacks,
+                        initialExpandListenTogether = expandListenTogetherOnQuickOpen,
                         blurCoverBg = blurCoverBg,
                         isCanvasBgEnabled = isCanvasBgEnabled,
                         playlistManager = effectivePlaylistManager,
@@ -740,6 +762,9 @@ fun PlayerScreen(
                 usbDeviceDetails = usbDeviceDetails,
                 loudnessState = loudnessState,
                 eqState = effectiveEqState,
+                listenTogetherState = listenTogetherState,
+                listenTogetherCallbacks = listenTogetherCallbacks,
+                initialExpandListenTogether = expandListenTogetherOnQuickOpen,
                 blurCoverBg = blurCoverBg,
                 isCanvasBgEnabled = isCanvasBgEnabled,
                 playlistManager = effectivePlaylistManager,
@@ -941,6 +966,8 @@ private fun PlayerMainContentView(
     onBackClick: () -> Unit,
     onOpenQueueClick: () -> Unit,
     onOpenQuickFunctionsClick: () -> Unit,
+    onOpenListenTogetherClick: () -> Unit = onOpenQuickFunctionsClick,
+    listenTogetherState: Akari.NCM.player.core.together.ListenTogetherUiState = Akari.NCM.player.core.together.ListenTogetherUiState(),
     onLongPressCover: () -> Unit = {},
     onNavigateToArtist: ((NcmArtistBrief) -> Unit)? = null,
     onNavigateToAlbum: ((albumId: Long, albumName: String, artistName: String, coverUrl: String?) -> Unit)? = null
@@ -1498,6 +1525,27 @@ private fun PlayerMainContentView(
                             tint = bottomIconColor,
                             modifier = Modifier.size(iconSize)
                         )
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = listenTogetherState.isInRoom || listenTogetherState.hasPendingInvite,
+                            enter = fadeIn(tween(200)) + scaleIn(initialScale = 0.5f, animationSpec = tween(200)),
+                            exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.5f, animationSpec = tween(150)),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 8.dp, end = 8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (listenTogetherState.isActivelySyncing) {
+                                            Color(0xFF72E8A8)
+                                        } else {
+                                            palette.playedLyricColor
+                                        }
+                                    )
+                            )
+                        }
                     }
                 }
 
@@ -1994,6 +2042,14 @@ private fun PlayerMainContentView(
                             isInlineMvVisual = isInlineMvVisual,
                             hasCanvasAsset = dynamicBgUiState?.hasCanvasAsset == true
                         )
+                        if (!showTopCanvasToggle && !isLyricCopyMode) {
+                            Akari.NCM.player.ui.component.PlayerListenTogetherPill(
+                                state = listenTogetherState,
+                                palette = palette,
+                                onClick = onOpenListenTogetherClick,
+                                modifier = Modifier.padding(horizontal = 8.dp)
+                            )
+                        }
                         if (showTopCanvasToggle) {
                             Surface(
                                 onClick = onToggleCanvasBg,
@@ -3809,6 +3865,7 @@ private fun formatTime(millis: Long): String {
 
 private enum class QuickSubMenu {
     PLAYBACK_STATUS,
+    LISTEN_TOGETHER,
     USB_EXCLUSIVE,
     ADD_TO_PLAYLIST
 }
@@ -3825,6 +3882,9 @@ private fun SaltQuickFunctionsView(
     usbDeviceDetails: Akari.NCM.player.core.UsbDeviceDetails? = null,
     loudnessState: Akari.NCM.player.core.loudness.LoudnessNormalizationState,
     eqState: Akari.NCM.player.core.eq.EqState = Akari.NCM.player.core.eq.EqState(),
+    listenTogetherState: Akari.NCM.player.core.together.ListenTogetherUiState = Akari.NCM.player.core.together.ListenTogetherUiState(),
+    listenTogetherCallbacks: Akari.NCM.player.core.together.ListenTogetherCallbacks = Akari.NCM.player.core.together.ListenTogetherCallbacks(),
+    initialExpandListenTogether: Boolean = false,
     blurCoverBg: Boolean,
     isCanvasBgEnabled: Boolean = false,
     playlistManager: PlaylistManager,
@@ -3997,6 +4057,9 @@ private fun SaltQuickFunctionsView(
                     usbDeviceDetails = usbDeviceDetails,
                     loudnessState = loudnessState,
                     eqState = eqState,
+                    listenTogetherState = listenTogetherState,
+                    listenTogetherCallbacks = listenTogetherCallbacks,
+                    initialExpandListenTogether = initialExpandListenTogether,
                     blurCoverBg = blurCoverBg,
                     isCanvasBgEnabled = isCanvasBgEnabled,
                     playlistManager = playlistManager,
@@ -4029,6 +4092,9 @@ private fun QuickFunctionsCards(
     usbDeviceDetails: Akari.NCM.player.core.UsbDeviceDetails? = null,
     loudnessState: Akari.NCM.player.core.loudness.LoudnessNormalizationState,
     eqState: Akari.NCM.player.core.eq.EqState = Akari.NCM.player.core.eq.EqState(),
+    listenTogetherState: Akari.NCM.player.core.together.ListenTogetherUiState = Akari.NCM.player.core.together.ListenTogetherUiState(),
+    listenTogetherCallbacks: Akari.NCM.player.core.together.ListenTogetherCallbacks = Akari.NCM.player.core.together.ListenTogetherCallbacks(),
+    initialExpandListenTogether: Boolean = false,
     blurCoverBg: Boolean,
     isCanvasBgEnabled: Boolean = false,
     playlistManager: PlaylistManager,
@@ -4047,7 +4113,9 @@ private fun QuickFunctionsCards(
     val cardText = ensureContrast(palette.primaryTextColor, palette.cardSurfaceColor, 4.5f)
     val cardSubText = ensureContrast(palette.secondaryTextColor, palette.cardSurfaceColor, 3.8f)
 
-    var expandedSubMenu by remember { mutableStateOf<QuickSubMenu?>(null) }
+    var expandedSubMenu by remember(initialExpandListenTogether) {
+        mutableStateOf<QuickSubMenu?>(if (initialExpandListenTogether) QuickSubMenu.LISTEN_TOGETHER else null)
+    }
 
     fun toggleSubMenu(target: QuickSubMenu) {
         expandedSubMenu = if (expandedSubMenu == target) null else target
@@ -4180,6 +4248,18 @@ private fun QuickFunctionsCards(
             }
         }
     }
+
+    // ── 2.5 一起听（官方双人 1v1 / 多人派对，默认极简无冗余描述，内联平滑展开）──
+    Akari.NCM.player.ui.component.ListenTogetherQuickCard(
+        state = listenTogetherState,
+        callbacks = listenTogetherCallbacks,
+        expanded = expandedSubMenu == QuickSubMenu.LISTEN_TOGETHER,
+        onToggleExpand = { toggleSubMenu(QuickSubMenu.LISTEN_TOGETHER) },
+        palette = palette,
+        surfaceColor = surfaceColor,
+        cardText = cardText,
+        cardSubText = cardSubText
+    )
 
     // ── 3. 独占 USB 通道（二级菜单内联展开 + 重写说明）──
     val hasDevice = !usbDeviceName.isNullOrBlank()

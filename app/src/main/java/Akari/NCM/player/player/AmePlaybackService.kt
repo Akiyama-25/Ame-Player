@@ -107,6 +107,10 @@ class AmePlaybackService : MediaSessionService() {
                 playerEngine.pause()
             }
 
+            override fun seekTo(positionMs: Long) {
+                playerEngine.seekTo(positionMs)
+            }
+
             override fun seekToNext() {
                 playerEngine.skipToNext()
             }
