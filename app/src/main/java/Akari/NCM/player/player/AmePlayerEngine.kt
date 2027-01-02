@@ -1733,6 +1733,7 @@ class AmePlayerEngine @Inject constructor(
      * 出现时，直接在首帧解码 PCM 进入管线前无缝生效新曲目增益，彻底消除切歌半秒后的音量骤降。
      */
     private fun stageNextTrackLoudness() {
+        if (isReleased) return
         if (!ThemePrefs.volumeNormalizationEnabled || isUsbBitPerfectActive()) {
             loudnessAudioProcessor.stageNextTrack(null, null)
             return
@@ -2270,8 +2271,8 @@ class AmePlayerEngine @Inject constructor(
                 upcomingAverageLufs = status.upcomingAverageLufs
                 upcomingPrefetchedCount = status.prefetchedCount
                 upcomingPrefetchedTotalCount = status.totalCount
-                stageNextTrackLoudness()
                 scope.launch(Dispatchers.Main.immediate) {
+                    stageNextTrackLoudness()
                     _loudnessState.value = _loudnessState.value.copy(
                         upcomingAverageLufs = status.upcomingAverageLufs,
                         prefetchedCount = status.prefetchedCount,
