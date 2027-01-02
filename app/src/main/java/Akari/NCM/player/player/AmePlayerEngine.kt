@@ -1664,8 +1664,21 @@ class AmePlayerEngine @Inject constructor(
                 usbExclusiveBypass = usbBypass
             )
             loudnessAudioProcessor.resetForTrack(media?.id, null)
+            stageNextTrackLoudness()
             return
         }
+
+        // 若音频处理器已通过 onStreamDiscontinuity 提前无缝切入该曲目并生效了静态增益，
+        // 则保留当前运行的平滑增益状态，跳过重复重置，避免打断无缝播放
+        if (loudnessAudioProcessor.currentMediaId == media.id && loudnessAudioProcessor.staticGainDb != null) {
+            AppLogger.d(
+                "[AME_LOUDNESS]",
+                "Track '${media.id}' loudness already applied seamlessly (${loudnessAudioProcessor.staticGainDb} dB), keeping continuous output"
+            )
+            stageNextTrackLoudness()
+            return
+        }
+
         loudnessAudioProcessor.updateSettings(
             enabled = true,
             target = ThemePrefs.effectiveTargetLoudnessLufs,
@@ -1684,16 +1697,48 @@ class AmePlayerEngine @Inject constructor(
             sourceType = sourceType
         )
         if (cached != null) {
-            loudnessAudioProcessor.resetForTrack(media.id, cached)
+            loudnessAudioProcessor.applyTrackTransition(media.id, cached, isSeamless = true)
+            stageNextTrackLoudness()
             return
         }
         val avg = upcomingAverageLufs
         if (avg != null) {
             val prior = LoudnessData(avg, 1.0f, LoudnessSource.QUEUE_AVERAGE)
-            loudnessAudioProcessor.resetForTrack(media.id, prior)
+            loudnessAudioProcessor.applyTrackTransition(media.id, prior, isSeamless = true)
         } else {
-            loudnessAudioProcessor.resetForTrack(media.id, null)
+            loudnessAudioProcessor.applyTrackTransition(media.id, null, isSeamless = true)
         }
+        stageNextTrackLoudness()
+    }
+
+    /**
+     * 将下一首待播曲目的响度预置到音频处理器中，以便在流不连续点（Stream Discontinuity）
+     * 出现时，直接在首帧解码 PCM 进入管线前无缝生效新曲目增益，彻底消除切歌半秒后的音量骤降。
+     */
+    private fun stageNextTrackLoudness() {
+        if (!ThemePrefs.volumeNormalizationEnabled || isUsbBitPerfectActive()) {
+            loudnessAudioProcessor.stageNextTrack(null, null)
+            return
+        }
+        val nextTrack = getUpcomingTracks(1).firstOrNull()
+        if (nextTrack == null) {
+            loudnessAudioProcessor.stageNextTrack(null, null)
+            return
+        }
+        val cachedDetails = resolvedDetailsCache[nextTrack.id]
+        val trackSourceType = effectiveSourceTypeFor(nextTrack)
+        val qLevel = if (nextTrack is PlayableMedia.LocalNcm) "local" else cachedDetails?.level.orEmpty()
+        val fileSig = if (nextTrack is PlayableMedia.LocalNcm) resolveLocalFileSignature(nextTrack) else cachedDetails?.fileSignature.orEmpty()
+        val cached = loudnessManager.getCachedLoudnessSync(
+            media = nextTrack,
+            qualityLevel = qLevel,
+            fileSignature = fileSig,
+            sourceType = trackSourceType
+        )
+        val stagedLoudness = cached ?: upcomingAverageLufs?.let { avg ->
+            LoudnessData(avg, 1.0f, LoudnessSource.QUEUE_AVERAGE)
+        }
+        loudnessAudioProcessor.stageNextTrack(nextTrack.id, stagedLoudness)
     }
 
     /**
@@ -2196,6 +2241,8 @@ class AmePlayerEngine @Inject constructor(
             emptyList()
         }
 
+        stageNextTrackLoudness()
+
         prefetchLoudnessJob = loudnessManager.prefetchUpcomingTracks(
             scope = scope,
             upcomingTracks = upcoming,
@@ -2206,6 +2253,7 @@ class AmePlayerEngine @Inject constructor(
                 upcomingAverageLufs = status.upcomingAverageLufs
                 upcomingPrefetchedCount = status.prefetchedCount
                 upcomingPrefetchedTotalCount = status.totalCount
+                stageNextTrackLoudness()
                 scope.launch(Dispatchers.Main.immediate) {
                     _loudnessState.value = _loudnessState.value.copy(
                         upcomingAverageLufs = status.upcomingAverageLufs,

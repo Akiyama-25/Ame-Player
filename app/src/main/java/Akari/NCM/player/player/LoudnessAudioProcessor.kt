@@ -106,6 +106,28 @@ class LoudnessAudioProcessor : BaseAudioProcessor() {
     @Volatile
     private var currentLoudnessData: LoudnessData? = null
 
+    @Volatile
+    private var stagedNextMediaId: String? = null
+
+    @Volatile
+    private var stagedNextLoudness: LoudnessData? = null
+
+    fun stageNextTrack(mediaId: String?, loudness: LoudnessData?) {
+        this.stagedNextMediaId = mediaId
+        this.stagedNextLoudness = loudness
+    }
+
+    fun onStreamDiscontinuity() {
+        val nextId = stagedNextMediaId
+        if (nextId != null) {
+            val nextLoudness = stagedNextLoudness
+            stagedNextMediaId = null
+            stagedNextLoudness = null
+            AppLogger.i(TAG, "Stream discontinuity detected: seamlessly applying staged track '$nextId'")
+            applyTrackTransition(nextId, nextLoudness, isSeamless = true)
+        }
+    }
+
     var onPreviewLoudnessMeasured: ((String, LoudnessData) -> Unit)? = null
     var onLoudnessMeasured: ((String, LoudnessData) -> Unit)? = null
 
@@ -349,11 +371,17 @@ class LoudnessAudioProcessor : BaseAudioProcessor() {
         }
     }
 
-    fun resetForTrack(mediaId: String?, loudness: LoudnessData?) {
+    fun applyTrackTransition(mediaId: String?, loudness: LoudnessData?, isSeamless: Boolean = false) {
+        if (currentMediaId == mediaId && staticGainDb != null) {
+            AppLogger.d(TAG, "Track '$mediaId' already configured with staticGainDb=$staticGainDb dB, ignoring redundant transition")
+            return
+        }
+
         this.currentMediaId = mediaId
         resetStreamingAnalyzer()
-        resetDelayLines()
-        this.rampActive = false
+        if (!isSeamless) {
+            resetDelayLines()
+        }
         this.isFreezeGateActive = false
         this.trackedMeanLufs = null
         this.latestShortTermLufs = null
@@ -370,9 +398,23 @@ class LoudnessAudioProcessor : BaseAudioProcessor() {
             this.currentSource = loudness.source
             this.staticGainDb = gain.effectiveGainDb
             this.currentMultiplier = gain.linearMultiplier
-            val startDb = if (isEnabled && !usbExclusiveBypass) gain.effectiveGainDb.toDouble() else 0.0
-            this.targetGainDb = startDb
-            this.currentGainDb = startDb
+            val newTargetDb = if (isEnabled && !usbExclusiveBypass) gain.effectiveGainDb.toDouble() else 0.0
+            this.targetGainDb = newTargetDb
+
+            if (isSeamless && isEnabled && !usbExclusiveBypass && !currentGainDb.isNaN() && abs(currentGainDb - newTargetDb) >= 1e-4) {
+                // 无缝自然切歌：在当前实际增益与新曲目目标增益之间启动平滑微斜坡（60ms），
+                // 彻底消除由于增益阶跃突变引发的电平瞬跳或爆音，且保留延迟线历史采样
+                val totalRampFrames = (configuredSampleRate * 0.060).toInt().coerceAtLeast(1)
+                this.rampStartDb = currentGainDb
+                this.rampEndDb = newTargetDb
+                this.rampTotalFrames = totalRampFrames
+                this.rampElapsedFrames = 0
+                this.rampActive = true
+            } else {
+                this.currentGainDb = newTargetDb
+                this.rampActive = false
+            }
+
             this.isFinalLocked = loudness.source.isFinalLocked
             this.agcActive = !this.isFinalLocked && loudness.source.priority <= LoudnessSource.REALTIME_AGC.priority
             this.tier3RingActiveForTrack = this.agcActive
@@ -380,7 +422,7 @@ class LoudnessAudioProcessor : BaseAudioProcessor() {
             this.hasEmittedMidRefine = this.isFinalLocked || loudness.source == LoudnessSource.FAST_PREVIEW_SCAN
             AppLogger.d(
                 TAG,
-                "Track '$mediaId' loudness preset (${loudness.source.label}): ${loudness.integratedLufs} LUFS, gain=${gain.effectiveGainDb} dB, locked=$isFinalLocked"
+                "Track '$mediaId' loudness preset (${loudness.source.label}, seamless=$isSeamless): ${loudness.integratedLufs} LUFS, gain=${gain.effectiveGainDb} dB, locked=$isFinalLocked"
             )
         } else {
             this.currentLoudnessData = null
@@ -388,14 +430,28 @@ class LoudnessAudioProcessor : BaseAudioProcessor() {
             this.staticGainDb = null
             this.currentMultiplier = 1.0f
             this.targetGainDb = 0.0
-            this.currentGainDb = 0.0
+            if (isSeamless && isEnabled && !usbExclusiveBypass && !currentGainDb.isNaN() && abs(currentGainDb) >= 1e-4) {
+                val totalRampFrames = (configuredSampleRate * 0.060).toInt().coerceAtLeast(1)
+                this.rampStartDb = currentGainDb
+                this.rampEndDb = 0.0
+                this.rampTotalFrames = totalRampFrames
+                this.rampElapsedFrames = 0
+                this.rampActive = true
+            } else {
+                this.currentGainDb = 0.0
+                this.rampActive = false
+            }
             this.isFinalLocked = false
             this.agcActive = true
             this.tier3RingActiveForTrack = true
             this.hasEmittedStage1Preview = false
             this.hasEmittedMidRefine = false
-            AppLogger.d(TAG, "Track '$mediaId' loudness unknown, armed Tier 3 Look-ahead AGC + Freeze Gate (target: $targetLufs LUFS)")
+            AppLogger.d(TAG, "Track '$mediaId' loudness unknown (seamless=$isSeamless), armed Tier 3 Look-ahead AGC + Freeze Gate (target: $targetLufs LUFS)")
         }
+    }
+
+    fun resetForTrack(mediaId: String?, loudness: LoudnessData?) {
+        applyTrackTransition(mediaId, loudness, isSeamless = false)
     }
 
     private fun resetDelayLines() {
@@ -940,6 +996,8 @@ class LoudnessAudioProcessor : BaseAudioProcessor() {
 
     override fun onFlush() {
         super.onFlush()
+        stagedNextMediaId = null
+        stagedNextLoudness = null
         resetBiquadState()
         resetDelayLines()
         rampActive = false

@@ -193,11 +193,22 @@ class LoudnessManager @Inject constructor(
         acceptRecord(memoryCache[media.id])?.let { return it }
 
         // 仅在云端歌单或未指定来源时，允许通过 NCM musicId 复用云端响度缓存；本地歌单不读取云端均衡值
-        if (!localPlaylistOnly && media is PlayableMedia.LocalNcm && media.isNcm) {
-            val mappedMusicId = ncmMusicIdCache[media.id]
-            if (mappedMusicId != null) {
-                acceptRecord(memoryCache[mappedMusicId])?.let { return it }
+        if (!localPlaylistOnly && media is PlayableMedia.LocalNcm) {
+            val cloudSongId = media.id.toLongOrNull()?.takeIf { it > 0L }?.toString() ?: ncmMusicIdCache[media.id]
+            if (cloudSongId != null) {
+                acceptRecord(memoryCache[cloudSongId])?.let { return it }
+                acceptRecord(cacheDb.get(PLATFORM_NETEASE, cloudSongId)?.loudnessData)?.let { rec ->
+                    putMemoryIfHigherOrEqual(cloudSongId, rec)
+                    putMemoryIfHigherOrEqual(media.id, rec)
+                    return rec
+                }
             }
+        }
+
+        // 降级查一次数据库基础 songId 记录，确保冷启动能够命中非精确键缓存
+        acceptRecord(cacheDb.get(platform, media.id)?.loudnessData)?.let { rec ->
+            putMemoryIfHigherOrEqual(media.id, rec)
+            return rec
         }
         return null
     }

@@ -318,6 +318,7 @@ class UsbAudioSink(
     override fun handleDiscontinuity() {
         super.handleDiscontinuity()
         usbStartMediaTimeNeedsInit = true
+        loudnessAudioProcessor?.onStreamDiscontinuity()
     }
 
     override fun flush() {
