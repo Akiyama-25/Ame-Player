@@ -634,9 +634,14 @@ class AmePlayerEngine @Inject constructor(
     private val mediaMap = ConcurrentHashMap<String, PlayableMedia>()
     private val resolvedUrlCache = ConcurrentHashMap<String, String>()
     private val resolvedDetailsCache = ConcurrentHashMap<String, Akari.NCM.player.api.ResolvedSongUrl>()
+    private val activeCacheKeyMap = ConcurrentHashMap<String, String>()
+    private val probedDurationCache = ConcurrentHashMap<String, Long>()
     private val localFormatInfoCache = ConcurrentHashMap<String, Akari.NCM.player.core.AudioFormatInfo>()
     private val inflightUrlFetches = ConcurrentHashMap<String, Deferred<Akari.NCM.player.api.ResolvedSongUrl?>>()
     private var localFormatInspectJob: Job? = null
+    private var durationProbeJob: Job? = null
+    @Volatile
+    private var lastUserSeekRealtimeMs: Long = 0L
 
     @Volatile
     private var isAudioCacheInitialized = false
@@ -835,6 +840,7 @@ class AmePlayerEngine @Inject constructor(
                             scope.launch(Dispatchers.Main) {
                                 if (_currentMedia.value?.id == media.id) {
                                     applyAudioFormatFromResolvedDetails(cachedDetails)
+                                    syncEffectiveDuration(exoPlayer, media)
                                 }
                             }
                         }
@@ -873,6 +879,7 @@ class AmePlayerEngine @Inject constructor(
                             scope.launch(Dispatchers.Main) {
                                 if (_currentMedia.value?.id == media.id) {
                                     applyAudioFormatFromResolvedDetails(fetchedDetails)
+                                    syncEffectiveDuration(exoPlayer, media)
                                     applyLoudnessNormalization(media)
                                 }
                             }
@@ -902,12 +909,17 @@ class AmePlayerEngine @Inject constructor(
             .setCache(audioCache)
             .setUpstreamDataSourceFactory(httpFactory)
             .setCacheKeyFactory { dataSpec ->
-                val media = mediaMap[dataSpec.key ?: dataSpec.uri.toString()]
-                if (media is PlayableMedia.Online) {
-                    val levelKey = resolvedDetailsCache[media.id]?.level?.takeIf { it.isNotBlank() }
-                        ?: sessionManager.getEffectiveQualityLevel().value
-                    "${media.id}#$levelKey"
-                } else ""
+                val rawKey = dataSpec.key ?: dataSpec.uri.toString()
+                val media = mediaMap[rawKey] as? PlayableMedia.Online
+                if (media != null) {
+                    activeCacheKeyMap.computeIfAbsent(media.id) {
+                        val levelKey = resolvedDetailsCache[media.id]?.level?.takeIf { it.isNotBlank() }
+                            ?: sessionManager.getEffectiveQualityLevel().value
+                        "${media.id}#$levelKey"
+                    }
+                } else {
+                    rawKey
+                }
             }
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
@@ -922,18 +934,26 @@ class AmePlayerEngine @Inject constructor(
         val routingDataSourceFactory = DataSource.Factory {
             object : DataSource {
                 private var delegate: DataSource? = null
+                private var openedMediaId: String? = null
+                private val transferListeners = mutableListOf<androidx.media3.datasource.TransferListener>()
 
-                override fun addTransferListener(listener: androidx.media3.datasource.TransferListener) {}
+                override fun addTransferListener(listener: androidx.media3.datasource.TransferListener) {
+                    transferListeners.add(listener)
+                    delegate?.addTransferListener(listener)
+                }
 
                 override fun open(dataSpec: androidx.media3.datasource.DataSpec): Long {
                     val key = dataSpec.key ?: ""
                     val scheme = dataSpec.uri.scheme ?: ""
-                    delegate = when {
+                    openedMediaId = key.takeIf { it.isNotBlank() && !it.startsWith("ncm:") }
+                    val target = when {
                         key.startsWith("ncm:") -> NcmDataSource()
                         scheme == "content" || scheme == "file" -> contentDataSourceFactory.createDataSource()
                         else -> cacheDataSourceFactory.createDataSource()
                     }
-                    return delegate!!.open(dataSpec)
+                    transferListeners.forEach { target.addTransferListener(it) }
+                    delegate = target
+                    return target.open(dataSpec)
                 }
 
                 override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
@@ -942,11 +962,28 @@ class AmePlayerEngine @Inject constructor(
 
                 override fun getUri(): Uri = delegate?.uri ?: Uri.EMPTY
 
-                override fun close() { delegate?.close() }
+                override fun getResponseHeaders(): Map<String, List<String>> {
+                    val headers = delegate?.responseHeaders.orEmpty()
+                    val hasContentType = headers.keys.any { it.equals("Content-Type", ignoreCase = true) }
+                    if (hasContentType) return headers
+                    val mediaId = openedMediaId ?: return headers
+                    val inferredMime = PlaybackSeekSupport.mimeTypeForFormat(resolvedDetailsCache[mediaId]?.formatType)
+                        ?: return headers
+                    return headers + ("Content-Type" to listOf(inferredMime))
+                }
+
+                override fun close() {
+                    try {
+                        delegate?.close()
+                    } finally {
+                        delegate = null
+                        openedMediaId = null
+                    }
+                }
             }
         }
 
-        val mediaSourceFactory = DefaultMediaSourceFactory(context, DefaultExtractorsFactory())
+        val mediaSourceFactory = DefaultMediaSourceFactory(context, PlaybackSeekSupport.createExtractorsFactory())
             .setDataSourceFactory(routingDataSourceFactory)
 
         // Larger max buffer for high-bitrate FLAC (96kHz stereo ≈ 3Mbps), with fast startup thresholds
@@ -1053,9 +1090,8 @@ class AmePlayerEngine @Inject constructor(
                     } else {
                         updateAudioFormatFromExo(player.audioFormat)
                     }
-                    val realDuration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L
+                    val realDuration = syncEffectiveDuration(player, currentMedia)
                     if (realDuration > 0L) {
-                        _durationMs.value = realDuration
                         playHistoryReporter.onDurationKnown(currentMedia, realDuration)
                         val currentItem = player.currentMediaItem
                         val existingDuration = currentItem?.mediaMetadata?.durationMs ?: 0L
@@ -1069,6 +1105,8 @@ class AmePlayerEngine @Inject constructor(
                                 updatedMetadata = updatedMeta
                             )
                         }
+                    } else if (currentMedia != null) {
+                        probeFallbackDurationAsync(currentMedia)
                     }
                 }
                 if (playbackState == Player.STATE_ENDED) {
@@ -1090,7 +1128,7 @@ class AmePlayerEngine @Inject constructor(
                 _currentMedia.value = sanitizeMediaForSource(currentMedia, effectiveSourceTypeFor(currentMedia))
                 _currentIndex.value = player.currentMediaItemIndex
                 _currentPositionMs.value = player.currentPosition.coerceAtLeast(0L)
-                _durationMs.value = player.duration.takeIf { it != C.TIME_UNSET } ?: 0L
+                val transitionDuration = syncEffectiveDuration(player, currentMedia)
 
                 // 优先同步预置音频处理器增益（利用预加载的下一曲响度，零延迟且无需暂停打断音频输出）
                 prepareLoudnessSync(currentMedia)
@@ -1134,7 +1172,7 @@ class AmePlayerEngine @Inject constructor(
                     )
                 }
 
-                val realDur = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: (currentMedia?.durationMs ?: 0L)
+                val realDur = transitionDuration.takeIf { it > 0L } ?: (currentMedia?.durationMs ?: 0L)
                 val scrobbleSourceType = effectiveSourceTypeFor(currentMedia)
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ||
                     reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
@@ -1163,6 +1201,31 @@ class AmePlayerEngine @Inject constructor(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                if (error.errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE &&
+                    lastUserSeekRealtimeMs > 0L &&
+                    SystemClock.elapsedRealtime() - lastUserSeekRealtimeMs <= 5_000L
+                ) {
+                    lastUserSeekRealtimeMs = 0L
+                    AppLogger.w("[AME_ONLINE_PLAY]", ">>> Seek target exceeded unknown-length stream EOF; recovering playback gracefully")
+                    when {
+                        player.repeatMode == Player.REPEAT_MODE_ONE -> {
+                            player.seekTo(0L)
+                            player.prepare()
+                            player.play()
+                        }
+                        player.hasNextMediaItem() -> {
+                            player.seekToNextMediaItem()
+                            player.prepare()
+                            player.play()
+                        }
+                        else -> {
+                            player.seekTo(0L)
+                            player.prepare()
+                            player.pause()
+                        }
+                    }
+                    return
+                }
                 AppLogger.e("[AME_ONLINE_PLAY]", ">>> ExoPlayer Playback ERROR: errorCode=${error.errorCode}, message=${error.message}, cause=${error.cause}", error)
                 val errorMessage = error.message ?: "播放遇到了错误 (${error.errorCode})"
                 _error.value = errorMessage
@@ -1172,6 +1235,7 @@ class AmePlayerEngine @Inject constructor(
                 player.currentMediaItem?.mediaId?.let {
                     resolvedUrlCache.remove(it)
                     resolvedDetailsCache.remove(it)
+                    activeCacheKeyMap.remove(it)
                 }
             }
 
@@ -1196,6 +1260,7 @@ class AmePlayerEngine @Inject constructor(
 
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
                 refreshShuffledOrderIndices(timeline)
+                syncEffectiveDuration(player, _currentMedia.value)
             }
 
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
@@ -1290,11 +1355,8 @@ class AmePlayerEngine @Inject constructor(
                     val isInteractive = powerManager?.isInteractive != false
                     val pos = exoPlayer.currentPosition
                     _currentPositionMs.value = pos
-                    val dur = exoPlayer.duration.takeIf { it != C.TIME_UNSET } ?: 0L
-                    if (_durationMs.value != dur) {
-                        _durationMs.value = dur
-                    }
                     val currentMedia = _currentMedia.value
+                    syncEffectiveDuration(exoPlayer, currentMedia)
                     val needLyricTick = isInteractive || isLiveIslandEnabled || (isInteractive && isFloatingLyricActive)
                     val lyricChanged = if (needLyricTick) updateCurrentLyricForPosition(pos) else false
                     islandTickCounter++
@@ -2508,6 +2570,82 @@ class AmePlayerEngine @Inject constructor(
         updateAudioOffloadPreferences(media)
     }
 
+    private fun syncEffectiveDuration(player: Player, media: PlayableMedia?): Long {
+        val resolvedDetails = if (media is PlayableMedia.Online) resolvedDetailsCache[media.id] else null
+        val localInfo = if (media is PlayableMedia.LocalNcm) localFormatInfoCache[media.uri] else null
+        val probedMs = media?.let { probedDurationCache[it.id] }
+        val effective = PlaybackSeekSupport.resolveEffectiveDurationMs(
+            playerDurationMs = player.duration,
+            media = media,
+            resolvedDetails = resolvedDetails,
+            probedDurationMs = probedMs,
+            audioFormatInfo = localInfo
+        )
+        if (_durationMs.value != effective) {
+            _durationMs.value = effective
+        }
+        return effective
+    }
+
+    private fun probeFallbackDurationAsync(media: PlayableMedia) {
+        if (probedDurationCache.containsKey(media.id)) return
+        durationProbeJob?.cancel()
+        durationProbeJob = scope.launch(Dispatchers.IO) {
+            val probedMs = withTimeoutOrNull(5_000L) {
+                runCatching {
+                    val retriever = android.media.MediaMetadataRetriever()
+                    try {
+                        when (media) {
+                            is PlayableMedia.LocalNcm -> {
+                                val uri = Uri.parse(media.uri)
+                                if (media.isNcm) {
+                                    retriever.setDataSource(Akari.NCM.player.data.NcmMediaDataSource(context, uri))
+                                } else if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
+                                    retriever.setDataSource(uri.path)
+                                } else {
+                                    retriever.setDataSource(context, uri)
+                                }
+                            }
+                            is PlayableMedia.Online -> {
+                                val url = resolvedUrlCache[media.id] ?: return@runCatching 0L
+                                retriever.setDataSource(url, mapOf("User-Agent" to "AmePlayer/1.0"))
+                            }
+                        }
+                        retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+                            ?.toLongOrNull()
+                            ?.takeIf { it > 0L } ?: 0L
+                    } finally {
+                        runCatching { retriever.release() }
+                    }
+                }.getOrDefault(0L)
+            } ?: 0L
+
+            if (probedMs > 0L) {
+                probedDurationCache[media.id] = probedMs
+                withContext(Dispatchers.Main) {
+                    if (_currentMedia.value?.id == media.id) {
+                        val resolved = syncEffectiveDuration(exoPlayer, media)
+                        if (resolved > 0L) {
+                            playHistoryReporter.onDurationKnown(media, resolved)
+                            val currentItem = exoPlayer.currentMediaItem
+                            if (currentItem != null && (currentItem.mediaMetadata.durationMs ?: 0L) <= 0L) {
+                                val updatedMeta = currentItem.mediaMetadata.buildUpon()
+                                    .setDurationMs(resolved)
+                                    .build()
+                                MediaMetadataHelper.updateCurrentPlayingMetadata(
+                                    player = exoPlayer,
+                                    mediaId = currentItem.mediaId,
+                                    updatedMetadata = updatedMeta
+                                )
+                            }
+                            syncIslandState()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private fun onTrackChanged(currentMedia: PlayableMedia?) {
         updateWakeModeForMedia(currentMedia)
         if (currentMedia == null) {
@@ -2515,6 +2653,7 @@ class AmePlayerEngine @Inject constructor(
             lyricLoadJob?.cancel()
             artworkLoadJob?.cancel()
             localFormatInspectJob?.cancel()
+            durationProbeJob?.cancel()
             _currentLyricState.value = null
             _currentLyricsResult.value = LyricResult(emptyList(), LyricSource.NONE)
             currentArtworkBitmap = null
@@ -2532,6 +2671,7 @@ class AmePlayerEngine @Inject constructor(
         lyricLoadJob?.cancel()
         artworkLoadJob?.cancel()
         localFormatInspectJob?.cancel()
+        durationProbeJob?.cancel()
         _currentLyricState.value = null
         _currentLyricsResult.value = LyricResult(emptyList(), LyricSource.NONE)
         currentArtworkBitmap = null
@@ -2540,6 +2680,7 @@ class AmePlayerEngine @Inject constructor(
             val cached = localFormatInfoCache[currentMedia.uri]
             if (cached != null) {
                 _audioFormatInfo.value = cached
+                syncEffectiveDuration(exoPlayer, currentMedia)
             } else {
                 // 切到本地歌曲时清除上一首在线歌曲残留的 qualityLevel，并异步解析保存文件头信息
                 _audioFormatInfo.value = Akari.NCM.player.core.AudioFormatInfo(
@@ -2554,6 +2695,7 @@ class AmePlayerEngine @Inject constructor(
                             val active = _currentMedia.value
                             if (active is PlayableMedia.LocalNcm && active.uri == currentMedia.uri) {
                                 _audioFormatInfo.value = mergeLocalWithExoFormat(inspected, exoPlayer.audioFormat)
+                                syncEffectiveDuration(exoPlayer, active)
                             }
                         }
                     }
@@ -3028,6 +3170,7 @@ class AmePlayerEngine @Inject constructor(
             is PlayableMedia.LocalNcm -> PlaylistSourceType.LOCAL
         }
         val mediaItem = buildMediaItem(media, includeLocalArtworkBytes = true)
+        activeCacheKeyMap.remove(media.id)
         mediaMap[media.id] = media
         _playlist.value = listOf(media)
         _currentIndex.value = 0
@@ -3038,6 +3181,7 @@ class AmePlayerEngine @Inject constructor(
         exoPlayer.setMediaItem(mediaItem)
         refreshShuffledOrderIndices()
         exoPlayer.prepare()
+        syncEffectiveDuration(exoPlayer, media)
         onTrackChanged(media)
         applyLoudnessNormalization(media)
         prefetchUpcomingTracksLoudness()
@@ -3072,6 +3216,8 @@ class AmePlayerEngine @Inject constructor(
         mediaMap.clear()
         resolvedUrlCache.clear()
         resolvedDetailsCache.clear()
+        activeCacheKeyMap.clear()
+        probedDurationCache.clear()
         val safeStartIndex = if (items.isEmpty()) 0 else startIndex.coerceIn(0, items.size - 1)
         val mediaItems = items.mapIndexed { index, media ->
             mediaMap[media.id] = media
@@ -3089,6 +3235,7 @@ class AmePlayerEngine @Inject constructor(
         }
         refreshShuffledOrderIndices()
         exoPlayer.prepare()
+        syncEffectiveDuration(exoPlayer, startMedia)
         onTrackChanged(startMedia)
         applyLoudnessNormalization(startMedia)
         prefetchUpcomingTracksLoudness()
@@ -3628,8 +3775,10 @@ class AmePlayerEngine @Inject constructor(
             }
 
             // 清除旧缓存条目，确保 ExoPlayer 重新拉取新请求的音质音频流
+            val previousCacheKey = activeCacheKeyMap.remove(onlineMedia.id)
             if (isAudioCacheInitialized) {
                 val keysToEvict = setOfNotNull(
+                    previousCacheKey,
                     "${onlineMedia.id}#${effectiveTarget.value}",
                     details.level?.takeIf { it.isNotBlank() }?.let { "${onlineMedia.id}#$it" }
                 )
@@ -3668,6 +3817,7 @@ class AmePlayerEngine @Inject constructor(
                 fileSignature = details.fileSignature
             )
             applyAudioFormatFromResolvedDetails(details)
+            syncEffectiveDuration(exoPlayer, onlineMedia)
             applyLoudnessNormalization(onlineMedia)
 
             val idx = exoPlayer.currentMediaItemIndex
@@ -3690,11 +3840,24 @@ class AmePlayerEngine @Inject constructor(
 
     override fun seekTo(positionMs: Long) {
         ensureActive()
-        exoPlayer.seekTo(positionMs)
-        _currentPositionMs.value = positionMs
-        updateCurrentLyricForPosition(positionMs)
+        val clampedPos = PlaybackSeekSupport.clampSeekTargetMs(
+            requestedMs = positionMs,
+            playerDurationMs = exoPlayer.duration,
+            effectiveDurationMs = _durationMs.value
+        )
+        if (exoPlayer.playbackState == Player.STATE_READY &&
+            !exoPlayer.isCurrentMediaItemSeekable &&
+            clampedPos > 0L
+        ) {
+            AppLogger.w("[AME_ONLINE_PLAY]", ">>> Ignoring seekTo($clampedPos): current media item is unseekable")
+            return
+        }
+        lastUserSeekRealtimeMs = SystemClock.elapsedRealtime()
+        exoPlayer.seekTo(clampedPos)
+        _currentPositionMs.value = clampedPos
+        updateCurrentLyricForPosition(clampedPos)
         syncIslandState()
-        listenTogetherManager.onLocalPlaybackAction("SEEK", positionMs)
+        listenTogetherManager.onLocalPlaybackAction("SEEK", clampedPos)
     }
 
     override fun skipToNext() {
@@ -4571,6 +4734,8 @@ class AmePlayerEngine @Inject constructor(
     override fun clearUrlCache() {
         resolvedUrlCache.clear()
         resolvedDetailsCache.clear()
+        activeCacheKeyMap.clear()
+        probedDurationCache.clear()
         AppLogger.i("[AME_ONLINE_PLAY]", ">>> Manually cleared resolved URL cache")
     }
 
@@ -4581,6 +4746,7 @@ class AmePlayerEngine @Inject constructor(
         qualitySwitchJob?.cancel()
         interTrackWaitJob?.cancel()
         prefetchLoudnessJob?.cancel()
+        durationProbeJob?.cancel()
         opraFetchJob?.cancel()
         squigFitJobA?.cancel()
         squigFitJobB?.cancel()

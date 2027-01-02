@@ -3052,8 +3052,8 @@ private fun PlayerProgressBarSection(
 ) {
     val positionMs by playerState.currentPositionMs.collectAsState()
     val audioFormatInfo by playerState.audioFormatInfo.collectAsState()
-    var isDragging by remember { mutableStateOf(false) }
-    var dragPositionMs by remember { mutableStateOf(0L) }
+    var isDragging by remember(currentTrack?.id) { mutableStateOf(false) }
+    var dragPositionMs by remember(currentTrack?.id) { mutableStateOf(0L) }
 
     val effectivePosition = if (isDragging) dragPositionMs else positionMs
     val sliderProgress =
@@ -3070,12 +3070,18 @@ private fun PlayerProgressBarSection(
         Slider(
             state = progressSliderState,
             onValueChange = { pct ->
-                isDragging = true
-                dragPositionMs = (pct * durationMs).toLong()
+                if (durationMs > 0L) {
+                    isDragging = true
+                    dragPositionMs = (pct * durationMs).toLong().coerceIn(0L, durationMs)
+                }
             },
             onValueChangeFinished = {
-                isDragging = false
-                playerController.seekTo(dragPositionMs)
+                if (isDragging && durationMs > 0L) {
+                    isDragging = false
+                    playerController.seekTo(dragPositionMs)
+                } else {
+                    isDragging = false
+                }
             },
             thumb = {
                 Surface(

@@ -112,6 +112,45 @@ class CloudDriveAndUploadTest {
     }
 
     @Test
+    fun estimatesDurationForMetadataFreeUnmatchedCloudSongWhenDtIsZero() {
+        val raw = """
+            {
+              "code": 200,
+              "count": 1,
+              "size": 8000000,
+              "maxSize": 107374182400,
+              "hasMore": false,
+              "data": [
+                {
+                  "songId": 50003,
+                  "songName": "クリスタルスノウCrystal Snow",
+                  "artist": "",
+                  "album": "",
+                  "bitrate": 320,
+                  "fileSize": 8000000,
+                  "fileName": "crystal_snow.aac",
+                  "addTime": 1735000002000,
+                  "matchType": "unmatched",
+                  "simpleSong": {
+                    "id": 50003,
+                    "dt": 0,
+                    "ar": [],
+                    "al": { "id": 0, "name": "", "picUrl": "" }
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val page = CloudDriveParser.parseCloudListResponse(raw)
+        val song = page.songs.single()
+        assertTrue(song.isUnmatched)
+        assertEquals("未知歌手", song.artist)
+        assertEquals(200_000L, song.durationMs)
+        assertEquals(200_000L, song.toPlayableMedia().durationMs)
+    }
+
+    @Test
     fun parsesHexStringUploadCheckSongIdAndOriginalDownloadResponse() {
         val checkRaw = """{"code":200,"songId":"abcdef0123456789deadbeef","needUpload":false}"""
         val check = CloudDriveParser.parseUploadCheckResponse(checkRaw)

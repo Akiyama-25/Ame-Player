@@ -68,8 +68,9 @@ internal object CloudDriveParser {
         val simpleSong = obj["simpleSong"].objOrNull
         val simpleId = simpleSong?.get("id")?.jsonPrimitive?.longOrNull ?: 0L
         val simpleName = simpleSong?.str("name").orEmpty()
-        val durationMs = simpleSong?.get("dt")?.jsonPrimitive?.longOrNull
-            ?: simpleSong?.get("duration")?.jsonPrimitive?.longOrNull
+        val rawDurationMs = simpleSong?.get("dt")?.jsonPrimitive?.longOrNull?.takeIf { it > 0L }
+            ?: simpleSong?.get("duration")?.jsonPrimitive?.longOrNull?.takeIf { it > 0L }
+            ?: obj["duration"]?.jsonPrimitive?.longOrNull?.takeIf { it > 0L }
             ?: 0L
         val mvId = simpleSong?.get("mv")?.jsonPrimitive?.longOrNull ?: 0L
 
@@ -104,6 +105,13 @@ internal object CloudDriveParser {
         }
         val resolvedCover = if (isUnmatched) null else simplePicUrl
         val playSongId = if (!isUnmatched && simpleId > 0L) simpleId else cloudFileId
+        val normalizedBitrateKbps = if (bitrate > 10_000) bitrate / 1000 else bitrate
+        val resolvedDurationMs = rawDurationMs.takeIf { it > 0L }
+            ?: if (fileSize > 0L && normalizedBitrateKbps > 0) {
+                (fileSize * 8L) / normalizedBitrateKbps.toLong()
+            } else {
+                0L
+            }
 
         return CloudSong(
             cloudFileId = cloudFileId,
@@ -112,8 +120,8 @@ internal object CloudDriveParser {
             artist = resolvedArtist,
             album = resolvedAlbum,
             coverUrl = resolvedCover,
-            durationMs = durationMs,
-            bitrateKbps = if (bitrate > 10_000) bitrate / 1000 else bitrate,
+            durationMs = resolvedDurationMs,
+            bitrateKbps = normalizedBitrateKbps,
             fileSizeBytes = fileSize,
             fileName = fileName,
             addTimeMs = addTime,

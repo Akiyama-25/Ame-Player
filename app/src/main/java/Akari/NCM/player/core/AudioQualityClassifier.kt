@@ -144,7 +144,8 @@ object AudioQualityClassifier {
         if (media == null) return null
         return when (media) {
             is PlayableMedia.Online -> {
-                media.id.trim().takeIf { (it.toLongOrNull() ?: 0L) > 0L }
+                if (media.isCloudUnmatched) null
+                else media.id.trim().takeIf { (it.toLongOrNull() ?: 0L) > 0L }
             }
             is PlayableMedia.LocalNcm -> {
                 val dlId = downloadedSongId?.trim()?.takeIf { (it.toLongOrNull() ?: 0L) > 0L }

@@ -417,7 +417,10 @@ internal class NeteasePlayHistoryReporter(
             sourceType: PlaylistSourceType = PlaylistSourceType.LOCAL
         ): Long? {
             return when (media) {
-                is PlayableMedia.Online -> media.id.toLongOrNull()?.takeIf { it > 0L }
+                is PlayableMedia.Online -> {
+                    if (media.isCloudUnmatched) null
+                    else media.id.toLongOrNull()?.takeIf { it > 0L }
+                }
                 is PlayableMedia.LocalNcm -> {
                     val parsedId = media.id.toLongOrNull()?.takeIf { it > 0L } ?: return null
                     if (media.id == media.uri.hashCode().toString()) return null

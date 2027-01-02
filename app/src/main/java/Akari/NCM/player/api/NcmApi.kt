@@ -46,7 +46,9 @@ data class ResolvedSongUrl(
     val size: Long? = null,
     val md5: String? = null,
     val isFreeTrial: Boolean = false,
-    val vdDb: Float? = null
+    val vdDb: Float? = null,
+    val durationMs: Long? = null,
+    val bitrateBps: Int? = null
 ) {
     val fileSignature: String
         get() = when {
@@ -54,6 +56,16 @@ data class ResolvedSongUrl(
             size != null && size > 0L -> "size:$size"
             else -> ""
         }
+
+    val effectiveDurationMs: Long?
+        get() = durationMs?.takeIf { it > 0L }
+            ?: run {
+                val bytes = size?.takeIf { it > 0L } ?: return@run null
+                val bps = bitrateBps?.takeIf { it > 0 }
+                    ?: bitrate?.takeIf { it > 0 }?.times(1000)
+                    ?: return@run null
+                ((bytes * 8_000L) / bps.toLong()).takeIf { it > 0L }
+            }
 }
 
 data class AvailableSongQuality(
@@ -592,6 +604,7 @@ class NcmApi @Inject constructor(
                     val type = data?.get("type")?.jsonPrimitive?.contentOrNull
                     val level = data?.get("level")?.jsonPrimitive?.contentOrNull ?: q.value
                     val size = data?.get("size")?.jsonPrimitive?.longOrNull
+                    val timeMs = data?.get("time")?.jsonPrimitive?.longOrNull?.takeIf { it > 0L }
                     val md5 = data?.get("md5")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
                     val freeTrialInfo = data?.get("freeTrialInfo")
                     val isTrial = freeTrialInfo != null && freeTrialInfo !is JsonNull
@@ -607,7 +620,9 @@ class NcmApi @Inject constructor(
                             level = level,
                             size = size,
                             md5 = md5,
-                            isFreeTrial = isTrial
+                            isFreeTrial = isTrial,
+                            durationMs = timeMs,
+                            bitrateBps = br?.takeIf { it > 0 }
                         )
                         if (isTrial) {
                             AppLogger.w("[AME_ONLINE_PLAY]", "--- Direct level ${q.value} returned trial audio snippet, trying lower level for full track...")
@@ -648,6 +663,7 @@ class NcmApi @Inject constructor(
                 val type = data?.get("type")?.jsonPrimitive?.contentOrNull
                 val level = data?.get("level")?.jsonPrimitive?.contentOrNull ?: q.value
                 val size = data?.get("size")?.jsonPrimitive?.longOrNull
+                val timeMs = data?.get("time")?.jsonPrimitive?.longOrNull?.takeIf { it > 0L }
                 val md5 = data?.get("md5")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
                 val freeTrialInfo = data?.get("freeTrialInfo")
                 val isTrial = freeTrialInfo != null && freeTrialInfo !is JsonNull
@@ -663,7 +679,9 @@ class NcmApi @Inject constructor(
                         level = level,
                         size = size,
                         md5 = md5,
-                        isFreeTrial = isTrial
+                        isFreeTrial = isTrial,
+                        durationMs = timeMs,
+                        bitrateBps = br?.takeIf { it > 0 }
                     )
                     if (isTrial) {
                         AppLogger.w("[AME_ONLINE_PLAY]", "--- API level ${q.value} returned trial audio snippet, trying lower level for full track...")
@@ -719,6 +737,7 @@ class NcmApi @Inject constructor(
             val url = data?.get("url")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
             val br = data.get("br")?.jsonPrimitive?.intOrNull ?: bitrate
             val size = data.get("size")?.jsonPrimitive?.longOrNull
+            val timeMs = data.get("time")?.jsonPrimitive?.longOrNull?.takeIf { it > 0L }
             val type = data.get("type")?.jsonPrimitive?.contentOrNull ?: "mp3"
             val gain = data.get("gain")?.jsonPrimitive?.doubleOrNull?.toFloat()
             val peak = data.get("peak")?.jsonPrimitive?.doubleOrNull?.toFloat()
@@ -735,7 +754,9 @@ class NcmApi @Inject constructor(
                 level = if (br >= 320000) "exhigh" else "standard",
                 size = size,
                 md5 = md5,
-                isFreeTrial = isTrial
+                isFreeTrial = isTrial,
+                durationMs = timeMs,
+                bitrateBps = br.takeIf { it > 0 }
             )
             if (isTrial) resolved else enrichWithQualityVdIfNeeded(songId, resolved)
         } catch (_: Exception) {
