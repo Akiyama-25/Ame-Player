@@ -203,8 +203,12 @@ class PlaybackSeekSupportTest {
         bytes: ByteArray,
         reportedLength: Long
     ): SeekMap? {
-        val extractors = factory.createExtractors(Uri.EMPTY, mapOf("Content-Type" to listOf("audio/aac")))
+        val extractors = factory.createExtractors(Uri.parse("https://example.com/track.aac"), emptyMap())
         val adtsExtractor = extractors.first()
+        assertTrue(
+            "Expected AdtsExtractor first for .aac URI, got ${adtsExtractor::class.java.simpleName}",
+            adtsExtractor is androidx.media3.extractor.ts.AdtsExtractor
+        )
         var capturedSeekMap: SeekMap? = null
         adtsExtractor.init(object : ExtractorOutput {
             override fun track(id: Int, type: Int): TrackOutput = DiscardingTrackOutput()
