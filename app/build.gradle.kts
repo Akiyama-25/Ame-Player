@@ -201,6 +201,13 @@ android {
                     "robolectric.dependency.repo.url",
                     "https://maven-central.storage-download.googleapis.com/maven2"
                 )
+                it.testLogging {
+                    events("failed")
+                    exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+                    showCauses = true
+                    showExceptions = true
+                    showStackTraces = false
+                }
             }
         }
     }

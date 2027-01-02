@@ -285,8 +285,8 @@ internal fun ParametricEqDragHandle(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = topPadding, bottom = bottomPadding)
-            .testTag("eq_drag_handle"),
+            .testTag("eq_drag_handle")
+            .padding(top = topPadding, bottom = bottomPadding),
         contentAlignment = Alignment.Center
     ) {
         Surface(
