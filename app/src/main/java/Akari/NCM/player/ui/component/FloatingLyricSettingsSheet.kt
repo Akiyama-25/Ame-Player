@@ -232,7 +232,7 @@ private fun SheetSwitchRow(
             modifier = Modifier.weight(1f)
         )
         Spacer(modifier = Modifier.width(12.dp))
-        Switch(
+        AmeSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             modifier = Modifier.testTag(testTag)
@@ -265,7 +265,7 @@ private fun SheetSliderRow(
                 color = MaterialTheme.colorScheme.primary
             )
         }
-        Slider(
+        AmeSlider(
             value = value,
             onValueChange = onValueChange,
             valueRange = valueRange

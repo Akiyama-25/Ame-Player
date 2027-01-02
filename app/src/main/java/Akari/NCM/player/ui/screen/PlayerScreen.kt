@@ -58,16 +58,25 @@ import Akari.NCM.player.ui.component.rememberDrawerNestedScrollConnection
 import Akari.NCM.player.ui.component.rememberPlayerCoverPalette
 import Akari.NCM.player.ui.component.rememberPredictiveBackState
 import Akari.NCM.player.ui.component.rememberPullDownDrawerState
+import Akari.NCM.player.ui.component.AmeGlasmioCapsuleContainer
+import Akari.NCM.player.ui.component.AmeGlasmioControlSurface
+import Akari.NCM.player.ui.component.AmeGlasmioPlayerBackdrop
+import Akari.NCM.player.ui.component.AmeSlider
+import Akari.NCM.player.ui.component.AmeSwitch
 import Akari.NCM.player.ui.component.rememberSmoothPosition
+import Akari.NCM.player.ui.theme.LocalGlasmioEnabled
 import Akari.NCM.player.ui.theme.LocalSystemBarAppearanceController
 import Akari.NCM.player.ui.theme.PlayerExpressivePalette
 import Akari.NCM.player.ui.theme.ensureContrast
+import Akari.NCM.player.ui.theme.ensureContrastAcross
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.res.Configuration
+import android.os.Build
+import com.kyant.capsule.ContinuousRoundedRectangle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.*
@@ -1216,16 +1225,26 @@ private fun PlayerMainContentView(
             }
         }
 
-        // ── 播放页背景层（支持动态视频背景、Canvas 纵收动画与内嵌 MV 影院哑光底） ──
-        PlayerBackgroundLayer(
-            coverUrl = coverUrl,
-            blurCoverBg = blurCoverBg,
+        val contrastLevel by ThemePrefs.contrastLevelFlow.collectAsState()
+        val isGlasmioActive = LocalGlasmioEnabled.current && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
+        AmeGlasmioPlayerBackdrop(
             palette = palette,
-            dynamicBgController = dynamicBgController,
-            backgroundMode = playerBackgroundMode,
-            dynamicBgFillMode = dynamicBgFillMode,
-            isInlineMvActive = isInlineMvVisual
-        )
+            contrastLevel = contrastLevel,
+            modifier = Modifier.fillMaxSize(),
+            backgroundContent = {
+                // ── 播放页背景层（支持动态视频背景、Canvas 纵收动画与内嵌 MV 影院哑光底） ──
+                PlayerBackgroundLayer(
+                    coverUrl = coverUrl,
+                    blurCoverBg = blurCoverBg,
+                    palette = palette,
+                    dynamicBgController = dynamicBgController,
+                    backgroundMode = playerBackgroundMode,
+                    dynamicBgFillMode = dynamicBgFillMode,
+                    isInlineMvActive = isInlineMvVisual
+                )
+            },
+            foregroundContent = {
 
         val TitleAndArtistBlock: @Composable (Modifier) -> Unit = { modifier ->
             val artistCandidates = remember(currentTrack) {
@@ -1448,6 +1467,14 @@ private fun PlayerMainContentView(
                 ),
                 label = "ExpressivePlayCorner"
             )
+            val glassSecondaryIconTint = remember(palette) {
+                ensureContrastAcross(
+                    foreground = palette.primaryTextColor,
+                    backgrounds = listOf(palette.effectiveBackgroundColor, palette.cardSurfaceColor),
+                    minRatio = 4.5f,
+                    preferChroma = false
+                )
+            }
 
             Row(
                 modifier = Modifier
@@ -1456,29 +1483,28 @@ private fun PlayerMainContentView(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    onClick = { playerController.skipToPrevious() },
-                    shape = RoundedCornerShape(22.dp),
-                    color = palette.secondaryButtonContainer,
-                    modifier = Modifier.size(width = 64.dp, height = 54.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
+                if (isGlasmioActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    AmeGlasmioControlSurface(
+                        onClick = { playerController.skipToPrevious() },
+                        shape = ContinuousRoundedRectangle(22.dp),
+                        prominent = false,
+                        modifier = Modifier.size(width = 64.dp, height = 54.dp)
+                    ) {
                         Icon(
                             Icons.Rounded.SkipPrevious,
                             contentDescription = "上一首",
-                            tint = palette.onSecondaryButton,
+                            tint = glassSecondaryIconTint,
                             modifier = Modifier.size(30.dp)
                         )
                     }
-                }
 
-                Surface(
-                    onClick = { playerController.togglePlayPause() },
-                    shape = RoundedCornerShape(playCorner),
-                    color = palette.primaryButtonContainer,
-                    modifier = Modifier.size(width = 88.dp, height = 68.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    AmeGlasmioControlSurface(
+                        onClick = { playerController.togglePlayPause() },
+                        shape = ContinuousRoundedRectangle(playCorner),
+                        prominent = true,
+                        tintColor = palette.primaryButtonContainer,
+                        modifier = Modifier.size(width = 88.dp, height = 68.dp)
+                    ) {
                         Icon(
                             if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = "播放/暂停",
@@ -1486,21 +1512,67 @@ private fun PlayerMainContentView(
                             modifier = Modifier.size(38.dp)
                         )
                     }
-                }
 
-                Surface(
-                    onClick = { playerController.skipToNext() },
-                    shape = RoundedCornerShape(22.dp),
-                    color = palette.secondaryButtonContainer,
-                    modifier = Modifier.size(width = 64.dp, height = 54.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    AmeGlasmioControlSurface(
+                        onClick = { playerController.skipToNext() },
+                        shape = ContinuousRoundedRectangle(22.dp),
+                        prominent = false,
+                        modifier = Modifier.size(width = 64.dp, height = 54.dp)
+                    ) {
                         Icon(
                             Icons.Rounded.SkipNext,
                             contentDescription = "下一首",
-                            tint = palette.onSecondaryButton,
+                            tint = glassSecondaryIconTint,
                             modifier = Modifier.size(30.dp)
                         )
+                    }
+                } else {
+                    Surface(
+                        onClick = { playerController.skipToPrevious() },
+                        shape = RoundedCornerShape(22.dp),
+                        color = palette.secondaryButtonContainer,
+                        modifier = Modifier.size(width = 64.dp, height = 54.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Rounded.SkipPrevious,
+                                contentDescription = "上一首",
+                                tint = palette.onSecondaryButton,
+                                modifier = Modifier.size(30.dp)
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = { playerController.togglePlayPause() },
+                        shape = RoundedCornerShape(playCorner),
+                        color = palette.primaryButtonContainer,
+                        modifier = Modifier.size(width = 88.dp, height = 68.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = "播放/暂停",
+                                tint = palette.onPrimaryButton,
+                                modifier = Modifier.size(38.dp)
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = { playerController.skipToNext() },
+                        shape = RoundedCornerShape(22.dp),
+                        color = palette.secondaryButtonContainer,
+                        modifier = Modifier.size(width = 64.dp, height = 54.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Rounded.SkipNext,
+                                contentDescription = "下一首",
+                                tint = palette.onSecondaryButton,
+                                modifier = Modifier.size(30.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -1509,182 +1581,211 @@ private fun PlayerMainContentView(
         val ToolbarBlock: @Composable () -> Unit = {
             val btnSize = 48.dp
             val iconSize = 24.dp
-            val bottomIconColor = ensureContrast(
-                foreground = palette.playedLyricColor,
-                background = palette.effectiveBackgroundColor,
-                minRatio = 4.5f,
-                preferChroma = true
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    onClick = {
-                        if (infinitePlayMode.isActive) {
-                            android.widget.Toast.makeText(context, "无限模式", android.widget.Toast.LENGTH_SHORT).show()
-                        } else if (shuffleEnabled) {
-                            playerController.toggleShuffle()
-                            playerController.setRepeatMode(RepeatMode.OFF)
-                        } else when (repeatMode) {
-                            RepeatMode.OFF -> playerController.setRepeatMode(RepeatMode.ONE)
-                            RepeatMode.ONE -> {
-                                playerController.setRepeatMode(RepeatMode.OFF)
-                                playerController.toggleShuffle()
-                            }
-                            else -> playerController.setRepeatMode(RepeatMode.OFF)
-                        }
-                    },
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color.Transparent,
-                    modifier = Modifier
-                        .size(btnSize)
-                        .testTag("btn_play_mode")
+            val bottomIconColor = if (isGlasmioActive) {
+                ensureContrastAcross(
+                    foreground = palette.playedLyricColor,
+                    backgrounds = listOf(palette.effectiveBackgroundColor, palette.cardSurfaceColor),
+                    minRatio = 4.5f,
+                    preferChroma = true
+                )
+            } else {
+                ensureContrast(
+                    foreground = palette.playedLyricColor,
+                    background = palette.effectiveBackgroundColor,
+                    minRatio = 4.5f,
+                    preferChroma = true
+                )
+            }
+            val toolbarRow: @Composable (Modifier) -> Unit = { rowModifier ->
+                Row(
+                    modifier = rowModifier,
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        if (infinitePlayMode.isActive) {
-                            Text(
-                                text = "∞",
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = bottomIconColor,
-                                modifier = Modifier.semantics {
-                                    contentDescription = "无限模式"
-                                }
-                            )
-                        } else {
-                            val (modeIcon, modeDesc) = when {
-                                shuffleEnabled -> Pair(Icons.Rounded.Shuffle, "随机播放")
-                                repeatMode == RepeatMode.ONE -> Pair(Icons.Rounded.RepeatOne, "单曲循环")
-                                else -> Pair(Icons.AutoMirrored.Rounded.ArrowForward, "顺序播放")
-                            }
-                            Icon(
-                                modeIcon,
-                                modeDesc,
-                                tint = bottomIconColor,
-                                modifier = Modifier.size(iconSize)
-                            )
-                        }
-                    }
-                }
-
-                Surface(
-                    onClick = onOpenQueueClick,
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color.Transparent,
-                    modifier = Modifier
-                        .size(btnSize)
-                        .testTag("btn_open_queue")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.QueueMusic,
-                            "播放队列",
-                            tint = bottomIconColor,
-                            modifier = Modifier.size(iconSize)
-                        )
-                    }
-                }
-
-                Surface(
-                    onClick = onOpenQuickFunctionsClick,
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color.Transparent,
-                    modifier = Modifier
-                        .size(btnSize)
-                        .testTag("btn_quick_functions")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Rounded.MoreHoriz,
-                            "快捷功能",
-                            tint = bottomIconColor,
-                            modifier = Modifier.size(iconSize)
-                        )
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = listenTogetherState.isInRoom || listenTogetherState.hasPendingInvite,
-                            enter = fadeIn(tween(200)) + scaleIn(initialScale = 0.5f, animationSpec = tween(200)),
-                            exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.5f, animationSpec = tween(150)),
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(top = 8.dp, end = 8.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (listenTogetherState.isActivelySyncing) {
-                                            Color(0xFF72E8A8)
-                                        } else {
-                                            palette.playedLyricColor
-                                        }
-                                    )
-                            )
-                        }
-                    }
-                }
-
-                if (canOpenComments) {
-                    Surface(
-                        onClick = onOpenCommentsClick,
-                        shape = RoundedCornerShape(16.dp),
-                        color = Color.Transparent,
-                        modifier = Modifier
-                            .size(btnSize)
-                            .testTag("btn_open_comments")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Rounded.ChatBubbleOutline,
-                                "评论",
-                                tint = bottomIconColor,
-                                modifier = Modifier.size(iconSize)
-                            )
-                        }
-                    }
-                }
-
-                if (!isFromLocalPlaylist) {
                     Surface(
                         onClick = {
-                            val track = currentTrack ?: return@Surface
-                            val isNowFav = playlistManager.toggleFavorite(track)
-                            val autoResult = if (isNowFav) {
-                                audioDownloadManager.maybeAutoDownloadOnFavorite(track)
-                            } else {
-                                AutoDownloadTriggerResult.SKIPPED_DISABLED
-                            }
-                            val msg = when {
-                                !isNowFav -> "已取消云端喜欢"
-                                autoResult == AutoDownloadTriggerResult.STARTED -> "已添加到云端喜欢，正在自动下载"
-                                autoResult == AutoDownloadTriggerResult.SKIPPED_NOT_WIFI -> "已添加到云端喜欢（当前非 Wi-Fi，已跳过自动下载）"
-                                else -> "已添加到云端喜欢"
-                            }
-                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                            scope.launch(Dispatchers.IO) {
-                                ncmApi.likeSong(track.id, isNowFav)
+                            if (infinitePlayMode.isActive) {
+                                android.widget.Toast.makeText(context, "无限模式", android.widget.Toast.LENGTH_SHORT).show()
+                            } else if (shuffleEnabled) {
+                                playerController.toggleShuffle()
+                                playerController.setRepeatMode(RepeatMode.OFF)
+                            } else when (repeatMode) {
+                                RepeatMode.OFF -> playerController.setRepeatMode(RepeatMode.ONE)
+                                RepeatMode.ONE -> {
+                                    playerController.setRepeatMode(RepeatMode.OFF)
+                                    playerController.toggleShuffle()
+                                }
+                                else -> playerController.setRepeatMode(RepeatMode.OFF)
                             }
                         },
                         shape = RoundedCornerShape(16.dp),
                         color = Color.Transparent,
                         modifier = Modifier
                             .size(btnSize)
-                            .testTag("btn_favorite_song")
+                            .testTag("btn_play_mode")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            if (infinitePlayMode.isActive) {
+                                Text(
+                                    text = "∞",
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = bottomIconColor,
+                                    modifier = Modifier.semantics {
+                                        contentDescription = "无限模式"
+                                    }
+                                )
+                            } else {
+                                val (modeIcon, modeDesc) = when {
+                                    shuffleEnabled -> Pair(Icons.Rounded.Shuffle, "随机播放")
+                                    repeatMode == RepeatMode.ONE -> Pair(Icons.Rounded.RepeatOne, "单曲循环")
+                                    else -> Pair(Icons.AutoMirrored.Rounded.ArrowForward, "顺序播放")
+                                }
+                                Icon(
+                                    modeIcon,
+                                    modeDesc,
+                                    tint = bottomIconColor,
+                                    modifier = Modifier.size(iconSize)
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        onClick = onOpenQueueClick,
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color.Transparent,
+                        modifier = Modifier
+                            .size(btnSize)
+                            .testTag("btn_open_queue")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                contentDescription = if (isFavorite) "取消喜欢" else "喜欢",
-                                tint = if (isFavorite) palette.playedLyricColor else bottomIconColor,
+                                Icons.AutoMirrored.Rounded.QueueMusic,
+                                "播放队列",
+                                tint = bottomIconColor,
                                 modifier = Modifier.size(iconSize)
                             )
                         }
                     }
+
+                    Surface(
+                        onClick = onOpenQuickFunctionsClick,
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color.Transparent,
+                        modifier = Modifier
+                            .size(btnSize)
+                            .testTag("btn_quick_functions")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Rounded.MoreHoriz,
+                                "快捷功能",
+                                tint = bottomIconColor,
+                                modifier = Modifier.size(iconSize)
+                            )
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = listenTogetherState.isInRoom || listenTogetherState.hasPendingInvite,
+                                enter = fadeIn(tween(200)) + scaleIn(initialScale = 0.5f, animationSpec = tween(200)),
+                                exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.5f, animationSpec = tween(150)),
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 8.dp, end = 8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (listenTogetherState.isActivelySyncing) {
+                                                Color(0xFF72E8A8)
+                                            } else {
+                                                palette.playedLyricColor
+                                            }
+                                        )
+                                )
+                            }
+                        }
+                    }
+
+                    if (canOpenComments) {
+                        Surface(
+                            onClick = onOpenCommentsClick,
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color.Transparent,
+                            modifier = Modifier
+                                .size(btnSize)
+                                .testTag("btn_open_comments")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Rounded.ChatBubbleOutline,
+                                    "评论",
+                                    tint = bottomIconColor,
+                                    modifier = Modifier.size(iconSize)
+                                )
+                            }
+                        }
+                    }
+
+                    if (!isFromLocalPlaylist) {
+                        Surface(
+                            onClick = {
+                                val track = currentTrack ?: return@Surface
+                                val isNowFav = playlistManager.toggleFavorite(track)
+                                val autoResult = if (isNowFav) {
+                                    audioDownloadManager.maybeAutoDownloadOnFavorite(track)
+                                } else {
+                                    AutoDownloadTriggerResult.SKIPPED_DISABLED
+                                }
+                                val msg = when {
+                                    !isNowFav -> "已取消云端喜欢"
+                                    autoResult == AutoDownloadTriggerResult.STARTED -> "已添加到云端喜欢，正在自动下载"
+                                    autoResult == AutoDownloadTriggerResult.SKIPPED_NOT_WIFI -> "已添加到云端喜欢（当前非 Wi-Fi，已跳过自动下载）"
+                                    else -> "已添加到云端喜欢"
+                                }
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                scope.launch(Dispatchers.IO) {
+                                    ncmApi.likeSong(track.id, isNowFav)
+                                }
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color.Transparent,
+                            modifier = Modifier
+                                .size(btnSize)
+                                .testTag("btn_favorite_song")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                    contentDescription = if (isFavorite) "取消喜欢" else "喜欢",
+                                    tint = if (isFavorite) bottomIconColor else bottomIconColor,
+                                    modifier = Modifier.size(iconSize)
+                                )
+                            }
+                        }
+                    }
                 }
+            }
+
+            if (isGlasmioActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                AmeGlasmioCapsuleContainer(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
+                ) {
+                    toolbarRow(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
+            } else {
+                toolbarRow(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
+                )
             }
         }
 
@@ -2505,6 +2606,8 @@ private fun PlayerMainContentView(
                 }
             }
         }
+            }
+        )
     }
 }
 
@@ -3065,45 +3168,70 @@ private fun PlayerProgressBarSection(
     }
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        val progressSliderState = remember { SliderState(value = sliderProgress) }
-        progressSliderState.value = sliderProgress
-        Slider(
-            state = progressSliderState,
-            onValueChange = { pct ->
-                if (durationMs > 0L) {
-                    isDragging = true
-                    dragPositionMs = (pct * durationMs).toLong().coerceIn(0L, durationMs)
-                }
-            },
-            onValueChangeFinished = {
-                if (isDragging && durationMs > 0L) {
-                    isDragging = false
-                    playerController.seekTo(dragPositionMs)
-                } else {
-                    isDragging = false
-                }
-            },
-            thumb = {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = palette.sliderActiveColor,
-                    modifier = Modifier.size(width = 18.dp, height = 22.dp)
-                ) {}
-            },
-            track = { sliderState ->
-                SliderDefaults.Track(
-                    sliderState = sliderState,
-                    colors = SliderDefaults.colors(
-                        activeTrackColor = palette.sliderActiveColor,
-                        inactiveTrackColor = palette.sliderInactiveColor
-                    ),
-                    drawStopIndicator = null,
-                    thumbTrackGapSize = 2.dp,
-                    trackInsideCornerSize = 6.dp
-                )
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
+        if (LocalGlasmioEnabled.current && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            AmeSlider(
+                value = sliderProgress,
+                onValueChange = { pct ->
+                    if (durationMs > 0L) {
+                        isDragging = true
+                        dragPositionMs = (pct * durationMs).toLong().coerceIn(0L, durationMs)
+                    }
+                },
+                onValueChangeFinished = {
+                    if (isDragging && durationMs > 0L) {
+                        isDragging = false
+                        playerController.seekTo(dragPositionMs)
+                    } else {
+                        isDragging = false
+                    }
+                },
+                valueRange = 0f..1f,
+                activeTrackColor = palette.sliderActiveColor,
+                inactiveTrackColor = palette.sliderInactiveColor,
+                useParentBackdrop = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        } else {
+            val progressSliderState = remember { SliderState(value = sliderProgress) }
+            progressSliderState.value = sliderProgress
+            Slider(
+                state = progressSliderState,
+                onValueChange = { pct ->
+                    if (durationMs > 0L) {
+                        isDragging = true
+                        dragPositionMs = (pct * durationMs).toLong().coerceIn(0L, durationMs)
+                    }
+                },
+                onValueChangeFinished = {
+                    if (isDragging && durationMs > 0L) {
+                        isDragging = false
+                        playerController.seekTo(dragPositionMs)
+                    } else {
+                        isDragging = false
+                    }
+                },
+                thumb = {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = palette.sliderActiveColor,
+                        modifier = Modifier.size(width = 18.dp, height = 22.dp)
+                    ) {}
+                },
+                track = { sliderState ->
+                    SliderDefaults.Track(
+                        sliderState = sliderState,
+                        colors = SliderDefaults.colors(
+                            activeTrackColor = palette.sliderActiveColor,
+                            inactiveTrackColor = palette.sliderInactiveColor
+                        ),
+                        drawStopIndicator = null,
+                        thumbTrackGapSize = 2.dp,
+                        trackInsideCornerSize = 6.dp
+                    )
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -4021,12 +4149,19 @@ private fun SaltQuickFunctionsView(
         onPullSettle = onPullSettle
     )
 
-    Box(modifier = Modifier.fillMaxSize().background(palette.effectiveBackgroundColor)) {
-        PlayerBackgroundLayer(
-            coverUrl = coverUrl,
-            blurCoverBg = blurCoverBg,
-            palette = palette
-        )
+    val contrastLevel by ThemePrefs.contrastLevelFlow.collectAsState()
+    AmeGlasmioPlayerBackdrop(
+        palette = palette,
+        contrastLevel = contrastLevel,
+        modifier = Modifier.fillMaxSize().background(palette.effectiveBackgroundColor),
+        backgroundContent = {
+            PlayerBackgroundLayer(
+                coverUrl = coverUrl,
+                blurCoverBg = blurCoverBg,
+                palette = palette
+            )
+        },
+        foregroundContent = {
 
         val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         Column(
@@ -4188,7 +4323,8 @@ private fun SaltQuickFunctionsView(
                 Spacer(Modifier.height(navBarBottom + 24.dp))
             }
         }
-    }
+        }
+    )
 }
 
 @Composable
@@ -4261,9 +4397,11 @@ private fun QuickFunctionsCards(
             Column(modifier = Modifier.weight(1f)) {
                 Text("Canvas 动态背景", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = cardText)
             }
-            Switch(
+            AmeSwitch(
                 checked = isCanvasBgEnabled,
                 onCheckedChange = { onToggleCanvasBg() },
+                accentColorOverride = palette.primaryButtonContainer,
+                backgroundForContrast = palette.cardSurfaceColor,
                 colors = playerSwitchColors(palette),
                 modifier = Modifier.testTag("switch_player_canvas_bg")
             )
@@ -4296,9 +4434,11 @@ private fun QuickFunctionsCards(
             Column(modifier = Modifier.weight(1f)) {
                 Text("模糊歌曲封面背景", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = cardText)
             }
-            Switch(
+            AmeSwitch(
                 checked = blurCoverBg,
                 onCheckedChange = { onToggleBlurCoverBg() },
+                accentColorOverride = palette.primaryButtonContainer,
+                backgroundForContrast = palette.cardSurfaceColor,
                 colors = playerSwitchColors(palette),
                 modifier = Modifier.testTag("switch_player_blur_cover_bg")
             )
@@ -4930,10 +5070,12 @@ private fun UsbExclusiveSubMenuContent(
                     }
                 }
                 Spacer(Modifier.width(8.dp))
-                Switch(
+                AmeSwitch(
                     checked = isExclusive,
                     onCheckedChange = { onToggleExclusive(it) },
                     enabled = hasDevice || isExclusive,
+                    accentColorOverride = palette.primaryButtonContainer,
+                    backgroundForContrast = palette.cardSurfaceColor,
                     colors = playerSwitchColors(palette),
                     modifier = Modifier.testTag("switch_usb_exclusive")
                 )
@@ -5097,9 +5239,11 @@ private fun UsbExclusiveSubMenuContent(
                                 modifier = Modifier.weight(1f)
                             )
                             Spacer(Modifier.width(8.dp))
-                            Switch(
+                            AmeSwitch(
                                 checked = usbPreAttenuationEnabled,
                                 onCheckedChange = { ThemePrefs.usbPreAttenuationEnabled = it },
+                                accentColorOverride = palette.primaryButtonContainer,
+                                backgroundForContrast = palette.cardSurfaceColor,
                                 colors = playerSwitchColors(palette),
                                 modifier = Modifier.testTag("switch_usb_pre_attenuation")
                             )
@@ -5168,7 +5312,7 @@ private fun UsbExclusiveSubMenuContent(
                                     )
                                 }
 
-                                Slider(
+                                AmeSlider(
                                     value = activeDb,
                                     onValueChange = { raw ->
                                         val snapped = (kotlin.math.round(raw * 2f) / 2f)
@@ -5181,6 +5325,8 @@ private fun UsbExclusiveSubMenuContent(
                                     },
                                     valueRange = ThemePrefs.USB_ATTENUATION_DB_MIN..ThemePrefs.USB_ATTENUATION_DB_MAX,
                                     steps = 47,
+                                    activeTrackColor = palette.primaryButtonContainer,
+                                    inactiveTrackColor = cardSubText.copy(alpha = 0.25f),
                                     colors = SliderDefaults.colors(
                                         thumbColor = palette.primaryButtonContainer,
                                         activeTrackColor = palette.primaryButtonContainer,

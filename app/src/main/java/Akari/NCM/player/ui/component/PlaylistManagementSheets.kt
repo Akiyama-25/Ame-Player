@@ -255,7 +255,7 @@ private fun PlaylistMenuSwitchRow(
             }
         }
         Spacer(modifier = Modifier.width(12.dp))
-        Switch(
+        AmeSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange
         )

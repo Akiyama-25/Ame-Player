@@ -15,8 +15,13 @@ import Akari.NCM.player.core.eq.OpraHeadphonePreset
 import Akari.NCM.player.core.eq.UserEqPreset
 import Akari.NCM.player.ui.component.ParametricEqCallbacks
 import Akari.NCM.player.ui.component.ParametricEqContent
+import Akari.NCM.player.ui.component.ParametricEqDragHandle
 import Akari.NCM.player.ui.component.filterOpraCatalog
+import Akari.NCM.player.ui.component.resolveParametricEqDragHandleBottomPadding
+import Akari.NCM.player.ui.component.resolveParametricEqDragHandleTopPadding
+import Akari.NCM.player.ui.component.resolveSheetHorizontalCutoutInset
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
@@ -25,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -590,5 +596,57 @@ class ParametricEqUiTest {
         composeTestRule.onNodeWithTag("eq_graphic_reset").performClick()
         composeTestRule.waitForIdle()
         assertEquals(GraphicEqDefaults.FLAT_GAINS, latestGains)
+    }
+
+    @Test
+    fun dragHandleAndHorizontalCutoutHelpers_avoidFrontCameraCutout() {
+        assertEquals(22.dp, resolveParametricEqDragHandleTopPadding(0.dp))
+        assertEquals(22.dp, resolveParametricEqDragHandleBottomPadding(0.dp))
+
+        assertEquals(22.dp, resolveParametricEqDragHandleTopPadding(6.dp))
+        assertEquals(12.dp, resolveParametricEqDragHandleBottomPadding(6.dp))
+
+        assertEquals(56.dp, resolveParametricEqDragHandleTopPadding(44.dp))
+        assertEquals(12.dp, resolveParametricEqDragHandleBottomPadding(44.dp))
+
+        assertEquals(36.dp, resolveSheetHorizontalCutoutInset(cutoutInset = 36.dp, sheetSideMargin = 0.dp))
+        assertEquals(16.dp, resolveSheetHorizontalCutoutInset(cutoutInset = 36.dp, sheetSideMargin = 20.dp))
+        assertEquals(0.dp, resolveSheetHorizontalCutoutInset(cutoutInset = 36.dp, sheetSideMargin = 100.dp))
+    }
+
+    @Test
+    fun dragHandle_shiftsPillBelowFrontCameraCutoutWhileContainerStartsAtTopEdge() {
+        val cutoutHeight = 44.dp
+        composeTestRule.setContent {
+            MaterialTheme {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    ParametricEqDragHandle(topSafeInset = cutoutHeight)
+                    ParametricEqContent(
+                        eqState = EqState(),
+                        callbacks = ParametricEqCallbacks(),
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp)
+                    )
+                }
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        val handleBounds = composeTestRule.onNodeWithTag("eq_drag_handle").getUnclippedBoundsInRoot()
+        val pillBounds = composeTestRule.onNodeWithTag("eq_drag_handle_pill").getUnclippedBoundsInRoot()
+        val titleBounds = composeTestRule.onNodeWithText("参数均衡器 (PEQ)").getUnclippedBoundsInRoot()
+
+        assertTrue(
+            "Drag handle container should start at the top edge for immersive edge-to-edge rendering, actual=${handleBounds.top}",
+            handleBounds.top <= 1.dp
+        )
+        assertTrue(
+            "Drag handle pill must clear the front camera cutout ($cutoutHeight), actual=${pillBounds.top}",
+            pillBounds.top >= cutoutHeight + 11.dp
+        )
+        assertTrue(
+            "PEQ title must sit below the drag handle pill, pillBottom=${pillBounds.bottom}, titleTop=${titleBounds.top}",
+            titleBounds.top >= pillBounds.bottom + 11.dp
+        )
     }
 }

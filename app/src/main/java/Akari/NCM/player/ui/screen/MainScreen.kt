@@ -28,6 +28,12 @@ import Akari.NCM.player.player.floating.FloatingLyricController
 import Akari.NCM.player.player.video.PlayerDynamicBgController
 import Akari.NCM.player.ui.mv.MvPlayerActivity
 import Akari.NCM.player.player.AmePlayerEngine
+import Akari.NCM.player.ui.component.AmeGlasmioBackdropContainer
+import Akari.NCM.player.ui.component.AmeGlasmioBottomNavigationBar
+import Akari.NCM.player.ui.component.AmeGlasmioCapsuleContainer
+import Akari.NCM.player.ui.component.AmeGlasmioIconButton
+import Akari.NCM.player.ui.component.AmeGlasmioNavRail
+import Akari.NCM.player.ui.component.AmeGlasmioToolbarGroup
 import Akari.NCM.player.ui.component.AdaptiveButtonGroup
 import Akari.NCM.player.ui.component.AdaptiveButtonSpec
 import Akari.NCM.player.ui.component.AddSongsToPlaylistDialog
@@ -51,15 +57,19 @@ import Akari.NCM.player.ui.component.predictiveBackForeground
 import Akari.NCM.player.ui.component.rememberPlayerCoverPalette
 import Akari.NCM.player.ui.component.rememberPredictiveBackState
 import Akari.NCM.player.ui.component.rememberPullDownDrawerState
+import Akari.NCM.player.ui.theme.LocalGlasmioEnabled
 import Akari.NCM.player.ui.theme.blend
 import Akari.NCM.player.ui.theme.buildExpressiveColorScheme
 import Akari.NCM.player.ui.theme.ensureContrast
+import Akari.NCM.player.ui.theme.ensureContrastAcross
 import Akari.NCM.player.ui.theme.extractSeedColorFromBitmap
 import Akari.NCM.player.ui.theme.rememberIsDarkTheme
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
+import android.os.Build
+import com.kyant.shapes.Capsule
 import java.io.File
 import java.io.FileOutputStream
 import android.widget.Toast
@@ -586,12 +596,19 @@ fun MainScreen(
                         windowWidthSizeClass == androidx.window.core.layout.WindowWidthSizeClass.MEDIUM
                 }
 
+                val isGlasmioActive = LocalGlasmioEnabled.current && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
+                AmeGlasmioBackdropContainer(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background),
+                    sampledContent = {
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(MaterialTheme.colorScheme.background)
                 ) {
-                    if (useNavRail) {
+                    if (useNavRail && !isGlasmioActive) {
                         NavigationRail(
                             containerColor = MaterialTheme.colorScheme.background,
                             modifier = Modifier.testTag("main_nav_rail")
@@ -628,6 +645,8 @@ fun MainScreen(
                                 modifier = Modifier.testTag("nav_tab_playlists")
                             )
                         }
+                    } else if (useNavRail && isGlasmioActive) {
+                        Spacer(modifier = Modifier.width(82.dp))
                     }
 
                     Scaffold(
@@ -636,7 +655,7 @@ fun MainScreen(
                         contentWindowInsets = WindowInsets(0, 0, 0, 0),
                         bottomBar = {
                             // 仅保留图标的紧凑底部页面切换栏，背景色无缝延伸至屏幕最底端（消除导航手势区色块断开/留白）
-                            if (!useNavRail) {
+                            if (!useNavRail && !isGlasmioActive) {
                                 Surface(
                                     color = MaterialTheme.colorScheme.surfaceContainer,
                                     tonalElevation = 2.dp,
@@ -1786,36 +1805,118 @@ fun MainScreen(
                             }
 
                             // 常驻悬浮底部播放状态栏（无外圈背景遮罩，直接悬浮于主页面内容上方）
-                            androidx.compose.animation.AnimatedVisibility(
-                                visible = !showPlayerScreen && !showSearchScreen,
-                                enter = slideInVertically(initialOffsetY = { it }, animationSpec = tween(300, easing = FastOutSlowInEasing)) + fadeIn(tween(240)),
-                                exit = slideOutVertically(targetOffsetY = { it }, animationSpec = tween(240, easing = FastOutSlowInEasing)) + fadeOut(tween(200)),
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .then(
-                                        if (useNavRail) Modifier.windowInsetsPadding(WindowInsets.navigationBars)
-                                        else Modifier
+                            if (!isGlasmioActive) {
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = !showPlayerScreen && !showSearchScreen,
+                                    enter = slideInVertically(initialOffsetY = { it }, animationSpec = tween(300, easing = FastOutSlowInEasing)) + fadeIn(tween(240)),
+                                    exit = slideOutVertically(targetOffsetY = { it }, animationSpec = tween(240, easing = FastOutSlowInEasing)) + fadeOut(tween(200)),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .then(
+                                            if (useNavRail) Modifier.windowInsetsPadding(WindowInsets.navigationBars)
+                                            else Modifier
+                                        )
+                                ) {
+                                    MiniPlayerBar(
+                                        media = currentMedia,
+                                        isPlaying = isPlaying,
+                                        positionMsFlow = playerEngine.currentPositionMs,
+                                        durationMs = durationMs,
+                                        onTogglePlayPause = { playerEngine.togglePlayPause() },
+                                        onClick = {
+                                            if (currentMedia != null) {
+                                                showPlayerScreen = true
+                                            }
+                                        },
+                                        onSkipNext = { playerEngine.skipToNext() },
+                                        onSkipPrevious = { playerEngine.skipToPrevious() },
+                                        onQueueClick = { showQueueBottomSheet = true }
                                     )
-                            ) {
-                                MiniPlayerBar(
-                                    media = currentMedia,
-                                    isPlaying = isPlaying,
-                                    positionMsFlow = playerEngine.currentPositionMs,
-                                    durationMs = durationMs,
-                                    onTogglePlayPause = { playerEngine.togglePlayPause() },
-                                    onClick = {
-                                        if (currentMedia != null) {
-                                            showPlayerScreen = true
-                                        }
-                                    },
-                                    onSkipNext = { playerEngine.skipToNext() },
-                                    onSkipPrevious = { playerEngine.skipToPrevious() },
-                                    onQueueClick = { showQueueBottomSheet = true }
-                                )
+                                }
                             }
                         }
                     }
                 }
+                    },
+                    overlayContent = {
+                        if (isGlasmioActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            if (useNavRail) {
+                                AmeGlasmioNavRail(
+                                    hasApi = hasApi,
+                                    selectedTab = selectedTab,
+                                    onSelectHome = {
+                                        if (selectedTab == 0 && selectedOnlinePlaylist != null) {
+                                            selectedOnlinePlaylist = null
+                                        }
+                                        selectedTab = 0
+                                        selectedPlaylistForDetail = null
+                                    },
+                                    onSelectPlaylists = {
+                                        selectedTab = 1
+                                    },
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .windowInsetsPadding(WindowInsets.statusBars)
+                                )
+                            }
+
+                            Column(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .then(if (useNavRail) Modifier.padding(start = 82.dp) else Modifier)
+                                    .windowInsetsPadding(WindowInsets.navigationBars)
+                                    .padding(bottom = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = !showPlayerScreen && !showSearchScreen,
+                                    enter = slideInVertically(initialOffsetY = { it }, animationSpec = tween(300, easing = FastOutSlowInEasing)) + fadeIn(tween(240)),
+                                    exit = slideOutVertically(targetOffsetY = { it }, animationSpec = tween(240, easing = FastOutSlowInEasing)) + fadeOut(tween(200))
+                                ) {
+                                    MiniPlayerBar(
+                                        media = currentMedia,
+                                        isPlaying = isPlaying,
+                                        positionMsFlow = playerEngine.currentPositionMs,
+                                        durationMs = durationMs,
+                                        onTogglePlayPause = { playerEngine.togglePlayPause() },
+                                        onClick = {
+                                            if (currentMedia != null) {
+                                                showPlayerScreen = true
+                                            }
+                                        },
+                                        onSkipNext = { playerEngine.skipToNext() },
+                                        onSkipPrevious = { playerEngine.skipToPrevious() },
+                                        onQueueClick = { showQueueBottomSheet = true }
+                                    )
+                                }
+
+                                if (!useNavRail) {
+                                    AmeGlasmioBottomNavigationBar(
+                                        hasApi = hasApi,
+                                        selectedTab = selectedTab,
+                                        onSelectHome = {
+                                            if (selectedTab == 0 && selectedOnlinePlaylist != null) {
+                                                selectedOnlinePlaylist = null
+                                            }
+                                            selectedTab = 0
+                                            selectedPlaylistForDetail = null
+                                        },
+                                        onReselectHome = {
+                                            if (selectedOnlinePlaylist != null) {
+                                                selectedOnlinePlaylist = null
+                                            }
+                                        },
+                                        onSelectPlaylists = {
+                                            selectedTab = 1
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                )
 
                 if (topLevelScreen != TopLevelScreen.MAIN && isTopBackActive) {
                     val topScrimAlpha = 0.42f * (1f - PredictiveBackEasing.transform(activeTopBackProgress.coerceIn(0f, 1f)))
@@ -2911,25 +3012,57 @@ private fun MainTopAppBar(
     onSearch: () -> Unit,
     onSettings: () -> Unit
 ) {
-    TopAppBar(
-        title = {},
-        actions = {
-            if (showRefresh) {
-                IconButton(onClick = onRefresh) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "刷新首页")
+    if (LocalGlasmioEnabled.current && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.background)
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AmeGlasmioToolbarGroup {
+                if (showRefresh) {
+                    AmeGlasmioIconButton(
+                        onClick = onRefresh,
+                        icon = Icons.Rounded.Refresh,
+                        contentDescription = "刷新首页"
+                    )
                 }
+                AmeGlasmioIconButton(
+                    onClick = onSearch,
+                    icon = Icons.Rounded.Search,
+                    contentDescription = "搜索"
+                )
+                AmeGlasmioIconButton(
+                    onClick = onSettings,
+                    icon = Icons.Rounded.Settings,
+                    contentDescription = "设置"
+                )
             }
-            IconButton(onClick = onSearch) {
-                Icon(Icons.Rounded.Search, contentDescription = "搜索")
-            }
-            IconButton(onClick = onSettings) {
-                Icon(Icons.Rounded.Settings, contentDescription = "设置")
-            }
-        },
-        colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.background
+        }
+    } else {
+        TopAppBar(
+            title = {},
+            actions = {
+                if (showRefresh) {
+                    IconButton(onClick = onRefresh) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "刷新首页")
+                    }
+                }
+                IconButton(onClick = onSearch) {
+                    Icon(Icons.Rounded.Search, contentDescription = "搜索")
+                }
+                IconButton(onClick = onSettings) {
+                    Icon(Icons.Rounded.Settings, contentDescription = "设置")
+                }
+            },
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = MaterialTheme.colorScheme.background
+            )
         )
-    )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -4404,19 +4537,24 @@ private fun MiniPlayerBar(
         )
     }
 
-    val targetUnplayedPrimaryColor = remember(coverScheme, targetUnplayedBgColor, contrastLevel) {
-        ensureContrast(
-            coverScheme.onSurface,
-            targetUnplayedBgColor,
-            maxOf(contrastLevel.minTextContrast, 4.5f),
+    val isGlasmioActive = LocalGlasmioEnabled.current && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val themeBackgroundColor = MaterialTheme.colorScheme.background
+
+    val targetUnplayedPrimaryColor = remember(coverScheme, targetUnplayedBgColor, themeBackgroundColor, contrastLevel, isGlasmioActive) {
+        val surfaces = if (isGlasmioActive) listOf(targetUnplayedBgColor, themeBackgroundColor) else listOf(targetUnplayedBgColor)
+        ensureContrastAcross(
+            foreground = coverScheme.onSurface,
+            backgrounds = surfaces,
+            minRatio = maxOf(contrastLevel.minTextContrast, 4.5f),
             preferChroma = false
         )
     }
-    val targetUnplayedSecondaryColor = remember(coverScheme, targetUnplayedBgColor, contrastLevel) {
-        ensureContrast(
-            coverScheme.onSurfaceVariant,
-            targetUnplayedBgColor,
-            maxOf(contrastLevel.minTextContrast * 0.88f, 4.5f),
+    val targetUnplayedSecondaryColor = remember(coverScheme, targetUnplayedBgColor, themeBackgroundColor, contrastLevel, isGlasmioActive) {
+        val surfaces = if (isGlasmioActive) listOf(targetUnplayedBgColor, themeBackgroundColor) else listOf(targetUnplayedBgColor)
+        ensureContrastAcross(
+            foreground = coverScheme.onSurfaceVariant,
+            backgrounds = surfaces,
+            minRatio = maxOf(contrastLevel.minTextContrast * 0.88f, 4.5f),
             preferChroma = false
         )
     }
@@ -4474,23 +4612,22 @@ private fun MiniPlayerBar(
         label = "MiniPlayerSwipeOffset"
     )
 
-    val capsuleShape = RoundedCornerShape(percent = 50)
+    val capsuleShape = if (isGlasmioActive) Capsule() else RoundedCornerShape(percent = 50)
 
-    // 外圈无任何背景遮罩，仅保留半圆胶囊本体
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center
-    ) {
+    val capsuleBody: @Composable () -> Unit = {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .offset { IntOffset(animatedOffsetX.roundToInt(), 0) }
+                .then(
+                    if (isGlasmioActive) Modifier
+                    else Modifier.offset { IntOffset(animatedOffsetX.roundToInt(), 0) }
+                )
                 .clip(capsuleShape)
                 .drawBehind {
-                    // 未播放部分色彩：封面取色的背景色
-                    drawRect(color = animatedUnplayedColor)
+                    // 未播放部分色彩：Glasmio 模式下由液态玻璃壳体承载，Material 模式下绘制实体背景色
+                    if (!isGlasmioActive) {
+                        drawRect(color = animatedUnplayedColor)
+                    }
                     // 已播放部分色彩：歌曲封面的 Material 取色结果（整条播放栏作为进度条）
                     val p = if (hasMedia && durationMs > 0L) {
                         (positionMsState.value.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
@@ -4499,7 +4636,7 @@ private fun MiniPlayerBar(
                     }
                     if (p > 0f) {
                         drawRect(
-                            color = animatedPlayedColor,
+                            color = if (isGlasmioActive) animatedPlayedColor.copy(alpha = 0.88f) else animatedPlayedColor,
                             size = size.copy(width = size.width * p)
                         )
                     }
@@ -4615,6 +4752,27 @@ private fun MiniPlayerBar(
                     )
                 }
             }
+        }
+    }
+
+    // 外圈无任何背景遮罩，仅保留半圆胶囊本体
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        if (isGlasmioActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            AmeGlasmioCapsuleContainer(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .offset { IntOffset(animatedOffsetX.roundToInt(), 0) },
+                tintColor = animatedUnplayedColor.copy(alpha = if (isDarkTheme) 0.62f else 0.76f)
+            ) {
+                capsuleBody()
+            }
+        } else {
+            capsuleBody()
         }
     }
 }

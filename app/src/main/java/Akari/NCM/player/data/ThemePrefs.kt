@@ -87,6 +87,7 @@ object ThemePrefs {
     private const val KEY_COLOR_VARIANT = "color_variant"
     private const val KEY_CONTRAST_LEVEL = "contrast_level"
     private const val KEY_USE_MATERIAL_BG = "use_material_bg"
+    private const val KEY_GLASMIO_ENABLED = "glasmio_enabled"
     private const val KEY_PLAYER_BLUR_COVER_BG = "player_blur_cover_bg"
     private const val KEY_CUSTOM_ACCENT_COLOR = "custom_accent_color"
     private const val KEY_CUSTOM_LIGHT_BG_COLOR = "custom_light_bg_color"
@@ -198,6 +199,9 @@ object ThemePrefs {
 
     private val _useMaterialBgFlow = MutableStateFlow(true)
     val useMaterialBgFlow: StateFlow<Boolean> = _useMaterialBgFlow.asStateFlow()
+
+    private val _glasmioEnabledFlow = MutableStateFlow(false)
+    val glasmioEnabledFlow: StateFlow<Boolean> = _glasmioEnabledFlow.asStateFlow()
 
     private val _playerBlurCoverBgFlow = MutableStateFlow(true)
     val playerBlurCoverBgFlow: StateFlow<Boolean> = _playerBlurCoverBgFlow.asStateFlow()
@@ -389,6 +393,7 @@ object ThemePrefs {
         _colorVariantFlow.value = colorVariant
         _contrastLevelFlow.value = contrastLevel
         _useMaterialBgFlow.value = useMaterialBackground
+        _glasmioEnabledFlow.value = glasmioEnabled
         _playerBlurCoverBgFlow.value = playerBlurCoverBackground
         _accentColorFlow.value = customAccentColor
         _lightBgColorFlow.value = customLightBgColor
@@ -500,6 +505,15 @@ object ThemePrefs {
                 prefs.edit().putBoolean(KEY_USE_MATERIAL_BG, value).apply()
             }
             _useMaterialBgFlow.value = value
+        }
+
+    var glasmioEnabled: Boolean
+        get() = if (::prefs.isInitialized) prefs.getBoolean(KEY_GLASMIO_ENABLED, false) else _glasmioEnabledFlow.value
+        set(value) {
+            if (::prefs.isInitialized) {
+                prefs.edit().putBoolean(KEY_GLASMIO_ENABLED, value).apply()
+            }
+            _glasmioEnabledFlow.value = value
         }
 
     var playerBackgroundMode: PlayerBackgroundMode

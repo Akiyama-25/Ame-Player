@@ -18,6 +18,7 @@ import Akari.NCM.player.data.recognition.AudioCaptureManager
 import Akari.NCM.player.data.recognition.AudioTrimRangeHelper
 import Akari.NCM.player.data.recognition.LiveCaptureProgress
 import Akari.NCM.player.data.recognition.MediaFileAudioDecoder
+import Akari.NCM.player.ui.component.AmeSlider
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -1552,7 +1553,7 @@ private fun MediaFileTrimCard(
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                Slider(
+                                AmeSlider(
                                     value = selectedLenMs.toFloat().coerceIn(minSelectableMs.toFloat(), maxSelectableMs.toFloat()),
                                     onValueChange = { newLen ->
                                         val (s, e) = AudioTrimRangeHelper.setWindowDuration(

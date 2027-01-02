@@ -15,3 +15,6 @@
     native <methods>;
 }
 -keep class Akari.NCM.player.core.eq.NativeEqBridge { *; }
+
+# Keep JNI bridge class for Glasmio native liquid glass field
+-keep class io.github.neoruaa.glasmio.glass.LiquidMenuNativeField { *; }

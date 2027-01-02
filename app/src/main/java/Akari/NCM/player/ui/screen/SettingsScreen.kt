@@ -28,13 +28,21 @@ import Akari.NCM.player.player.floating.FloatingLyricController
 import Akari.NCM.player.ui.component.FloatingLyricSettingsSheet
 import Akari.NCM.player.ui.component.AdaptiveButtonGroup
 import Akari.NCM.player.ui.component.AdaptiveButtonSpec
+import Akari.NCM.player.ui.component.AmeAdaptiveGroupCard
+import Akari.NCM.player.ui.component.AmeGlasmioBackdropContainer
+import Akari.NCM.player.ui.component.AmeGlasmioIconButton
+import Akari.NCM.player.ui.component.AmeSlider
+import Akari.NCM.player.ui.component.AmeSwitch
 import Akari.NCM.player.ui.component.ExpressiveButtonStyle
 import Akari.NCM.player.ui.component.PredictiveBackEasing
 import Akari.NCM.player.ui.component.UpdateResultDialog
 import Akari.NCM.player.ui.component.predictiveBackBackground
 import Akari.NCM.player.ui.component.predictiveBackForeground
 import Akari.NCM.player.ui.component.rememberPredictiveBackState
+import Akari.NCM.player.ui.theme.LocalGlasmioEnabled
+import Akari.NCM.player.ui.theme.supportsGlasmioPlatform
 import android.content.Intent
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -278,6 +286,9 @@ fun SettingsScreen(
     val colorVariant by ThemePrefs.colorVariantFlow.collectAsState()
     val contrastLevel by ThemePrefs.contrastLevelFlow.collectAsState()
     val useMaterialBg by ThemePrefs.useMaterialBgFlow.collectAsState()
+    val glasmioEnabled by ThemePrefs.glasmioEnabledFlow.collectAsState()
+    val supportsGlasmio = remember { supportsGlasmioPlatform() }
+    val isGlasmioActive = LocalGlasmioEnabled.current && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val playerBlurCoverBg by ThemePrefs.playerBlurCoverBgFlow.collectAsState()
     val playerBackgroundMode by ThemePrefs.playerBackgroundModeFlow.collectAsState()
     val dynamicBgFillMode by ThemePrefs.dynamicBgFillModeFlow.collectAsState()
@@ -388,41 +399,25 @@ fun SettingsScreen(
                         }
                     )
             ) {
-                Scaffold(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                    topBar = {
-                        TopAppBar(
-                            title = {
-                                Text(
-                                    "设置",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                            },
-                            navigationIcon = {
-                                IconButton(onClick = onBack) {
-                                    Icon(Icons.Rounded.ArrowBack, contentDescription = "返回")
-                                }
-                            },
-                            colors = TopAppBarDefaults.topAppBarColors(
-                                containerColor = MaterialTheme.colorScheme.background
-                            )
-                        )
-                    }
-                ) { padding ->
-                    LazyColumn(
-                        state = categoryListState,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(MaterialTheme.colorScheme.background)
-                            .padding(top = padding.calculateTopPadding())
-                            .wrapContentWidth(Alignment.CenterHorizontally)
-                            .widthIn(max = 840.dp)
-                            .testTag("settings_category_list"),
-                        contentPadding = PaddingValues(top = 8.dp, bottom = navBarBottom + 32.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
+                AmeGlasmioBackdropContainer(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background),
+                    sampledContent = {
+                        LazyColumn(
+                            state = categoryListState,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.colorScheme.background)
+                                .wrapContentWidth(Alignment.CenterHorizontally)
+                                .widthIn(max = 840.dp)
+                                .testTag("settings_category_list"),
+                            contentPadding = PaddingValues(
+                                top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 68.dp,
+                                bottom = navBarBottom + 32.dp
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
                         // ── 核心设置组：账号、播放、外观与主题 ──
                         item(key = "group_core") {
                             SettingsGroupCard {
@@ -516,8 +511,16 @@ fun SettingsScreen(
                                 )
                             }
                         }
+                        }
+                    },
+                    overlayContent = {
+                        SettingsHeaderBar(
+                            title = "设置",
+                            isGlasmioActive = isGlasmioActive,
+                            onBack = onBack
+                        )
                     }
-                }
+                )
 
                 if (selectedCategory != null && subPageBackState.isVisibleInBackground) {
                     val scrimAlpha = 0.35f * (1f - PredictiveBackEasing.transform(subPageBackState.progress.coerceIn(0f, 1f)))
@@ -550,42 +553,23 @@ fun SettingsScreen(
                     .predictiveBackForeground(state = subPageBackState, pullDownDp = 12f)
                     .background(MaterialTheme.colorScheme.background)
             ) {
-                Scaffold(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                    topBar = {
-                        TopAppBar(
-                            title = {
-                                Text(
-                                    displayCategory.title,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                            },
-                            navigationIcon = {
-                                IconButton(
-                                    onClick = { selectedCategory = null },
-                                    modifier = Modifier.testTag("btn_settings_subpage_back")
-                                ) {
-                                    Icon(Icons.Rounded.ArrowBack, contentDescription = "返回")
-                                }
-                            },
-                            colors = TopAppBarDefaults.topAppBarColors(
-                                containerColor = MaterialTheme.colorScheme.background
+                AmeGlasmioBackdropContainer(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background),
+                    sampledContent = {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.colorScheme.background)
+                                .wrapContentWidth(Alignment.CenterHorizontally)
+                                .widthIn(max = 840.dp)
+                                .testTag("settings_subpage_${displayCategory.name.lowercase()}"),
+                            contentPadding = PaddingValues(
+                                top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 68.dp,
+                                bottom = navBarBottom + 32.dp
                             )
-                        )
-                    }
-                ) { padding ->
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(MaterialTheme.colorScheme.background)
-                            .padding(top = padding.calculateTopPadding())
-                            .wrapContentWidth(Alignment.CenterHorizontally)
-                            .widthIn(max = 840.dp)
-                            .testTag("settings_subpage_${displayCategory.name.lowercase()}"),
-                        contentPadding = PaddingValues(top = 4.dp, bottom = navBarBottom + 32.dp)
-                    ) {
+                        ) {
                         when (displayCategory) {
                             SettingsCategory.ACCOUNT -> {
                                 if (hasApi) {
@@ -746,7 +730,7 @@ fun SettingsScreen(
                                                     )
                                                 }
                                                 Spacer(modifier = Modifier.width(12.dp))
-                                                Switch(
+                                                AmeSwitch(
                                                     checked = networkQualityIsolation,
                                                     onCheckedChange = {
                                                         sessionManager.setNetworkQualityIsolationEnabled(it)
@@ -849,7 +833,7 @@ fun SettingsScreen(
                                                     modifier = Modifier.weight(1f)
                                                 )
                                                 Spacer(modifier = Modifier.width(12.dp))
-                                                Switch(
+                                                AmeSwitch(
                                                     checked = mvNetworkIsolation,
                                                     onCheckedChange = { sessionManager.setMvNetworkResolutionIsolationEnabled(it) }
                                                 )
@@ -900,7 +884,7 @@ fun SettingsScreen(
                                                     modifier = Modifier.weight(1f)
                                                 )
                                                 Spacer(modifier = Modifier.width(12.dp))
-                                                Switch(
+                                                AmeSwitch(
                                                     checked = bgVideoResSeparated,
                                                     onCheckedChange = { sessionManager.setBgVideoResolutionSeparated(it) }
                                                 )
@@ -952,7 +936,7 @@ fun SettingsScreen(
                                                     modifier = Modifier.weight(1f)
                                                 )
                                                 Spacer(modifier = Modifier.width(12.dp))
-                                                Switch(
+                                                AmeSwitch(
                                                     checked = mvAutoResumeMusic,
                                                     onCheckedChange = { sessionManager.setMvAutoResumeMusicOnExitEnabled(it) }
                                                 )
@@ -1000,7 +984,7 @@ fun SettingsScreen(
                                                     )
                                                 }
                                                 Spacer(modifier = Modifier.width(12.dp))
-                                                Switch(
+                                                AmeSwitch(
                                                     checked = volumeNormalizationEnabled,
                                                     onCheckedChange = { ThemePrefs.volumeNormalizationEnabled = it },
                                                     modifier = Modifier.testTag("switch_volume_normalization")
@@ -1172,7 +1156,7 @@ fun SettingsScreen(
                                                             }
 
                                                             if (loudnessOffsetMode == LoudnessOffsetMode.VOLUME_PERCENT) {
-                                                                Slider(
+                                                                AmeSlider(
                                                                     value = loudnessOffsetPercent.toFloat(),
                                                                     onValueChange = { raw ->
                                                                         ThemePrefs.loudnessOffsetPercent = kotlin.math.round(raw).toInt()
@@ -1184,7 +1168,7 @@ fun SettingsScreen(
                                                                         .testTag("slider_loudness_offset")
                                                                 )
                                                             } else {
-                                                                Slider(
+                                                                AmeSlider(
                                                                     value = loudnessOffsetTenthsDb.toFloat(),
                                                                     onValueChange = { raw ->
                                                                         ThemePrefs.loudnessOffsetTenthsDb = kotlin.math.round(raw).toInt()
@@ -1333,7 +1317,7 @@ fun SettingsScreen(
                                                                 )
                                                             }
 
-                                                            Slider(
+                                                            AmeSlider(
                                                                 value = loudnessPrefetchCount.toFloat(),
                                                                 onValueChange = { raw ->
                                                                     ThemePrefs.loudnessPrefetchCount = kotlin.math.round(raw).toInt()
@@ -1407,7 +1391,7 @@ fun SettingsScreen(
                                                     )
                                                 }
                                                 Spacer(modifier = Modifier.width(12.dp))
-                                                Switch(
+                                                AmeSwitch(
                                                     checked = eqState.isEnabled,
                                                     onCheckedChange = { eqCallbacks.onSetEnabled(it) },
                                                     modifier = Modifier.testTag("switch_parametric_eq")
@@ -1433,7 +1417,7 @@ fun SettingsScreen(
                                                     )
                                                 }
                                                 Spacer(modifier = Modifier.width(12.dp))
-                                                Switch(
+                                                AmeSwitch(
                                                     checked = playbackFadeEnabled,
                                                     onCheckedChange = { ThemePrefs.playbackFadeEnabled = it },
                                                     modifier = Modifier.testTag("switch_playback_fade")
@@ -1459,7 +1443,7 @@ fun SettingsScreen(
                                                     )
                                                 }
                                                 Spacer(modifier = Modifier.width(12.dp))
-                                                Switch(
+                                                AmeSwitch(
                                                     checked = shuffleQueueUseOriginalOrder,
                                                     onCheckedChange = { ThemePrefs.shuffleQueueUseOriginalOrder = it },
                                                     modifier = Modifier.testTag("switch_shuffle_queue_order")
@@ -1485,7 +1469,7 @@ fun SettingsScreen(
                                                     )
                                                 }
                                                 Spacer(modifier = Modifier.width(12.dp))
-                                                Switch(
+                                                AmeSwitch(
                                                     checked = neteaseScrobbleEnabled,
                                                     onCheckedChange = { ThemePrefs.neteaseScrobbleEnabled = it },
                                                     modifier = Modifier.testTag("switch_netease_scrobble")
@@ -1511,7 +1495,7 @@ fun SettingsScreen(
                                                     )
                                                 }
                                                 Spacer(modifier = Modifier.width(12.dp))
-                                                Switch(
+                                                AmeSwitch(
                                                     checked = keepPlayingOnTaskRemoved,
                                                     onCheckedChange = { ThemePrefs.keepPlayingOnTaskRemoved = it },
                                                     modifier = Modifier.testTag("switch_keep_playing_on_task_removed")
@@ -1570,7 +1554,7 @@ fun SettingsScreen(
                                                 }
                                                 Spacer(modifier = Modifier.width(12.dp))
                                                 val currentScheme = MaterialTheme.colorScheme
-                                                Switch(
+                                                AmeSwitch(
                                                     checked = isMonet,
                                                     onCheckedChange = { newValue ->
                                                         if (!newValue) {
@@ -1641,10 +1625,43 @@ fun SettingsScreen(
                                                     )
                                                 }
                                                 Spacer(modifier = Modifier.width(12.dp))
-                                                Switch(
+                                                AmeSwitch(
                                                     checked = useMaterialBg,
                                                     onCheckedChange = { ThemePrefs.useMaterialBackground = it },
                                                     modifier = Modifier.testTag("switch_use_material_bg")
+                                                )
+                                            }
+
+                                            SettingsInnerDivider()
+
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable(enabled = supportsGlasmio) {
+                                                        ThemePrefs.glasmioEnabled = !glasmioEnabled
+                                                    }
+                                                    .padding(horizontal = 18.dp, vertical = 12.dp)
+                                                    .testTag("setting_glasmio_enabled"),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        "Glasmio 液态玻璃",
+                                                        style = MaterialTheme.typography.bodyLarge,
+                                                        color = if (supportsGlasmio) {
+                                                            MaterialTheme.colorScheme.onSurface
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                                                        },
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                AmeSwitch(
+                                                    checked = glasmioEnabled && supportsGlasmio,
+                                                    onCheckedChange = { ThemePrefs.glasmioEnabled = it },
+                                                    enabled = supportsGlasmio,
+                                                    modifier = Modifier.testTag("switch_glasmio_enabled")
                                                 )
                                             }
 
@@ -1667,7 +1684,7 @@ fun SettingsScreen(
                                                     )
                                                 }
                                                 Spacer(modifier = Modifier.width(12.dp))
-                                                Switch(
+                                                AmeSwitch(
                                                     checked = playerBlurCoverBg,
                                                     onCheckedChange = { ThemePrefs.playerBlurCoverBackground = it },
                                                     modifier = Modifier.testTag("switch_setting_player_blur_cover_bg")
@@ -1715,7 +1732,7 @@ fun SettingsScreen(
                                                         modifier = Modifier.weight(1f)
                                                     )
                                                     Spacer(modifier = Modifier.width(12.dp))
-                                                    Switch(
+                                                    AmeSwitch(
                                                         checked = dynamicBgAllowCellular,
                                                         onCheckedChange = { ThemePrefs.dynamicBgAllowCellular = it }
                                                     )
@@ -1803,7 +1820,7 @@ fun SettingsScreen(
                                                     )
                                                 }
                                                 Spacer(modifier = Modifier.width(12.dp))
-                                                Switch(
+                                                AmeSwitch(
                                                     checked = autoDownloadOnFavorite,
                                                     onCheckedChange = { enabled ->
                                                         sessionManager.setAutoDownloadOnFavoriteEnabled(enabled)
@@ -1836,7 +1853,7 @@ fun SettingsScreen(
                                                     )
                                                 }
                                                 Spacer(modifier = Modifier.width(12.dp))
-                                                Switch(
+                                                AmeSwitch(
                                                     checked = autoDownloadWifiOnly,
                                                     onCheckedChange = { sessionManager.setAutoDownloadWifiOnlyEnabled(it) },
                                                     modifier = Modifier.testTag("switch_auto_download_wifi_only")
@@ -1926,7 +1943,7 @@ fun SettingsScreen(
                                                     )
                                                 }
                                                 Spacer(modifier = Modifier.width(12.dp))
-                                                Switch(
+                                                AmeSwitch(
                                                     checked = liveIslandEnabled,
                                                     onCheckedChange = toggleLiveIsland,
                                                     modifier = Modifier.testTag("switch_live_island")
@@ -2048,7 +2065,7 @@ fun SettingsScreen(
                                                     )
                                                 }
                                                 Spacer(modifier = Modifier.width(12.dp))
-                                                Switch(
+                                                AmeSwitch(
                                                     checked = autoCheckUpdate,
                                                     onCheckedChange = { ThemePrefs.autoCheckUpdate = it },
                                                     modifier = Modifier.testTag("switch_auto_check_update")
@@ -2209,7 +2226,7 @@ fun SettingsScreen(
                                                     )
                                                 }
                                                 Spacer(modifier = Modifier.width(12.dp))
-                                                Switch(
+                                                AmeSwitch(
                                                     checked = showMatchStatus,
                                                     onCheckedChange = { ThemePrefs.showMatchStatus = it },
                                                     modifier = Modifier.testTag("switch_show_match_status")
@@ -2220,8 +2237,17 @@ fun SettingsScreen(
                                 }
                             }
                         }
+                        }
+                    },
+                    overlayContent = {
+                        SettingsHeaderBar(
+                            title = displayCategory.title,
+                            isGlasmioActive = isGlasmioActive,
+                            onBack = { selectedCategory = null },
+                            backTestTag = "btn_settings_subpage_back"
+                        )
                     }
-                }
+                )
             }
         }
     }
@@ -2415,7 +2441,7 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(bottom = 8.dp)
                     )
-                    Slider(
+                    AmeSlider(
                         value = selectedSizeKb.toFloat().coerceIn(64f, 4096f),
                         onValueChange = { selectedSizeKb = (it.toLong() / 64L).coerceAtLeast(1L) * 64L },
                         valueRange = 64f..4096f,
@@ -2560,7 +2586,7 @@ fun SettingsScreen(
                             Text("仅衰减高于目标响度的曲目，不对低响度/大动态曲目施加正向增益，杜绝任何动态压缩感", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Spacer(Modifier.width(10.dp))
-                        Switch(
+                        AmeSwitch(
                             checked = loudnessNegativeGainOnly,
                             onCheckedChange = { ThemePrefs.loudnessNegativeGainOnly = it },
                             modifier = Modifier.testTag("switch_loudness_negative_gain_only")
@@ -2582,7 +2608,7 @@ fun SettingsScreen(
                             Text("在音频管线末端采用 4 倍过采样与 5ms 前瞻限幅，严控采样点间真实峰值不超 -1.0 dBTP", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Spacer(Modifier.width(10.dp))
-                        Switch(
+                        AmeSwitch(
                             checked = loudnessPeakLimitEnabled,
                             onCheckedChange = { ThemePrefs.loudnessPeakLimitEnabled = it },
                             modifier = Modifier.testTag("switch_loudness_peak_limit")
@@ -3104,21 +3130,21 @@ fun SettingsScreen(
                     )
 
                     Text("色相", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Slider(
+                    AmeSlider(
                         value = sliderH,
                         onValueChange = { sliderH = it },
                         valueRange = 0f..360f
                     )
 
                     Text("饱和度", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Slider(
+                    AmeSlider(
                         value = sliderS,
                         onValueChange = { sliderS = it },
                         valueRange = 0f..100f
                     )
 
                     Text("明度", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Slider(
+                    AmeSlider(
                         value = sliderL,
                         onValueChange = { sliderL = it },
                         valueRange = 0f..100f
@@ -3468,23 +3494,85 @@ private fun SectionHeader(title: String) {
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SettingsHeaderBar(
+    title: String,
+    isGlasmioActive: Boolean,
+    onBack: () -> Unit,
+    backTestTag: String? = null
+) {
+    if (isGlasmioActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            MaterialTheme.colorScheme.background.copy(alpha = 0.92f),
+                            MaterialTheme.colorScheme.background.copy(alpha = 0.65f),
+                            Color.Transparent
+                        )
+                    )
+                )
+                .padding(top = statusBarTop + 8.dp, bottom = 10.dp, start = 16.dp, end = 16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AmeGlasmioIconButton(
+                    onClick = onBack,
+                    icon = Icons.Rounded.ArrowBack,
+                    contentDescription = "返回",
+                    modifier = if (backTestTag != null) Modifier.testTag(backTestTag) else Modifier
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    } else {
+        TopAppBar(
+            title = {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            },
+            navigationIcon = {
+                IconButton(
+                    onClick = onBack,
+                    modifier = if (backTestTag != null) Modifier.testTag(backTestTag) else Modifier
+                ) {
+                    Icon(Icons.Rounded.ArrowBack, contentDescription = "返回")
+                }
+            },
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = MaterialTheme.colorScheme.background
+            )
+        )
+    }
+}
+
 @Composable
 private fun SettingsGroupCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        tonalElevation = 1.dp,
+    AmeAdaptiveGroupCard(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 2.dp)
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            content = content
-        )
-    }
+            .padding(horizontal = 16.dp, vertical = 2.dp),
+        content = content
+    )
 }
 
 @Composable
@@ -4217,7 +4305,7 @@ private fun VariableFontWeightBoostCard(
                 }
             }
 
-            Slider(
+            AmeSlider(
                 value = weightBoost.toFloat(),
                 onValueChange = { raw ->
                     val stepped = (((raw / 10f) + 0.5f).toInt() * 10)

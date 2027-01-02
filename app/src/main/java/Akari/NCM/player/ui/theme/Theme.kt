@@ -296,7 +296,9 @@ fun AmePlayerTheme(
     val colorVariant by ThemePrefs.colorVariantFlow.collectAsState()
     val contrastLevel by ThemePrefs.contrastLevelFlow.collectAsState()
     val useMaterialBg by ThemePrefs.useMaterialBgFlow.collectAsState()
+    val glasmioEnabledPref by ThemePrefs.glasmioEnabledFlow.collectAsState()
     val accentColor by ThemePrefs.accentColorFlow.collectAsState()
+    val isGlasmioActive = glasmioEnabledPref && supportsGlasmioPlatform()
 
     // 非播放页面：开启壁纸动态取色时从系统壁纸提取种子色，否则使用自定义强调色
     val wallpaperSeedColor = remember(context, darkTheme, useMonet, accentColor) {
@@ -350,16 +352,28 @@ fun AmePlayerTheme(
         baseLightNavigationBars = baseLightNavigationBars
     )
 
-    MaterialExpressiveTheme(
-        colorScheme = colorScheme,
-        motionScheme = MotionScheme.expressive(),
-        shapes = AmeExpressiveShapes,
-        typography = typography
-    ) {
-        CompositionLocalProvider(
-            LocalContentColor provides colorScheme.onBackground,
-            LocalSystemBarAppearanceController provides systemBarController,
+    if (isGlasmioActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        AmeGlasmioThemeHost(
+            darkTheme = darkTheme,
+            colorScheme = colorScheme,
+            typography = typography,
+            contrastLevel = contrastLevel,
+            systemBarController = systemBarController,
             content = content
         )
+    } else {
+        MaterialExpressiveTheme(
+            colorScheme = colorScheme,
+            motionScheme = MotionScheme.expressive(),
+            shapes = AmeExpressiveShapes,
+            typography = typography
+        ) {
+            CompositionLocalProvider(
+                LocalGlasmioEnabled provides false,
+                LocalContentColor provides colorScheme.onBackground,
+                LocalSystemBarAppearanceController provides systemBarController,
+                content = content
+            )
+        }
     }
 }

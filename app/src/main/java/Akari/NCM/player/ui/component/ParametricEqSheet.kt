@@ -34,6 +34,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -41,6 +44,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -107,6 +111,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
@@ -117,6 +123,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -173,6 +180,17 @@ fun ParametricEqSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val layoutDirection = LocalLayoutDirection.current
+    val screenWidth = LocalConfiguration.current.screenWidthDp.dp
+    // 同时读取宿主窗口与弹窗窗口的 statusBars + displayCutout，避免部分 ROM（如 HyperOS）
+    // 在 ModalBottomSheet 首帧或弹窗窗口中未及时派发前置摄像头挖孔 inset 导致闪烁或重叠。
+    val hostTopSafeInset = WindowInsets.statusBars
+        .union(WindowInsets.displayCutout)
+        .asPaddingValues()
+        .calculateTopPadding()
+    val hostCutoutPadding = WindowInsets.displayCutout.asPaddingValues()
+    val hostCutoutStart = hostCutoutPadding.calculateStartPadding(layoutDirection)
+    val hostCutoutEnd = hostCutoutPadding.calculateEndPadding(layoutDirection)
 
     LaunchedEffect(eqState.mode) {
         if (eqState.mode != EqMode.MANUAL &&
@@ -189,19 +207,95 @@ fun ParametricEqSheet(
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        dragHandle = { BottomSheetDefaults.DragHandle() },
+        dragHandle = {
+            val dialogTopSafeInset = WindowInsets.statusBars
+                .union(WindowInsets.displayCutout)
+                .asPaddingValues()
+                .calculateTopPadding()
+            ParametricEqDragHandle(
+                topSafeInset = maxOf(hostTopSafeInset, dialogTopSafeInset)
+            )
+        },
         contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
     ) {
         EdgeToEdgeDialogWindowEffect()
+        val dialogCutoutPadding = WindowInsets.displayCutout.asPaddingValues()
+        val sheetSideMargin = ((screenWidth - BottomSheetDefaults.SheetMaxWidth) / 2f)
+            .coerceAtLeast(0.dp)
+        val horizontalStartCutout = resolveSheetHorizontalCutoutInset(
+            cutoutInset = maxOf(hostCutoutStart, dialogCutoutPadding.calculateStartPadding(layoutDirection)),
+            sheetSideMargin = sheetSideMargin
+        )
+        val horizontalEndCutout = resolveSheetHorizontalCutoutInset(
+            cutoutInset = maxOf(hostCutoutEnd, dialogCutoutPadding.calculateEndPadding(layoutDirection)),
+            sheetSideMargin = sheetSideMargin
+        )
         val bottomInset = WindowInsets.navigationBars.union(WindowInsets.ime)
             .asPaddingValues()
             .calculateBottomPadding()
-        ParametricEqContent(
-            eqState = eqState,
-            callbacks = callbacks,
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = bottomInset + 28.dp)
-        )
+        AmeGlasmioDialogBackdrop(
+            backgroundColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight()
+        ) {
+            ParametricEqContent(
+                eqState = eqState,
+                callbacks = callbacks,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(),
+                contentPadding = PaddingValues(
+                    start = 20.dp + horizontalStartCutout,
+                    end = 20.dp + horizontalEndCutout,
+                    bottom = bottomInset + 28.dp
+                )
+            )
+        }
+    }
+}
+
+/**
+ * 计算全屏沉浸式 PEQ 底部面板的拖拽指示条顶部间距：
+ * - 当顶部存在状态栏或前置摄像头挖孔（[topSafeInset] > 0）时，拖拽条下移至安全区下方并保留 12.dp 呼吸间距，
+ *   保持面板背景延伸至状态栏的沉浸体验，同时完整避让前置摄像头与状态栏图标；
+ * - 当无顶部安全区偏移（如分屏下半屏或无系统栏环境）时，保持 Material 3 标准 22.dp 顶部间距。
+ */
+internal fun resolveParametricEqDragHandleTopPadding(topSafeInset: Dp): Dp =
+    maxOf(topSafeInset + 12.dp, 22.dp)
+
+internal fun resolveParametricEqDragHandleBottomPadding(topSafeInset: Dp): Dp =
+    if (topSafeInset > 0.dp) 12.dp else 22.dp
+
+/**
+ * 计算横屏下居中受限宽度的底部面板与左右摄像头挖孔实际重叠的额外避让边距。
+ */
+internal fun resolveSheetHorizontalCutoutInset(
+    cutoutInset: Dp,
+    sheetSideMargin: Dp
+): Dp = (cutoutInset - sheetSideMargin).coerceAtLeast(0.dp)
+
+@Composable
+internal fun ParametricEqDragHandle(
+    topSafeInset: Dp,
+    modifier: Modifier = Modifier
+) {
+    val topPadding = resolveParametricEqDragHandleTopPadding(topSafeInset)
+    val bottomPadding = resolveParametricEqDragHandleBottomPadding(topSafeInset)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = topPadding, bottom = bottomPadding)
+            .testTag("eq_drag_handle"),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            modifier = Modifier.testTag("eq_drag_handle_pill"),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            shape = CircleShape
+        ) {
+            Box(modifier = Modifier.size(width = 32.dp, height = 4.dp))
+        }
     }
 }
 
@@ -515,7 +609,7 @@ private fun HeaderSection(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f)
             )
-            Switch(
+            AmeSwitch(
                 checked = eqState.isEnabled,
                 onCheckedChange = onSetEnabled,
                 modifier = Modifier.testTag("eq_master_switch")
@@ -919,7 +1013,7 @@ private fun PreampControlCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Switch(
+                AmeSwitch(
                     checked = eqState.autoPreampEnabled,
                     onCheckedChange = onSetAutoPreamp,
                     modifier = Modifier.testTag("eq_auto_preamp_switch")
@@ -965,7 +1059,7 @@ private fun PreampControlCard(
                         )
                     }
                 }
-                Slider(
+                AmeSlider(
                     value = eqState.preampOffsetDb.toFloat().coerceIn(-12f, 12f),
                     onValueChange = { raw ->
                         val snapped = (raw * 10f).roundToInt() / 10.0
@@ -1012,7 +1106,7 @@ private fun PreampControlCard(
                         )
                     }
                 }
-                Slider(
+                AmeSlider(
                     value = eqState.manualPreampDb.toFloat().coerceIn(-18f, 12f),
                     onValueChange = { raw ->
                         val snapped = (raw * 10f).roundToInt() / 10.0
@@ -1830,7 +1924,7 @@ private fun EqBandEditorCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Switch(
+                AmeSwitch(
                     checked = band.enabled,
                     onCheckedChange = { onUpdate(band.copy(enabled = it)) }
                 )
@@ -1922,7 +2016,7 @@ private fun LabeledSlider(
                 color = MaterialTheme.colorScheme.onSurface
             )
         }
-        Slider(
+        AmeSlider(
             value = value,
             onValueChange = onValueChange,
             valueRange = valueRange
@@ -2074,7 +2168,7 @@ private fun LazyListScope.headphoneMatchItems(
                 )
             }
             Spacer(modifier = Modifier.width(8.dp))
-            Switch(
+            AmeSwitch(
                 checked = onlySameAuthorAndTarget,
                 onCheckedChange = onOnlySameAuthorAndTargetChange,
                 modifier = Modifier.testTag("eq_match_strict_toggle")
@@ -2769,7 +2863,7 @@ private fun DeviceAndSafetyFooter(
                 )
             }
             Spacer(modifier = Modifier.width(12.dp))
-            Switch(
+            AmeSwitch(
                 checked = eqState.rememberPerOutputDevice,
                 onCheckedChange = onSetRememberPerOutputDevice,
                 modifier = Modifier.testTag("eq_remember_device_switch")
@@ -2796,7 +2890,7 @@ private fun DeviceAndSafetyFooter(
                 modifier = Modifier.weight(1f)
             )
             Spacer(modifier = Modifier.width(12.dp))
-            Switch(
+            AmeSwitch(
                 checked = eqState.preferUsbHardwareVolume,
                 onCheckedChange = onSetPreferUsbHardwareVolume,
                 modifier = Modifier.testTag("eq_hw_vol_switch")

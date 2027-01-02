@@ -1,6 +1,9 @@
 package Akari.NCM.player.ui.component
 
+import Akari.NCM.player.ui.theme.LocalGlasmioEnabled
 import Akari.NCM.player.ui.theme.ensureContrast
+import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -19,11 +22,13 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -35,6 +40,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.neoruaa.glasmio.core.LocalGlassColors
+import io.github.neoruaa.glasmio.glass.GlassEmphasis
+import io.github.neoruaa.glasmio.ui.GlasmioButton
+import io.github.neoruaa.glasmio.ui.GlasmioButtonSize
 
 enum class ExpressiveButtonStyle {
     FILLED,
@@ -66,7 +75,7 @@ fun rememberIsPortraitTallScreen(): Boolean {
 }
 
 /**
- * Material 3 Expressive 自适应按钮组件
+ * Material 3 Expressive / Glasmio 自适应按钮组件
  * - 不固定宽度，支持多字数文案自然延展，防止文字挤压变形
  * - 自动执行前景/容器对比度校验
  */
@@ -89,6 +98,22 @@ fun ExpressiveAdaptiveButton(
     val finalModifier = modifier
         .heightIn(min = 48.dp)
         .let { if (!testTag.isNullOrBlank()) it.testTag(testTag) else it }
+
+    if (LocalGlasmioEnabled.current && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        GlasmioAdaptiveButtonImpl(
+            text = text,
+            onClick = onClick,
+            modifier = finalModifier,
+            icon = icon,
+            style = style,
+            enabled = enabled,
+            containerColor = containerColor,
+            contentColor = contentColor,
+            backgroundForContrast = backgroundForContrast,
+            minContrastRatio = minContrastRatio
+        )
+        return
+    }
 
     val shape = RoundedCornerShape(cornerRadius)
     val pressedShape = RoundedCornerShape((cornerRadius - 8.dp).coerceAtLeast(8.dp))
@@ -167,6 +192,53 @@ fun ExpressiveAdaptiveButton(
             ) {
                 ButtonInnerContent(icon = icon, text = text)
             }
+        }
+    }
+}
+
+@RequiresApi(Build.VERSION_CODES.S)
+@Composable
+private fun GlasmioAdaptiveButtonImpl(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    icon: ImageVector?,
+    style: ExpressiveButtonStyle,
+    enabled: Boolean,
+    containerColor: Color?,
+    contentColor: Color?,
+    backgroundForContrast: Color,
+    minContrastRatio: Float
+) {
+    val glassColors = LocalGlassColors.current
+    val isProminent = style == ExpressiveButtonStyle.FILLED
+    val navSurfaceTint = when (style) {
+        ExpressiveButtonStyle.FILLED -> containerColor?.let { ensureContrast(it, backgroundForContrast, 3.0f) }
+        ExpressiveButtonStyle.TONAL, ExpressiveButtonStyle.OUTLINED -> containerColor
+        ExpressiveButtonStyle.TEXT -> null
+    }
+    GlasmioButton(
+        onClick = onClick,
+        modifier = modifier,
+        enabled = enabled,
+        emphasis = if (isProminent) GlassEmphasis.Prominent else GlassEmphasis.Regular,
+        navigationSurfaceColor = navSurfaceTint,
+        size = GlasmioButtonSize.Large
+    ) {
+        val resolvedFg = when {
+            isProminent -> {
+                val bg = navSurfaceTint ?: glassColors.prominentContainer
+                ensureContrast(contentColor ?: LocalContentColor.current, bg, minContrastRatio, preferChroma = false)
+            }
+            style == ExpressiveButtonStyle.TEXT -> {
+                ensureContrast(contentColor ?: glassColors.accent, backgroundForContrast, minContrastRatio, preferChroma = true)
+            }
+            else -> {
+                ensureContrast(contentColor ?: glassColors.content, backgroundForContrast, minContrastRatio, preferChroma = false)
+            }
+        }
+        CompositionLocalProvider(LocalContentColor provides resolvedFg) {
+            ButtonInnerContent(icon = icon, text = text)
         }
     }
 }
