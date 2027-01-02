@@ -12,11 +12,13 @@ data class AudioDeviceEqProfile(
     val deviceKey: String,
     val deviceName: String = "",
     val mode: EqMode = EqMode.MANUAL,
+    val manualEqStyle: ManualEqStyle = ManualEqStyle.PARAMETRIC,
     val eqEnabled: Boolean = false,
     val autoPreampEnabled: Boolean = true,
     val manualPreampDb: Double = 0.0,
     val preampOffsetDb: Double = 0.0,
     val manualBands: List<EqBand> = emptyList(),
+    val graphicEqGainsDb: List<Double> = GraphicEqDefaults.FLAT_GAINS,
     val activeOpraHeadphoneA: OpraHeadphonePreset? = null,
     val activeOpraHeadphoneB: OpraHeadphonePreset? = null
 )
@@ -38,7 +40,9 @@ object EqPrefs {
 
     private const val KEY_EQ_ENABLED = "eq_enabled"
     private const val KEY_EQ_MODE = "eq_mode"
+    private const val KEY_MANUAL_EQ_STYLE = "manual_eq_style"
     private const val KEY_MANUAL_BANDS = "manual_bands"
+    private const val KEY_GRAPHIC_EQ_GAINS_DB = "graphic_eq_gains_db"
     private const val KEY_AUTO_PREAMP_ENABLED = "auto_preamp_enabled"
     private const val KEY_MANUAL_PREAMP_DB = "manual_preamp_db"
     private const val KEY_PREAMP_OFFSET_DB = "preamp_offset_db"
@@ -92,6 +96,22 @@ object EqPrefs {
         putString(KEY_EQ_MODE, mode.name)
     }
 
+    fun getManualEqStyle(): ManualEqStyle {
+        val raw = getString(KEY_MANUAL_EQ_STYLE)
+        if (raw != null) {
+            return ManualEqStyle.entries.firstOrNull { it.name == raw } ?: ManualEqStyle.GRAPHIC
+        }
+        return if (getManualBands().isNotEmpty()) {
+            ManualEqStyle.PARAMETRIC
+        } else {
+            ManualEqStyle.GRAPHIC
+        }
+    }
+
+    fun setManualEqStyle(style: ManualEqStyle) {
+        putString(KEY_MANUAL_EQ_STYLE, style.name)
+    }
+
     fun getManualBands(): List<EqBand> {
         val raw = getString(KEY_MANUAL_BANDS) ?: return emptyList()
         return runCatching { json.decodeFromString<List<EqBand>>(raw) }.getOrDefault(emptyList())
@@ -99,6 +119,17 @@ object EqPrefs {
 
     fun setManualBands(bands: List<EqBand>) {
         putString(KEY_MANUAL_BANDS, json.encodeToString(bands))
+    }
+
+    fun getGraphicEqGainsDb(): List<Double> {
+        val raw = getString(KEY_GRAPHIC_EQ_GAINS_DB) ?: return GraphicEqDefaults.FLAT_GAINS
+        val decoded = runCatching { json.decodeFromString<List<Double>>(raw) }
+            .getOrDefault(GraphicEqDefaults.FLAT_GAINS)
+        return GraphicEqDefaults.normalizeGains(decoded)
+    }
+
+    fun setGraphicEqGainsDb(gains: List<Double>) {
+        putString(KEY_GRAPHIC_EQ_GAINS_DB, json.encodeToString(GraphicEqDefaults.normalizeGains(gains)))
     }
 
     fun getAutoPreampEnabled(): Boolean = getBoolean(KEY_AUTO_PREAMP_ENABLED, true)

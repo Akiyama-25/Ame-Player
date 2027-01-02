@@ -278,4 +278,46 @@ class AutoEqDeviceSwitchingTest {
         )
         assertEquals(4.5, backToBt.nextState.preampOffsetDb, 1e-6)
     }
+
+    @Test
+    fun planner_snapshotsRestoresAndResetsGraphicEqAcrossDeviceSwitches() {
+        val btDevice = AudioOutputDevice("bt:airpods_pro", "AirPods Pro", AudioOutputDeviceType.BLUETOOTH)
+        val speakerDevice = AudioOutputDevice.BUILTIN_SPEAKER
+        val rockGains = GraphicEqPresets.BUILT_IN.first { it.id == "rock" }.gainsDb
+
+        val btState = EqState(
+            isEnabled = true,
+            mode = EqMode.MANUAL,
+            manualEqStyle = ManualEqStyle.GRAPHIC,
+            graphicEqGainsDb = rockGains,
+            rememberPerOutputDevice = true,
+            activeOutputDeviceKey = btDevice.key,
+            activeOutputDeviceName = btDevice.displayName,
+            activeOutputDeviceType = btDevice.type
+        )
+
+        val toSpeaker = AutoEqDeviceSwitchPlanner.planDeviceSwitch(
+            currentState = btState,
+            previousDeviceKey = btDevice.key,
+            newDevice = speakerDevice,
+            previousDeviceHasSavedProfile = false,
+            savedProfileForNewDevice = null
+        )
+        assertNotNull(toSpeaker.snapshotPreviousProfile)
+        assertEquals(ManualEqStyle.GRAPHIC, toSpeaker.snapshotPreviousProfile!!.second.manualEqStyle)
+        assertEquals(rockGains, toSpeaker.snapshotPreviousProfile!!.second.graphicEqGainsDb)
+        assertEquals(ManualEqStyle.GRAPHIC, toSpeaker.nextState.manualEqStyle)
+        assertEquals(GraphicEqDefaults.FLAT_GAINS, toSpeaker.nextState.graphicEqGainsDb)
+
+        val backToBt = AutoEqDeviceSwitchPlanner.planDeviceSwitch(
+            currentState = toSpeaker.nextState,
+            previousDeviceKey = speakerDevice.key,
+            newDevice = btDevice,
+            previousDeviceHasSavedProfile = false,
+            savedProfileForNewDevice = toSpeaker.snapshotPreviousProfile!!.second
+        )
+        assertTrue(backToBt.restoredFromProfile)
+        assertEquals(ManualEqStyle.GRAPHIC, backToBt.nextState.manualEqStyle)
+        assertEquals(rockGains, backToBt.nextState.graphicEqGainsDb)
+    }
 }

@@ -138,7 +138,10 @@ interface PlayerController {
     fun setTargetLoudness(targetLufs: Float) {}
     fun setEqEnabled(enabled: Boolean) {}
     fun setEqMode(mode: Akari.NCM.player.core.eq.EqMode) {}
+    fun setManualEqStyle(style: Akari.NCM.player.core.eq.ManualEqStyle) {}
     fun updateManualEqBands(bands: List<Akari.NCM.player.core.eq.EqBand>) {}
+    fun updateGraphicEqGains(gainsDb: List<Double>) {}
+    fun convertGraphicEqToParametric() {}
     fun setEqAutoPreamp(enabled: Boolean) {}
     fun setEqPreampOffsetDb(offsetDb: Double) {}
     fun setEqManualPreampDb(preampDb: Double) {}

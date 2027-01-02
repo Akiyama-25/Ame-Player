@@ -6,7 +6,10 @@ import Akari.NCM.player.core.eq.EqMode
 import Akari.NCM.player.core.eq.EqOutputRouteStatus
 import Akari.NCM.player.core.eq.EqState
 import Akari.NCM.player.core.eq.FilterType
+import Akari.NCM.player.core.eq.GraphicEqDefaults
+import Akari.NCM.player.core.eq.GraphicEqPresets
 import Akari.NCM.player.core.eq.HeadphoneFormFactor
+import Akari.NCM.player.core.eq.ManualEqStyle
 import Akari.NCM.player.core.eq.MatchCompatibility
 import Akari.NCM.player.core.eq.OpraHeadphonePreset
 import Akari.NCM.player.core.eq.UserEqPreset
@@ -19,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasTestTag
@@ -29,6 +33,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -292,6 +297,8 @@ class ParametricEqUiTest {
         composeTestRule.onNodeWithTag("eq_match_strict_toggle").assertIsOn()
         composeTestRule.onNodeWithTag("eq_match_warnings").assertIsDisplayed()
         composeTestRule.onNodeWithText("• 跨作者测量差异可能影响模拟准确度").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("parametric_eq_content")
+            .performScrollToNode(hasTestTag("eq_opra_attribution"))
         composeTestRule.onNodeWithTag("eq_opra_attribution").assertIsDisplayed()
     }
 
@@ -470,5 +477,118 @@ class ParametricEqUiTest {
 
         composeTestRule.onNodeWithTag("eq_auto_preamp_switch").performClick()
         assertEquals(false, autoSetTo)
+    }
+
+    @Test
+    fun manualStyleSwitcher_togglesBetweenGraphicAndParametricViews() {
+        var switchedStyle: ManualEqStyle? = null
+        val styleState = mutableStateOf(ManualEqStyle.GRAPHIC)
+
+        composeTestRule.setContent {
+            MaterialTheme {
+                ParametricEqContent(
+                    eqState = EqState(
+                        mode = EqMode.MANUAL,
+                        manualEqStyle = styleState.value,
+                        graphicEqGainsDb = GraphicEqDefaults.FLAT_GAINS
+                    ),
+                    callbacks = ParametricEqCallbacks(
+                        onSetManualEqStyle = {
+                            switchedStyle = it
+                            styleState.value = it
+                        }
+                    ),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("eq_manual_style_switcher").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("eq_graphic_faders_card").assertIsDisplayed()
+        assertEquals(
+            0,
+            composeTestRule.onAllNodesWithTag("eq_add_band").fetchSemanticsNodes().size
+        )
+
+        composeTestRule.onNodeWithTag("eq_manual_style_parametric").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(ManualEqStyle.PARAMETRIC, switchedStyle)
+        composeTestRule.onNodeWithTag("eq_add_band").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("eq_manual_style_graphic").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(ManualEqStyle.GRAPHIC, switchedStyle)
+        composeTestRule.onNodeWithTag("eq_graphic_faders_card").assertIsDisplayed()
+    }
+
+    @Test
+    fun manualGraphicEq_presetsFadersResetAndConvertCallbacksWork() {
+        val popPreset = GraphicEqPresets.BUILT_IN.first { it.id == "pop" }
+        var latestGains: List<Double> = GraphicEqDefaults.FLAT_GAINS
+        var convertedCalled = false
+        val gainsState = mutableStateOf(GraphicEqDefaults.FLAT_GAINS)
+
+        composeTestRule.setContent {
+            MaterialTheme {
+                ParametricEqContent(
+                    eqState = EqState(
+                        isEnabled = true,
+                        mode = EqMode.MANUAL,
+                        manualEqStyle = ManualEqStyle.GRAPHIC,
+                        graphicEqGainsDb = gainsState.value,
+                        activeBands = GraphicEqDefaults.toEqBands(gainsState.value)
+                    ),
+                    callbacks = ParametricEqCallbacks(
+                        onUpdateGraphicEqGains = { updated ->
+                            latestGains = updated
+                            gainsState.value = updated
+                        },
+                        onConvertGraphicToParametric = {
+                            convertedCalled = true
+                        }
+                    ),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        // All 10 vertical faders and endpoint frequency labels are visible
+        for (i in 0 until GraphicEqDefaults.BAND_COUNT) {
+            composeTestRule.onNodeWithTag("eq_graphic_band_$i").assertIsDisplayed()
+        }
+        composeTestRule.onNodeWithText("31").assertIsDisplayed()
+        composeTestRule.onNodeWithText("1k").assertIsDisplayed()
+        composeTestRule.onNodeWithText("16k").assertIsDisplayed()
+
+        // Select built-in Pop preset
+        composeTestRule.onNodeWithTag("eq_graphic_preset_pop").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(popPreset.gainsDb, latestGains)
+
+        // Adjust band #5 (1 kHz) via accessibility SetProgress -> snaps to 0.5 dB step & becomes 自定义
+        composeTestRule.onNodeWithTag("eq_graphic_band_5")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(4.4f) }
+        composeTestRule.waitForIdle()
+        assertEquals(4.5, latestGains[5], 1e-6)
+        composeTestRule.onNodeWithText("自定义").assertIsDisplayed()
+
+        // Tap value readout of band #5 to reset single band to 0 dB
+        composeTestRule.onNodeWithTag("eq_graphic_band_value_5").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(0.0, latestGains[5], 1e-6)
+
+        // Convert to parametric PEQ
+        composeTestRule.onNodeWithTag("eq_graphic_to_parametric").performClick()
+        composeTestRule.waitForIdle()
+        assertTrue(convertedCalled)
+
+        // Reset all 10 bands to flat
+        composeTestRule.onNodeWithTag("eq_graphic_reset").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(GraphicEqDefaults.FLAT_GAINS, latestGains)
     }
 }

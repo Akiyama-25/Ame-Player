@@ -312,7 +312,10 @@ fun PlayerScreen(
         Akari.NCM.player.ui.component.ParametricEqCallbacks(
             onSetEnabled = { playerController.setEqEnabled(it) },
             onSetMode = { playerController.setEqMode(it) },
+            onSetManualEqStyle = { playerController.setManualEqStyle(it) },
             onUpdateManualBands = { playerController.updateManualEqBands(it) },
+            onUpdateGraphicEqGains = { playerController.updateGraphicEqGains(it) },
+            onConvertGraphicToParametric = { playerController.convertGraphicEqToParametric() },
             onSetAutoPreamp = { playerController.setEqAutoPreamp(it) },
             onSetPreampOffsetDb = { playerController.setEqPreampOffsetDb(it) },
             onSetManualPreampDb = { playerController.setEqManualPreampDb(it) },
@@ -4530,6 +4533,10 @@ private fun QuickFunctionsCards(
                     }
                     eqState.mode == Akari.NCM.player.core.eq.EqMode.HEADPHONE_CORRECTION -> {
                         eqState.selectedHeadphoneA?.displayName ?: "耳机校正"
+                    }
+                    eqState.manualEqStyle == Akari.NCM.player.core.eq.ManualEqStyle.GRAPHIC -> {
+                        val matched = Akari.NCM.player.core.eq.GraphicEqPresets.matchPreset(eqState.graphicEqGainsDb)
+                        if (matched != null) "10段均衡 · ${matched.name}" else "10段图示均衡"
                     }
                     else -> "手动 PEQ"
                 }

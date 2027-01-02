@@ -282,11 +282,13 @@ object AutoEqDeviceSwitchPlanner {
         deviceKey = deviceKey,
         deviceName = deviceName,
         mode = state.mode,
+        manualEqStyle = state.manualEqStyle,
         eqEnabled = state.isEnabled,
         autoPreampEnabled = state.autoPreampEnabled,
         manualPreampDb = state.manualPreampDb,
         preampOffsetDb = state.preampOffsetDb,
         manualBands = state.manualBands,
+        graphicEqGainsDb = GraphicEqDefaults.normalizeGains(state.graphicEqGainsDb),
         activeOpraHeadphoneA = if (state.mode != EqMode.MANUAL) state.selectedHeadphoneA else null,
         activeOpraHeadphoneB = if (state.mode == EqMode.HEADPHONE_MATCH) state.selectedHeadphoneB else null
     )
@@ -322,10 +324,12 @@ object AutoEqDeviceSwitchPlanner {
                     nextState = updatedMeta.copy(
                         isEnabled = savedProfileForNewDevice.eqEnabled,
                         mode = restoredMode,
+                        manualEqStyle = savedProfileForNewDevice.manualEqStyle,
                         autoPreampEnabled = savedProfileForNewDevice.autoPreampEnabled,
                         manualPreampDb = savedProfileForNewDevice.manualPreampDb,
                         preampOffsetDb = savedProfileForNewDevice.preampOffsetDb,
                         manualBands = savedProfileForNewDevice.manualBands,
+                        graphicEqGainsDb = GraphicEqDefaults.normalizeGains(savedProfileForNewDevice.graphicEqGainsDb),
                         selectedHeadphoneA = if (restoredMode != EqMode.MANUAL) savedProfileForNewDevice.activeOpraHeadphoneA else null,
                         selectedHeadphoneB = if (restoredMode == EqMode.HEADPHONE_MATCH) savedProfileForNewDevice.activeOpraHeadphoneB else null
                     ),
@@ -355,10 +359,12 @@ object AutoEqDeviceSwitchPlanner {
                 nextState = updatedMeta.copy(
                     isEnabled = savedProfileForNewDevice.eqEnabled,
                     mode = restoredMode,
+                    manualEqStyle = savedProfileForNewDevice.manualEqStyle,
                     autoPreampEnabled = savedProfileForNewDevice.autoPreampEnabled,
                     manualPreampDb = savedProfileForNewDevice.manualPreampDb,
                     preampOffsetDb = savedProfileForNewDevice.preampOffsetDb,
                     manualBands = savedProfileForNewDevice.manualBands,
+                    graphicEqGainsDb = GraphicEqDefaults.normalizeGains(savedProfileForNewDevice.graphicEqGainsDb),
                     selectedHeadphoneA = if (restoredMode != EqMode.MANUAL) savedProfileForNewDevice.activeOpraHeadphoneA else null,
                     selectedHeadphoneB = if (restoredMode == EqMode.HEADPHONE_MATCH) savedProfileForNewDevice.activeOpraHeadphoneB else null
                 ),
@@ -374,10 +380,12 @@ object AutoEqDeviceSwitchPlanner {
             nextState = updatedMeta.copy(
                 isEnabled = false,
                 mode = EqMode.MANUAL,
+                manualEqStyle = ManualEqStyle.GRAPHIC,
                 autoPreampEnabled = true,
                 manualPreampDb = 0.0,
                 preampOffsetDb = 0.0,
                 manualBands = emptyList(),
+                graphicEqGainsDb = GraphicEqDefaults.FLAT_GAINS,
                 selectedHeadphoneA = null,
                 selectedHeadphoneB = null
             ),
@@ -389,6 +397,7 @@ object AutoEqDeviceSwitchPlanner {
     private fun hasMeaningfulEqConfiguration(state: EqState): Boolean {
         return state.isEnabled ||
             state.manualBands.isNotEmpty() ||
+            GraphicEqDefaults.hasAnyBoostOrCut(state.graphicEqGainsDb) ||
             state.selectedHeadphoneA != null ||
             state.selectedHeadphoneB != null
     }

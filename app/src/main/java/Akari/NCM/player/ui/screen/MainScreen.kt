@@ -1900,7 +1900,10 @@ fun MainScreen(
                     Akari.NCM.player.ui.component.ParametricEqCallbacks(
                         onSetEnabled = { playerEngine.setEqEnabled(it) },
                         onSetMode = { playerEngine.setEqMode(it) },
+                        onSetManualEqStyle = { playerEngine.setManualEqStyle(it) },
                         onUpdateManualBands = { playerEngine.updateManualEqBands(it) },
+                        onUpdateGraphicEqGains = { playerEngine.updateGraphicEqGains(it) },
+                        onConvertGraphicToParametric = { playerEngine.convertGraphicEqToParametric() },
                         onSetAutoPreamp = { playerEngine.setEqAutoPreamp(it) },
                         onSetPreampOffsetDb = { playerEngine.setEqPreampOffsetDb(it) },
                         onSetManualPreampDb = { playerEngine.setEqManualPreampDb(it) },
@@ -2000,7 +2003,10 @@ fun MainScreen(
                     Akari.NCM.player.ui.component.ParametricEqCallbacks(
                         onSetEnabled = { playerEngine.setEqEnabled(it) },
                         onSetMode = { playerEngine.setEqMode(it) },
+                        onSetManualEqStyle = { playerEngine.setManualEqStyle(it) },
                         onUpdateManualBands = { playerEngine.updateManualEqBands(it) },
+                        onUpdateGraphicEqGains = { playerEngine.updateGraphicEqGains(it) },
+                        onConvertGraphicToParametric = { playerEngine.convertGraphicEqToParametric() },
                         onSetAutoPreamp = { playerEngine.setEqAutoPreamp(it) },
                         onSetPreampOffsetDb = { playerEngine.setEqPreampOffsetDb(it) },
                         onSetManualPreampDb = { playerEngine.setEqManualPreampDb(it) },

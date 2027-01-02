@@ -8,7 +8,11 @@ import Akari.NCM.player.core.eq.EqOutputRouteStatus
 import Akari.NCM.player.core.eq.EqResponseCalculator
 import Akari.NCM.player.core.eq.EqState
 import Akari.NCM.player.core.eq.FilterType
+import Akari.NCM.player.core.eq.GraphicEqDefaults
+import Akari.NCM.player.core.eq.GraphicEqPreset
+import Akari.NCM.player.core.eq.GraphicEqPresets
 import Akari.NCM.player.core.eq.HeadphoneFormFactor
+import Akari.NCM.player.core.eq.ManualEqStyle
 import Akari.NCM.player.core.eq.MatchCompatibility
 import Akari.NCM.player.core.eq.OpraHeadphonePreset
 import Akari.NCM.player.core.eq.SquigTargetCurve
@@ -19,6 +23,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,6 +61,7 @@ import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Speaker
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -81,13 +88,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -95,10 +106,19 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -122,7 +142,10 @@ private const val SEARCH_DEBOUNCE_MS = 100L
 data class ParametricEqCallbacks(
     val onSetEnabled: (Boolean) -> Unit = {},
     val onSetMode: (EqMode) -> Unit = {},
+    val onSetManualEqStyle: (ManualEqStyle) -> Unit = {},
     val onUpdateManualBands: (List<EqBand>) -> Unit = {},
+    val onUpdateGraphicEqGains: (List<Double>) -> Unit = {},
+    val onConvertGraphicToParametric: () -> Unit = {},
     val onSetAutoPreamp: (Boolean) -> Unit = {},
     val onSetPreampOffsetDb: (Double) -> Unit = {},
     val onSetManualPreampDb: (Double) -> Unit = {},
@@ -1017,7 +1040,21 @@ private fun LazyListScope.manualPeqItems(
     callbacks: ParametricEqCallbacks,
     onRequestSavePreset: () -> Unit
 ) {
-    // User presets row
+    val normalizedGains = GraphicEqDefaults.normalizeGains(eqState.graphicEqGainsDb)
+    val canSaveCurrentManual = when (eqState.manualEqStyle) {
+        ManualEqStyle.GRAPHIC -> GraphicEqDefaults.hasAnyBoostOrCut(normalizedGains)
+        ManualEqStyle.PARAMETRIC -> eqState.manualBands.isNotEmpty()
+    }
+
+    // Manual sub-mode switcher: 10-band Graphic EQ vs Parametric PEQ
+    item(key = "manual_style_switcher", contentType = "manual_style_switcher") {
+        ManualEqStyleSwitcher(
+            currentStyle = eqState.manualEqStyle,
+            onSelectStyle = callbacks.onSetManualEqStyle
+        )
+    }
+
+    // User presets row (shared for both 10-band GEQ and Parametric PEQ)
     item(key = "manual_user_presets", contentType = "manual_user_presets") {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
@@ -1032,7 +1069,7 @@ private fun LazyListScope.manualPeqItems(
                 )
                 TextButton(
                     onClick = onRequestSavePreset,
-                    enabled = eqState.manualBands.isNotEmpty(),
+                    enabled = canSaveCurrentManual,
                     modifier = Modifier.testTag("eq_save_preset_button")
                 ) {
                     Icon(
@@ -1047,7 +1084,7 @@ private fun LazyListScope.manualPeqItems(
 
             if (eqState.userPresets.isEmpty()) {
                 Text(
-                    text = "暂无保存的预设，可将当前手动频段保存复用",
+                    text = "暂无保存的预设，可将当前均衡方案保存复用",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1105,84 +1142,651 @@ private fun LazyListScope.manualPeqItems(
         }
     }
 
-    // Bands header + Add Band button
-    item(key = "manual_bands_header", contentType = "manual_bands_header") {
+    when (eqState.manualEqStyle) {
+        ManualEqStyle.GRAPHIC -> {
+            val matchedPreset = GraphicEqPresets.matchPreset(normalizedGains)
+
+            item(key = "graphic_builtin_presets", contentType = "graphic_builtin_presets") {
+                GraphicEqPresetsSection(
+                    matchedPreset = matchedPreset,
+                    onSelectPreset = { preset ->
+                        callbacks.onUpdateGraphicEqGains(preset.gainsDb)
+                    }
+                )
+            }
+
+            item(key = "graphic_eq_faders", contentType = "graphic_eq_faders") {
+                GraphicEqFaderDeckCard(
+                    gainsDb = normalizedGains,
+                    onUpdateBandGain = { bandIndex, newGainDb ->
+                        val next = normalizedGains.toMutableList()
+                        next[bandIndex] = GraphicEqDefaults.snapGainDb(newGainDb)
+                        callbacks.onUpdateGraphicEqGains(next)
+                    },
+                    onResetFlat = {
+                        callbacks.onUpdateGraphicEqGains(GraphicEqDefaults.FLAT_GAINS)
+                    },
+                    onConvertToParametric = callbacks.onConvertGraphicToParametric
+                )
+            }
+        }
+
+        ManualEqStyle.PARAMETRIC -> {
+            // Bands header + Add Band button
+            item(key = "manual_bands_header", contentType = "manual_bands_header") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "频段列表 (${eqState.manualBands.size}/$MAX_MANUAL_BANDS)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    FilledTonalButton(
+                        onClick = {
+                            if (eqState.manualBands.size < MAX_MANUAL_BANDS) {
+                                val defaultFreqs = listOf(60.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0)
+                                val nextFreq = defaultFreqs.getOrElse(eqState.manualBands.size) { 1000.0 }
+                                callbacks.onUpdateManualBands(
+                                    eqState.manualBands + EqBand(
+                                        type = FilterType.PEAK,
+                                        fc = nextFreq,
+                                        gainDb = 0.0,
+                                        q = 1.41,
+                                        enabled = true
+                                    )
+                                )
+                            }
+                        },
+                        enabled = eqState.manualBands.size < MAX_MANUAL_BANDS,
+                        modifier = Modifier.testTag("eq_add_band")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("添加频段")
+                    }
+                }
+            }
+
+            if (eqState.manualBands.isEmpty()) {
+                item(key = "manual_bands_empty", contentType = "manual_bands_empty") {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "当前没有手动频段，点击“添加频段”开始微调",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    }
+                }
+            } else {
+                itemsIndexed(
+                    items = eqState.manualBands,
+                    key = { index, _ -> "manual_band_$index" },
+                    contentType = { _, _ -> "manual_band_card" }
+                ) { index, band ->
+                    EqBandEditorCard(
+                        index = index,
+                        band = band,
+                        onUpdate = { updated ->
+                            val next = eqState.manualBands.toMutableList()
+                            next[index] = updated
+                            callbacks.onUpdateManualBands(next)
+                        },
+                        onDelete = {
+                            val next = eqState.manualBands.toMutableList()
+                            next.removeAt(index)
+                            callbacks.onUpdateManualBands(next)
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ManualEqStyleSwitcher(
+    currentStyle: ManualEqStyle,
+    onSelectStyle: (ManualEqStyle) -> Unit
+) {
+    val entries = remember {
+        listOf(
+            ManualEqStyle.GRAPHIC to "图示均衡 (10段)",
+            ManualEqStyle.PARAMETRIC to "参数均衡 (PEQ)"
+        )
+    }
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("eq_manual_style_switcher"),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            entries.forEach { (style, label) ->
+                val selected = currentStyle == style
+                val tag = when (style) {
+                    ManualEqStyle.GRAPHIC -> "eq_manual_style_graphic"
+                    ManualEqStyle.PARAMETRIC -> "eq_manual_style_parametric"
+                }
+                Surface(
+                    selected = selected,
+                    onClick = { onSelectStyle(style) },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    } else {
+                        Color.Transparent
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag(tag)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GraphicEqPresetsSection(
+    matchedPreset: GraphicEqPreset?,
+    onSelectPreset: (GraphicEqPreset) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "频段列表 (${eqState.manualBands.size}/$MAX_MANUAL_BANDS)",
+                text = "风格预设",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold
             )
-            FilledTonalButton(
-                onClick = {
-                    if (eqState.manualBands.size < MAX_MANUAL_BANDS) {
-                        val defaultFreqs = listOf(60.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0)
-                        val nextFreq = defaultFreqs.getOrElse(eqState.manualBands.size) { 1000.0 }
-                        callbacks.onUpdateManualBands(
-                            eqState.manualBands + EqBand(
-                                type = FilterType.PEAK,
-                                fc = nextFreq,
-                                gainDb = 0.0,
-                                q = 1.41,
-                                enabled = true
-                            )
-                        )
-                    }
-                },
-                enabled = eqState.manualBands.size < MAX_MANUAL_BANDS,
-                modifier = Modifier.testTag("eq_add_band")
+            Surface(
+                shape = RoundedCornerShape(100.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.testTag("eq_graphic_active_preset_badge")
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
+                Text(
+                    text = matchedPreset?.name ?: "自定义",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (matchedPreset != null) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
                 )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("添加频段")
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            GraphicEqPresets.BUILT_IN.forEach { preset ->
+                FilterChip(
+                    selected = matchedPreset?.id == preset.id,
+                    onClick = { onSelectPreset(preset) },
+                    label = { Text(preset.name, style = MaterialTheme.typography.labelMedium) },
+                    modifier = Modifier.testTag("eq_graphic_preset_${preset.id}")
+                )
             }
         }
     }
+}
 
-    if (eqState.manualBands.isEmpty()) {
-        item(key = "manual_bands_empty", contentType = "manual_bands_empty") {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                modifier = Modifier.fillMaxWidth()
+@Composable
+private fun GraphicEqFaderDeckCard(
+    gainsDb: List<Double>,
+    onUpdateBandGain: (Int, Double) -> Unit,
+    onResetFlat: () -> Unit,
+    onConvertToParametric: () -> Unit
+) {
+    val hasAdjustment = remember(gainsDb) { GraphicEqDefaults.hasAnyBoostOrCut(gainsDb) }
+    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("eq_graphic_faders_card"),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = "当前没有手动频段，点击“添加频段”开始微调",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(16.dp)
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "10 段均衡器",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "拖动推子实时微调，双击单段或点数值归零",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        onClick = onConvertToParametric,
+                        enabled = hasAdjustment,
+                        shape = RoundedCornerShape(100.dp),
+                        color = if (hasAdjustment) {
+                            MaterialTheme.colorScheme.surfaceContainerHighest
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f)
+                        },
+                        modifier = Modifier.testTag("eq_graphic_to_parametric")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = null,
+                                tint = if (hasAdjustment) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    onSurfaceVariant.copy(alpha = 0.45f)
+                                },
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "转参数",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (hasAdjustment) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    onSurfaceVariant.copy(alpha = 0.45f)
+                                },
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = onResetFlat,
+                        enabled = hasAdjustment,
+                        shape = RoundedCornerShape(100.dp),
+                        color = if (hasAdjustment) {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f)
+                        },
+                        modifier = Modifier.testTag("eq_graphic_reset")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                tint = if (hasAdjustment) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    onSurfaceVariant.copy(alpha = 0.45f)
+                                },
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "归零",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (hasAdjustment) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    onSurfaceVariant.copy(alpha = 0.45f)
+                                },
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 10 vertical faders + left dB scale
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier
+                        .width(24.dp)
+                        .padding(top = 24.dp, bottom = 22.dp)
+                        .height(168.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                    horizontalAlignment = Alignment.End
+                ) {
+                    Text(
+                        text = "+12",
+                        fontSize = 9.sp,
+                        color = onSurfaceVariant.copy(alpha = 0.7f),
+                        softWrap = false
+                    )
+                    Text(
+                        text = "0",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = onSurfaceVariant,
+                        softWrap = false
+                    )
+                    Text(
+                        text = "-12",
+                        fontSize = 9.sp,
+                        color = onSurfaceVariant.copy(alpha = 0.7f),
+                        softWrap = false
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(4.dp))
+
+                for (index in 0 until GraphicEqDefaults.BAND_COUNT) {
+                    val gainDb = gainsDb.getOrElse(index) { 0.0 }
+                    val freqLabel = GraphicEqDefaults.FREQUENCY_LABELS[index]
+                    VerticalEqBandFader(
+                        index = index,
+                        freqLabel = freqLabel,
+                        gainDb = gainDb,
+                        onGainChange = { updated -> onUpdateBandGain(index, updated) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
-    } else {
-        itemsIndexed(
-            items = eqState.manualBands,
-            key = { index, _ -> "manual_band_$index" },
-            contentType = { _, _ -> "manual_band_card" }
-        ) { index, band ->
-            EqBandEditorCard(
-                index = index,
-                band = band,
-                onUpdate = { updated ->
-                    val next = eqState.manualBands.toMutableList()
-                    next[index] = updated
-                    callbacks.onUpdateManualBands(next)
-                },
-                onDelete = {
-                    val next = eqState.manualBands.toMutableList()
-                    next.removeAt(index)
-                    callbacks.onUpdateManualBands(next)
-                }
+    }
+}
+
+@Composable
+private fun VerticalEqBandFader(
+    index: Int,
+    freqLabel: String,
+    gainDb: Double,
+    onGainChange: (Double) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val onPrimaryColor = MaterialTheme.colorScheme.onPrimary
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    val trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f)
+    val zeroLineColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
+
+    val latestOnGainChange by rememberUpdatedState(onGainChange)
+    val latestGainDb by rememberUpdatedState(gainDb)
+    var isDragging by remember { mutableStateOf(false) }
+    var lastTapTimeMs by remember { mutableLongStateOf(0L) }
+    val isNonZero = abs(gainDb) >= GraphicEqDefaults.ZERO_EPSILON_DB
+
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .height(20.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(6.dp))
+                .clickable(enabled = isNonZero) { onGainChange(0.0) }
+                .testTag("eq_graphic_band_value_$index"),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = formatCompactDb(gainDb),
+                fontSize = 9.sp,
+                lineHeight = 11.sp,
+                maxLines = 1,
+                softWrap = false,
+                textAlign = TextAlign.Center,
+                fontWeight = if (isNonZero || isDragging) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (isNonZero || isDragging) primaryColor else onSurfaceVariant.copy(alpha = 0.72f)
             )
         }
+
+        Spacer(modifier = Modifier.height(4.dp))
+
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(168.dp)
+                .testTag("eq_graphic_band_$index")
+                .semantics(mergeDescendants = true) {
+                    contentDescription = "${freqLabel}Hz 均衡频段"
+                    stateDescription = formatDb(gainDb)
+                    progressBarRangeInfo = ProgressBarRangeInfo(
+                        current = gainDb.toFloat(),
+                        range = GraphicEqDefaults.MIN_GAIN_DB.toFloat()..GraphicEqDefaults.MAX_GAIN_DB.toFloat()
+                    )
+                    setProgress { targetValue ->
+                        val snapped = GraphicEqDefaults.snapGainDb(targetValue.toDouble())
+                        latestOnGainChange(snapped)
+                        true
+                    }
+                }
+                .pointerInput(index) {
+                    val trackPadPx = 10.dp.toPx()
+                    fun yToSnappedGain(y: Float): Double {
+                        val usableHeight = (size.height - 2f * trackPadPx).coerceAtLeast(1f)
+                        val norm = ((y - trackPadPx) / usableHeight).coerceIn(0f, 1f)
+                        val raw = GraphicEqDefaults.MAX_GAIN_DB -
+                            norm * (GraphicEqDefaults.MAX_GAIN_DB - GraphicEqDefaults.MIN_GAIN_DB)
+                        return GraphicEqDefaults.snapGainDb(raw)
+                    }
+
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        val downTime = System.currentTimeMillis()
+                        val downY = down.position.y
+                        val isDoubleTapCandidate = (downTime - lastTapTimeMs) in 1L..320L
+                        var hasMoved = false
+                        var lastEmitted = latestGainDb
+                        isDragging = true
+
+                        if (!isDoubleTapCandidate) {
+                            val snapped = yToSnappedGain(downY)
+                            if (abs(snapped - lastEmitted) >= 1e-4) {
+                                lastEmitted = snapped
+                                latestOnGainChange(snapped)
+                            }
+                        }
+
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                                ?: event.changes.firstOrNull()
+                                ?: break
+                            if (!change.pressed) {
+                                change.consume()
+                                break
+                            }
+                            change.consume()
+                            if (abs(change.position.y - downY) > 10f) {
+                                hasMoved = true
+                            }
+                            if (hasMoved || !isDoubleTapCandidate) {
+                                val snapped = yToSnappedGain(change.position.y)
+                                if (abs(snapped - lastEmitted) >= 1e-4) {
+                                    lastEmitted = snapped
+                                    latestOnGainChange(snapped)
+                                }
+                            }
+                        }
+
+                        isDragging = false
+                        if (isDoubleTapCandidate && !hasMoved) {
+                            latestOnGainChange(0.0)
+                            lastTapTimeMs = 0L
+                        } else if (!hasMoved) {
+                            lastTapTimeMs = downTime
+                        } else {
+                            lastTapTimeMs = 0L
+                        }
+                    }
+                }
+        ) {
+            val width = size.width
+            val height = size.height
+            if (width <= 0f || height <= 0f) return@Canvas
+
+            val centerX = width / 2f
+            val trackPad = 10.dp.toPx()
+            val usableHeight = (height - 2f * trackPad).coerceAtLeast(1f)
+            val centerY = trackPad + usableHeight / 2f
+
+            fun gainToY(db: Double): Float {
+                val clamped = db.coerceIn(GraphicEqDefaults.MIN_GAIN_DB, GraphicEqDefaults.MAX_GAIN_DB)
+                val norm = ((GraphicEqDefaults.MAX_GAIN_DB - clamped) /
+                    (GraphicEqDefaults.MAX_GAIN_DB - GraphicEqDefaults.MIN_GAIN_DB)).toFloat()
+                return trackPad + norm * usableHeight
+            }
+
+            // Continuous horizontal 0 dB guide line across adjacent faders
+            drawLine(
+                color = zeroLineColor,
+                start = Offset(0f, centerY),
+                end = Offset(width, centerY),
+                strokeWidth = 1.dp.toPx()
+            )
+
+            // Subtle +6 / -6 dB guide ticks
+            val tickHalfWidth = 4.dp.toPx()
+            listOf(6.0, -6.0).forEach { tickDb ->
+                val ty = gainToY(tickDb)
+                drawLine(
+                    color = trackColor.copy(alpha = 0.7f),
+                    start = Offset(centerX - tickHalfWidth, ty),
+                    end = Offset(centerX + tickHalfWidth, ty),
+                    strokeWidth = 1.dp.toPx()
+                )
+            }
+
+            // Background vertical track
+            val trackWidth = 4.dp.toPx()
+            val trackCorner = CornerRadius(trackWidth / 2f, trackWidth / 2f)
+            drawRoundRect(
+                color = trackColor,
+                topLeft = Offset(centerX - trackWidth / 2f, trackPad),
+                size = Size(trackWidth, usableHeight),
+                cornerRadius = trackCorner
+            )
+
+            // Active fill bar from 0 dB center to current thumb position
+            val thumbY = gainToY(gainDb)
+            if (abs(thumbY - centerY) > 0.5f) {
+                val fillTop = minOf(centerY, thumbY)
+                val fillHeight = abs(thumbY - centerY)
+                drawRoundRect(
+                    color = primaryColor,
+                    topLeft = Offset(centerX - trackWidth / 2f, fillTop),
+                    size = Size(trackWidth, fillHeight),
+                    cornerRadius = trackCorner
+                )
+            }
+
+            // Thumb halo when dragging
+            val thumbRadius = if (isDragging) 8.5.dp.toPx() else 7.dp.toPx()
+            if (isDragging) {
+                drawCircle(
+                    color = primaryColor.copy(alpha = 0.22f),
+                    radius = 13.dp.toPx(),
+                    center = Offset(centerX, thumbY)
+                )
+            }
+
+            // Tactile thumb
+            drawCircle(
+                color = if (isNonZero || isDragging) primaryColor else onSurfaceVariant.copy(alpha = 0.8f),
+                radius = thumbRadius,
+                center = Offset(centerX, thumbY)
+            )
+            drawCircle(
+                color = if (isNonZero || isDragging) onPrimaryColor else surfaceColor,
+                radius = 2.5.dp.toPx(),
+                center = Offset(centerX, thumbY)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
+
+        Text(
+            text = freqLabel,
+            fontSize = 10.sp,
+            lineHeight = 14.sp,
+            maxLines = 1,
+            softWrap = false,
+            textAlign = TextAlign.Center,
+            color = if (isDragging) primaryColor else onSurfaceVariant,
+            fontWeight = if (isDragging) FontWeight.SemiBold else FontWeight.Medium,
+            modifier = Modifier.height(18.dp)
+        )
+    }
+}
+
+private fun formatCompactDb(db: Double): String {
+    if (abs(db) < GraphicEqDefaults.ZERO_EPSILON_DB) return "0"
+    val roundedHalf = (db * 2.0).roundToInt() / 2.0
+    return if (abs(roundedHalf - roundedHalf.roundToInt()) < 1e-3) {
+        String.format(Locale.US, "%+d", roundedHalf.roundToInt())
+    } else {
+        String.format(Locale.US, "%+.1f", roundedHalf)
     }
 }
 

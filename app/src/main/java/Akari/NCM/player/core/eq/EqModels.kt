@@ -34,6 +34,12 @@ enum class EqMode {
 }
 
 @Serializable
+enum class ManualEqStyle {
+    GRAPHIC,
+    PARAMETRIC
+}
+
+@Serializable
 enum class HeadphoneFormFactor {
     OVER_EAR,
     ON_EAR,
@@ -138,7 +144,9 @@ data class UserEqPreset(
     val bands: List<EqBand>,
     val autoPreamp: Boolean = true,
     val manualPreampDb: Double = 0.0,
-    val preampOffsetDb: Double = 0.0
+    val preampOffsetDb: Double = 0.0,
+    val manualEqStyle: ManualEqStyle = ManualEqStyle.PARAMETRIC,
+    val graphicEqGainsDb: List<Double> = emptyList()
 )
 
 @Immutable
@@ -156,7 +164,9 @@ data class HeadphoneMatchResult(
 data class EqState(
     val isEnabled: Boolean = false,
     val mode: EqMode = EqMode.MANUAL,
+    val manualEqStyle: ManualEqStyle = ManualEqStyle.PARAMETRIC,
     val manualBands: List<EqBand> = emptyList(),
+    val graphicEqGainsDb: List<Double> = GraphicEqDefaults.FLAT_GAINS,
     val activeBands: List<EqBand> = emptyList(),
     val autoPreampEnabled: Boolean = true,
     val autoPreampDb: Double = 0.0,

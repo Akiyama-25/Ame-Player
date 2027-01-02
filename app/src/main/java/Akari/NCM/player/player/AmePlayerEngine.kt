@@ -96,7 +96,9 @@ import Akari.NCM.player.core.eq.EqOutputRouteStatus
 import Akari.NCM.player.core.eq.EqPrefs
 import Akari.NCM.player.core.eq.EqResponseCalculator
 import Akari.NCM.player.core.eq.EqState
+import Akari.NCM.player.core.eq.GraphicEqDefaults
 import Akari.NCM.player.core.eq.HeadphoneMatchEngine
+import Akari.NCM.player.core.eq.ManualEqStyle
 import Akari.NCM.player.core.eq.NativeEqBridge
 import Akari.NCM.player.core.eq.OpraHeadphonePreset
 import Akari.NCM.player.core.eq.OpraRepository
@@ -3970,7 +3972,9 @@ class AmePlayerEngine @Inject constructor(
         _eqState.value = EqState(
             isEnabled = EqPrefs.getEqEnabled(),
             mode = mode,
+            manualEqStyle = EqPrefs.getManualEqStyle(),
             manualBands = EqPrefs.getManualBands(),
+            graphicEqGainsDb = EqPrefs.getGraphicEqGainsDb(),
             autoPreampEnabled = EqPrefs.getAutoPreampEnabled(),
             preampOffsetDb = EqPrefs.getPreampOffsetDb(),
             manualPreampDb = EqPrefs.getManualPreampDb(),
@@ -4022,7 +4026,9 @@ class AmePlayerEngine @Inject constructor(
     private fun persistGlobalEqPrefs(state: EqState) {
         EqPrefs.setEqEnabled(state.isEnabled)
         EqPrefs.setEqMode(state.mode)
+        EqPrefs.setManualEqStyle(state.manualEqStyle)
         EqPrefs.setManualBands(state.manualBands)
+        EqPrefs.setGraphicEqGainsDb(state.graphicEqGainsDb)
         EqPrefs.setAutoPreampEnabled(state.autoPreampEnabled)
         EqPrefs.setPreampOffsetDb(state.preampOffsetDb)
         EqPrefs.setManualPreampDb(state.manualPreampDb)
@@ -4052,7 +4058,10 @@ class AmePlayerEngine @Inject constructor(
 
         when (current.mode) {
             EqMode.MANUAL -> {
-                effectiveBands = current.manualBands
+                effectiveBands = when (current.manualEqStyle) {
+                    ManualEqStyle.GRAPHIC -> GraphicEqDefaults.toEqBands(current.graphicEqGainsDb)
+                    ManualEqStyle.PARAMETRIC -> current.manualBands
+                }
                 matchCompatibility = null
                 matchWarnings = emptyList()
             }
@@ -4232,8 +4241,38 @@ class AmePlayerEngine @Inject constructor(
         }
     }
 
+    override fun setManualEqStyle(style: ManualEqStyle) {
+        if (_eqState.value.manualEqStyle == style) return
+        _eqState.value = _eqState.value.copy(manualEqStyle = style)
+        recomputeAndApplyEq()
+    }
+
     override fun updateManualEqBands(bands: List<EqBand>) {
         _eqState.value = _eqState.value.copy(manualBands = bands)
+        recomputeAndApplyEq()
+    }
+
+    override fun updateGraphicEqGains(gainsDb: List<Double>) {
+        val normalized = GraphicEqDefaults.normalizeGains(gainsDb)
+        _eqState.value = _eqState.value.copy(graphicEqGainsDb = normalized)
+        recomputeAndApplyEq()
+    }
+
+    override fun convertGraphicEqToParametric() {
+        val current = _eqState.value
+        val converted = GraphicEqDefaults.toEqBands(
+            gains = current.graphicEqGainsDb,
+            includeZeroBands = false
+        )
+        if (converted.isEmpty()) return
+        EqPrefs.clearActiveOpraCache()
+        _eqState.value = current.copy(
+            mode = EqMode.MANUAL,
+            manualEqStyle = ManualEqStyle.PARAMETRIC,
+            manualBands = converted,
+            selectedHeadphoneA = null,
+            selectedHeadphoneB = null
+        )
         recomputeAndApplyEq()
     }
 
@@ -4361,13 +4400,17 @@ class AmePlayerEngine @Inject constructor(
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return
         val current = _eqState.value
+        val normalizedGains = GraphicEqDefaults.normalizeGains(current.graphicEqGainsDb)
+        val isGraphic = current.mode == EqMode.MANUAL && current.manualEqStyle == ManualEqStyle.GRAPHIC
         val preset = UserEqPreset(
             id = "preset_${System.currentTimeMillis()}",
             name = trimmed,
-            bands = current.manualBands,
+            bands = if (isGraphic) GraphicEqDefaults.toEqBands(normalizedGains) else current.manualBands,
             autoPreamp = current.autoPreampEnabled,
             manualPreampDb = current.manualPreampDb,
-            preampOffsetDb = current.preampOffsetDb
+            preampOffsetDb = current.preampOffsetDb,
+            manualEqStyle = if (isGraphic) ManualEqStyle.GRAPHIC else ManualEqStyle.PARAMETRIC,
+            graphicEqGainsDb = if (isGraphic) normalizedGains else emptyList()
         )
         val updated = current.userPresets + preset
         _eqState.value = current.copy(userPresets = updated)
@@ -4376,9 +4419,18 @@ class AmePlayerEngine @Inject constructor(
 
     override fun applyUserEqPreset(preset: UserEqPreset) {
         EqPrefs.clearActiveOpraCache()
-        _eqState.value = _eqState.value.copy(
+        val current = _eqState.value
+        val isGraphic = preset.manualEqStyle == ManualEqStyle.GRAPHIC &&
+            preset.graphicEqGainsDb.size == GraphicEqDefaults.BAND_COUNT
+        _eqState.value = current.copy(
             mode = EqMode.MANUAL,
-            manualBands = preset.bands,
+            manualEqStyle = if (isGraphic) ManualEqStyle.GRAPHIC else ManualEqStyle.PARAMETRIC,
+            manualBands = if (isGraphic) current.manualBands else preset.bands,
+            graphicEqGainsDb = if (isGraphic) {
+                GraphicEqDefaults.normalizeGains(preset.graphicEqGainsDb)
+            } else {
+                current.graphicEqGainsDb
+            },
             autoPreampEnabled = preset.autoPreamp,
             manualPreampDb = preset.manualPreampDb,
             preampOffsetDb = preset.preampOffsetDb,
