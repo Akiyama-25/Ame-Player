@@ -285,6 +285,7 @@ object AutoEqDeviceSwitchPlanner {
         eqEnabled = state.isEnabled,
         autoPreampEnabled = state.autoPreampEnabled,
         manualPreampDb = state.manualPreampDb,
+        preampOffsetDb = state.preampOffsetDb,
         manualBands = state.manualBands,
         activeOpraHeadphoneA = if (state.mode != EqMode.MANUAL) state.selectedHeadphoneA else null,
         activeOpraHeadphoneB = if (state.mode == EqMode.HEADPHONE_MATCH) state.selectedHeadphoneB else null
@@ -323,6 +324,7 @@ object AutoEqDeviceSwitchPlanner {
                         mode = restoredMode,
                         autoPreampEnabled = savedProfileForNewDevice.autoPreampEnabled,
                         manualPreampDb = savedProfileForNewDevice.manualPreampDb,
+                        preampOffsetDb = savedProfileForNewDevice.preampOffsetDb,
                         manualBands = savedProfileForNewDevice.manualBands,
                         selectedHeadphoneA = if (restoredMode != EqMode.MANUAL) savedProfileForNewDevice.activeOpraHeadphoneA else null,
                         selectedHeadphoneB = if (restoredMode == EqMode.HEADPHONE_MATCH) savedProfileForNewDevice.activeOpraHeadphoneB else null
@@ -355,6 +357,7 @@ object AutoEqDeviceSwitchPlanner {
                     mode = restoredMode,
                     autoPreampEnabled = savedProfileForNewDevice.autoPreampEnabled,
                     manualPreampDb = savedProfileForNewDevice.manualPreampDb,
+                    preampOffsetDb = savedProfileForNewDevice.preampOffsetDb,
                     manualBands = savedProfileForNewDevice.manualBands,
                     selectedHeadphoneA = if (restoredMode != EqMode.MANUAL) savedProfileForNewDevice.activeOpraHeadphoneA else null,
                     selectedHeadphoneB = if (restoredMode == EqMode.HEADPHONE_MATCH) savedProfileForNewDevice.activeOpraHeadphoneB else null
@@ -373,6 +376,7 @@ object AutoEqDeviceSwitchPlanner {
                 mode = EqMode.MANUAL,
                 autoPreampEnabled = true,
                 manualPreampDb = 0.0,
+                preampOffsetDb = 0.0,
                 manualBands = emptyList(),
                 selectedHeadphoneA = null,
                 selectedHeadphoneB = null

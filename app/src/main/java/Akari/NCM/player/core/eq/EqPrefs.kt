@@ -15,6 +15,7 @@ data class AudioDeviceEqProfile(
     val eqEnabled: Boolean = false,
     val autoPreampEnabled: Boolean = true,
     val manualPreampDb: Double = 0.0,
+    val preampOffsetDb: Double = 0.0,
     val manualBands: List<EqBand> = emptyList(),
     val activeOpraHeadphoneA: OpraHeadphonePreset? = null,
     val activeOpraHeadphoneB: OpraHeadphonePreset? = null
@@ -40,6 +41,7 @@ object EqPrefs {
     private const val KEY_MANUAL_BANDS = "manual_bands"
     private const val KEY_AUTO_PREAMP_ENABLED = "auto_preamp_enabled"
     private const val KEY_MANUAL_PREAMP_DB = "manual_preamp_db"
+    private const val KEY_PREAMP_OFFSET_DB = "preamp_offset_db"
     private const val KEY_USER_PRESETS = "user_presets"
     // Keep existing storage key name so existing user preferences migrate seamlessly.
     private const val KEY_REMEMBER_PER_OUTPUT_DEVICE = "remember_per_usb_device"
@@ -104,6 +106,9 @@ object EqPrefs {
 
     fun getManualPreampDb(): Double = getString(KEY_MANUAL_PREAMP_DB)?.toDoubleOrNull() ?: 0.0
     fun setManualPreampDb(preampDb: Double) = putString(KEY_MANUAL_PREAMP_DB, preampDb.toString())
+
+    fun getPreampOffsetDb(): Double = getString(KEY_PREAMP_OFFSET_DB)?.toDoubleOrNull() ?: 0.0
+    fun setPreampOffsetDb(offsetDb: Double) = putString(KEY_PREAMP_OFFSET_DB, offsetDb.toString())
 
     fun getUserPresets(): List<UserEqPreset> {
         val raw = getString(KEY_USER_PRESETS) ?: return emptyList()

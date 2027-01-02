@@ -240,4 +240,42 @@ class AutoEqDeviceSwitchingTest {
         assertFalse(disabled.isActive)
         assertTrue(enabled.isActive)
     }
+
+    @Test
+    fun planner_snapshotsRestoresAndResetsPreampOffsetAcrossDeviceSwitches() {
+        val btDevice = AudioOutputDevice("bt:vivo_tws_4", "vivo TWS 4", AudioOutputDeviceType.BLUETOOTH)
+        val speakerDevice = AudioOutputDevice.BUILTIN_SPEAKER
+
+        val btState = EqState(
+            isEnabled = true,
+            mode = EqMode.HEADPHONE_MATCH,
+            autoPreampEnabled = true,
+            preampOffsetDb = 4.5,
+            selectedHeadphoneA = presetXm5,
+            selectedHeadphoneB = presetAria,
+            rememberPerOutputDevice = true,
+            activeOutputDeviceKey = btDevice.key,
+            activeOutputDeviceName = btDevice.displayName,
+            activeOutputDeviceType = btDevice.type
+        )
+
+        val toSpeaker = AutoEqDeviceSwitchPlanner.planDeviceSwitch(
+            currentState = btState,
+            previousDeviceKey = btDevice.key,
+            newDevice = speakerDevice,
+            previousDeviceHasSavedProfile = false,
+            savedProfileForNewDevice = null
+        )
+        assertEquals(4.5, toSpeaker.snapshotPreviousProfile!!.second.preampOffsetDb, 1e-6)
+        assertEquals(0.0, toSpeaker.nextState.preampOffsetDb, 1e-6)
+
+        val backToBt = AutoEqDeviceSwitchPlanner.planDeviceSwitch(
+            currentState = toSpeaker.nextState,
+            previousDeviceKey = speakerDevice.key,
+            newDevice = btDevice,
+            previousDeviceHasSavedProfile = false,
+            savedProfileForNewDevice = toSpeaker.snapshotPreviousProfile!!.second
+        )
+        assertEquals(4.5, backToBt.nextState.preampOffsetDb, 1e-6)
+    }
 }

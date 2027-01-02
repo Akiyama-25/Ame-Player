@@ -214,6 +214,24 @@ object EqResponseCalculator {
     }
 
     /**
+     * Resolves the effective preamp gain (in dB) applied before the biquad chain.
+     * When [autoPreampEnabled] is true, adds the user's [preampOffsetDb] on top of [autoPreampDb].
+     * When false, uses [manualPreampDb] directly.
+     */
+    fun resolveEffectivePreampDb(
+        autoPreampEnabled: Boolean,
+        autoPreampDb: Double,
+        preampOffsetDb: Double,
+        manualPreampDb: Double
+    ): Double {
+        val safeAuto = if (autoPreampDb.isFinite()) autoPreampDb else 0.0
+        val safeOffset = if (preampOffsetDb.isFinite()) preampOffsetDb.coerceIn(-12.0, 12.0) else 0.0
+        val safeManual = if (manualPreampDb.isFinite()) manualPreampDb.coerceIn(-24.0, 12.0) else 0.0
+        val raw = if (autoPreampEnabled) safeAuto + safeOffset else safeManual
+        return raw.coerceIn(-24.0, 12.0)
+    }
+
+    /**
      * Samples the effective frequency response curve (including [preampDb]) for UI chart rendering.
      */
     fun sampleCurveForChart(

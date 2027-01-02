@@ -137,7 +137,8 @@ data class UserEqPreset(
     val name: String,
     val bands: List<EqBand>,
     val autoPreamp: Boolean = true,
-    val manualPreampDb: Double = 0.0
+    val manualPreampDb: Double = 0.0,
+    val preampOffsetDb: Double = 0.0
 )
 
 @Immutable
@@ -158,6 +159,8 @@ data class EqState(
     val manualBands: List<EqBand> = emptyList(),
     val activeBands: List<EqBand> = emptyList(),
     val autoPreampEnabled: Boolean = true,
+    val autoPreampDb: Double = 0.0,
+    val preampOffsetDb: Double = 0.0,
     val manualPreampDb: Double = 0.0,
     val effectivePreampDb: Double = 0.0,
     val peakGainDb: Double = 0.0,

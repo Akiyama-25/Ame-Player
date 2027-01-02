@@ -3924,6 +3924,7 @@ class AmePlayerEngine @Inject constructor(
             mode = mode,
             manualBands = EqPrefs.getManualBands(),
             autoPreampEnabled = EqPrefs.getAutoPreampEnabled(),
+            preampOffsetDb = EqPrefs.getPreampOffsetDb(),
             manualPreampDb = EqPrefs.getManualPreampDb(),
             selectedHeadphoneA = storedA,
             selectedHeadphoneB = storedB,
@@ -3975,6 +3976,7 @@ class AmePlayerEngine @Inject constructor(
         EqPrefs.setEqMode(state.mode)
         EqPrefs.setManualBands(state.manualBands)
         EqPrefs.setAutoPreampEnabled(state.autoPreampEnabled)
+        EqPrefs.setPreampOffsetDb(state.preampOffsetDb)
         EqPrefs.setManualPreampDb(state.manualPreampDb)
         EqPrefs.setUserPresets(state.userPresets)
         EqPrefs.setRememberPerOutputDevice(state.rememberPerOutputDevice)
@@ -4036,14 +4038,16 @@ class AmePlayerEngine @Inject constructor(
         }
 
         val analysis = EqResponseCalculator.analyzePreamp(effectiveBands, sampleRate)
-        val effectivePreampDb = if (current.autoPreampEnabled) {
-            analysis.autoPreampDb
-        } else {
-            current.manualPreampDb
-        }
+        val effectivePreampDb = EqResponseCalculator.resolveEffectivePreampDb(
+            autoPreampEnabled = current.autoPreampEnabled,
+            autoPreampDb = analysis.autoPreampDb,
+            preampOffsetDb = current.preampOffsetDb,
+            manualPreampDb = current.manualPreampDb
+        )
 
         val updatedPre = current.copy(
             activeBands = effectiveBands,
+            autoPreampDb = analysis.autoPreampDb,
             effectivePreampDb = effectivePreampDb,
             peakGainDb = analysis.peakGainDb,
             hasHighBoostWarning = analysis.hasHighBoostWarning,
@@ -4191,8 +4195,14 @@ class AmePlayerEngine @Inject constructor(
         recomputeAndApplyEq()
     }
 
+    override fun setEqPreampOffsetDb(offsetDb: Double) {
+        val clamped = if (offsetDb.isFinite()) offsetDb.coerceIn(-12.0, 12.0) else 0.0
+        _eqState.value = _eqState.value.copy(preampOffsetDb = clamped)
+        recomputeAndApplyEq()
+    }
+
     override fun setEqManualPreampDb(preampDb: Double) {
-        val clamped = preampDb.coerceIn(-24.0, 12.0)
+        val clamped = if (preampDb.isFinite()) preampDb.coerceIn(-24.0, 12.0) else 0.0
         _eqState.value = _eqState.value.copy(manualPreampDb = clamped)
         recomputeAndApplyEq()
     }
@@ -4308,7 +4318,8 @@ class AmePlayerEngine @Inject constructor(
             name = trimmed,
             bands = current.manualBands,
             autoPreamp = current.autoPreampEnabled,
-            manualPreampDb = current.manualPreampDb
+            manualPreampDb = current.manualPreampDb,
+            preampOffsetDb = current.preampOffsetDb
         )
         val updated = current.userPresets + preset
         _eqState.value = current.copy(userPresets = updated)
@@ -4322,6 +4333,7 @@ class AmePlayerEngine @Inject constructor(
             manualBands = preset.bands,
             autoPreampEnabled = preset.autoPreamp,
             manualPreampDb = preset.manualPreampDb,
+            preampOffsetDb = preset.preampOffsetDb,
             selectedHeadphoneA = null,
             selectedHeadphoneB = null
         )

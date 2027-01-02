@@ -92,4 +92,48 @@ class EqResponseCalculatorTest {
         val nearCenter = points.minByOrNull { abs(it.freqHz - 1000.0) }!!
         assertEquals(-0.5, nearCenter.gainDb, 0.05)
     }
+
+    @Test
+    fun resolveEffectivePreampDbCombinesAutoAndManualOffset() {
+        assertEquals(
+            -3.5,
+            EqResponseCalculator.resolveEffectivePreampDb(
+                autoPreampEnabled = true,
+                autoPreampDb = -7.0,
+                preampOffsetDb = 3.5,
+                manualPreampDb = -10.0
+            ),
+            1e-6
+        )
+        assertEquals(
+            -9.0,
+            EqResponseCalculator.resolveEffectivePreampDb(
+                autoPreampEnabled = true,
+                autoPreampDb = -7.0,
+                preampOffsetDb = -2.0,
+                manualPreampDb = 0.0
+            ),
+            1e-6
+        )
+        assertEquals(
+            -10.0,
+            EqResponseCalculator.resolveEffectivePreampDb(
+                autoPreampEnabled = false,
+                autoPreampDb = -7.0,
+                preampOffsetDb = 3.5,
+                manualPreampDb = -10.0
+            ),
+            1e-6
+        )
+        assertEquals(
+            12.0,
+            EqResponseCalculator.resolveEffectivePreampDb(
+                autoPreampEnabled = true,
+                autoPreampDb = 4.0,
+                preampOffsetDb = 20.0,
+                manualPreampDb = 0.0
+            ),
+            1e-6
+        )
+    }
 }

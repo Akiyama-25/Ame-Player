@@ -140,6 +140,7 @@ interface PlayerController {
     fun setEqMode(mode: Akari.NCM.player.core.eq.EqMode) {}
     fun updateManualEqBands(bands: List<Akari.NCM.player.core.eq.EqBand>) {}
     fun setEqAutoPreamp(enabled: Boolean) {}
+    fun setEqPreampOffsetDb(offsetDb: Double) {}
     fun setEqManualPreampDb(preampDb: Double) {}
     fun selectOpraHeadphoneA(preset: Akari.NCM.player.core.eq.OpraHeadphonePreset?) {}
     fun selectOpraHeadphoneB(preset: Akari.NCM.player.core.eq.OpraHeadphonePreset?) {}

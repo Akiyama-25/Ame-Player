@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
@@ -102,9 +103,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.log10
 import kotlin.math.pow
+import kotlin.math.roundToInt
 
 private const val MAX_MANUAL_BANDS = 16
 private const val MIN_FREQ_HZ = 20.0
@@ -121,6 +124,7 @@ data class ParametricEqCallbacks(
     val onSetMode: (EqMode) -> Unit = {},
     val onUpdateManualBands: (List<EqBand>) -> Unit = {},
     val onSetAutoPreamp: (Boolean) -> Unit = {},
+    val onSetPreampOffsetDb: (Double) -> Unit = {},
     val onSetManualPreampDb: (Double) -> Unit = {},
     val onSelectHeadphoneA: (OpraHeadphonePreset?) -> Unit = {},
     val onSelectHeadphoneB: (OpraHeadphonePreset?) -> Unit = {},
@@ -243,6 +247,16 @@ fun ParametricEqContent(
         // 2. Real-time Frequency Response Curve
         item(key = "eq_curve", contentType = "curve") {
             FrequencyResponseSection(eqState = eqState)
+        }
+
+        // 2.5 Global Preamp & Manual Offset Control (shared across all 3 modes)
+        item(key = "eq_preamp_control", contentType = "preamp_control") {
+            PreampControlCard(
+                eqState = eqState,
+                onSetAutoPreamp = callbacks.onSetAutoPreamp,
+                onSetPreampOffsetDb = callbacks.onSetPreampOffsetDb,
+                onSetManualPreampDb = callbacks.onSetManualPreampDb
+            )
         }
 
         // 3. 3 Mode Tabs
@@ -504,8 +518,9 @@ private fun HeaderSection(
             }
         }
 
+        val preampLabel = if (eqState.effectivePreampDb > 0.05) "前级增益" else "前级衰减"
         Text(
-            text = "前级衰减: ${formatDb(eqState.effectivePreampDb)}",
+            text = "$preampLabel: ${formatDb(eqState.effectivePreampDb)}",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontWeight = FontWeight.Medium
@@ -616,12 +631,24 @@ private fun FrequencyResponseSection(eqState: EqState) {
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
     val zeroLineColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
     val curveColor = if (eqState.isActive) primaryColor else onSurfaceVariant.copy(alpha = 0.55f)
+    val rawRefColor = onSurfaceVariant.copy(alpha = 0.35f)
 
     val curvePoints = remember(eqState.activeBands, eqState.effectivePreampDb) {
         EqResponseCalculator.sampleCurveForChart(
             bands = eqState.activeBands,
             preampDb = eqState.effectivePreampDb
         )
+    }
+    val showRawReference = eqState.activeBands.isNotEmpty() && abs(eqState.effectivePreampDb) >= 0.1
+    val rawCurvePoints = remember(eqState.activeBands, showRawReference) {
+        if (showRawReference) {
+            EqResponseCalculator.sampleCurveForChart(
+                bands = eqState.activeBands,
+                preampDb = 0.0
+            )
+        } else {
+            emptyList()
+        }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -654,99 +681,153 @@ private fun FrequencyResponseSection(eqState: EqState) {
                     )
                 }
                 Spacer(modifier = Modifier.height(6.dp))
-                Canvas(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(148.dp)
-                        .testTag("eq_response_chart")
+                        .height(148.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val width = size.width
-                    val height = size.height
-                    if (width <= 0f || height <= 0f) return@Canvas
-
-                    val minDb = -12.0
-                    val maxDb = 12.0
-                    fun dbToY(db: Double): Float {
-                        val clamped = db.coerceIn(minDb, maxDb)
-                        return (((maxDb - clamped) / (maxDb - minDb)) * height).toFloat()
+                    Column(
+                        modifier = Modifier
+                            .width(26.dp)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.SpaceBetween,
+                        horizontalAlignment = Alignment.End
+                    ) {
+                        listOf("+12", "+6", "0", "-6", "-12").forEach { label ->
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (label == "0") {
+                                    onSurfaceVariant
+                                } else {
+                                    onSurfaceVariant.copy(alpha = 0.65f)
+                                },
+                                fontWeight = if (label == "0") FontWeight.SemiBold else FontWeight.Normal
+                            )
+                        }
                     }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Canvas(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .testTag("eq_response_chart")
+                    ) {
+                        val width = size.width
+                        val height = size.height
+                        if (width <= 0f || height <= 0f) return@Canvas
 
-                    fun freqToX(freqHz: Double): Float {
-                        val clamped = freqHz.coerceIn(MIN_FREQ_HZ, MAX_FREQ_HZ)
-                        val norm = (log10(clamped) - log10(MIN_FREQ_HZ)) / (log10(MAX_FREQ_HZ) - log10(MIN_FREQ_HZ))
-                        return (norm * width).toFloat()
-                    }
-
-                    // dB grid (-12, -6, 0, +6, +12)
-                    val dashEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
-                    listOf(-12.0, -6.0, 0.0, 6.0, 12.0).forEach { db ->
-                        val y = dbToY(db)
-                        drawLine(
-                            color = if (db == 0.0) zeroLineColor else gridColor,
-                            start = Offset(0f, y),
-                            end = Offset(width, y),
-                            strokeWidth = if (db == 0.0) 2f else 1f,
-                            pathEffect = if (db == 0.0) null else dashEffect
-                        )
-                    }
-
-                    // Log frequency grid (20Hz, 100Hz, 1kHz, 10kHz, 20kHz)
-                    listOf(20.0, 100.0, 1000.0, 10000.0, 20000.0).forEach { freq ->
-                        val x = freqToX(freq)
-                        drawLine(
-                            color = gridColor,
-                            start = Offset(x, 0f),
-                            end = Offset(x, height),
-                            strokeWidth = 1f
-                        )
-                    }
-
-                    // Frequency response curve
-                    if (curvePoints.isNotEmpty()) {
-                        val linePath = Path()
-                        val fillPath = Path()
-                        val zeroY = dbToY(0.0)
-
-                        curvePoints.forEachIndexed { idx, pt ->
-                            val x = freqToX(pt.freqHz)
-                            val y = dbToY(pt.gainDb)
-                            if (idx == 0) {
-                                linePath.moveTo(x, y)
-                                fillPath.moveTo(x, zeroY)
-                                fillPath.lineTo(x, y)
-                            } else {
-                                linePath.lineTo(x, y)
-                                fillPath.lineTo(x, y)
-                            }
+                        val minDb = -12.0
+                        val maxDb = 12.0
+                        fun dbToY(db: Double): Float {
+                            val clamped = db.coerceIn(minDb, maxDb)
+                            return (((maxDb - clamped) / (maxDb - minDb)) * height).toFloat()
                         }
 
-                        val lastX = freqToX(curvePoints.last().freqHz)
-                        fillPath.lineTo(lastX, zeroY)
-                        fillPath.close()
+                        fun freqToX(freqHz: Double): Float {
+                            val clamped = freqHz.coerceIn(MIN_FREQ_HZ, MAX_FREQ_HZ)
+                            val norm = (log10(clamped) - log10(MIN_FREQ_HZ)) / (log10(MAX_FREQ_HZ) - log10(MIN_FREQ_HZ))
+                            return (norm * width).toFloat()
+                        }
 
-                        drawPath(
-                            path = fillPath,
-                            brush = Brush.verticalGradient(
-                                colors = listOf(
-                                    curveColor.copy(alpha = 0.25f),
-                                    curveColor.copy(alpha = 0.02f)
+                        // dB grid (-12, -6, 0, +6, +12)
+                        val dashEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                        listOf(-12.0, -6.0, 0.0, 6.0, 12.0).forEach { db ->
+                            val y = dbToY(db)
+                            drawLine(
+                                color = if (db == 0.0) zeroLineColor else gridColor,
+                                start = Offset(0f, y),
+                                end = Offset(width, y),
+                                strokeWidth = if (db == 0.0) 2f else 1f,
+                                pathEffect = if (db == 0.0) null else dashEffect
+                            )
+                        }
+
+                        // Log frequency grid (20Hz, 100Hz, 1kHz, 10kHz, 20kHz)
+                        listOf(20.0, 100.0, 1000.0, 10000.0, 20000.0).forEach { freq ->
+                            val x = freqToX(freq)
+                            drawLine(
+                                color = gridColor,
+                                start = Offset(x, 0f),
+                                end = Offset(x, height),
+                                strokeWidth = 1f
+                            )
+                        }
+
+                        // Pre-preamp raw filter curve (dashed reference)
+                        if (rawCurvePoints.isNotEmpty()) {
+                            val rawPath = Path()
+                            rawCurvePoints.forEachIndexed { idx, pt ->
+                                val x = freqToX(pt.freqHz)
+                                val y = dbToY(pt.gainDb)
+                                if (idx == 0) {
+                                    rawPath.moveTo(x, y)
+                                } else {
+                                    rawPath.lineTo(x, y)
+                                }
+                            }
+                            drawPath(
+                                path = rawPath,
+                                color = rawRefColor,
+                                style = Stroke(
+                                    width = 2f,
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round,
+                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
                                 )
                             )
-                        )
-                        drawPath(
-                            path = linePath,
-                            color = curveColor,
-                            style = Stroke(
-                                width = 3.5f,
-                                cap = StrokeCap.Round,
-                                join = StrokeJoin.Round
+                        }
+
+                        // Effective frequency response curve (after preamp + manual offset)
+                        if (curvePoints.isNotEmpty()) {
+                            val linePath = Path()
+                            val fillPath = Path()
+                            val zeroY = dbToY(0.0)
+
+                            curvePoints.forEachIndexed { idx, pt ->
+                                val x = freqToX(pt.freqHz)
+                                val y = dbToY(pt.gainDb)
+                                if (idx == 0) {
+                                    linePath.moveTo(x, y)
+                                    fillPath.moveTo(x, zeroY)
+                                    fillPath.lineTo(x, y)
+                                } else {
+                                    linePath.lineTo(x, y)
+                                    fillPath.lineTo(x, y)
+                                }
+                            }
+
+                            val lastX = freqToX(curvePoints.last().freqHz)
+                            fillPath.lineTo(lastX, zeroY)
+                            fillPath.close()
+
+                            drawPath(
+                                path = fillPath,
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(
+                                        curveColor.copy(alpha = 0.25f),
+                                        curveColor.copy(alpha = 0.02f)
+                                    )
+                                )
                             )
-                        )
+                            drawPath(
+                                path = linePath,
+                                color = curveColor,
+                                style = Stroke(
+                                    width = 3.5f,
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round
+                                )
+                            )
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(4.dp))
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 32.dp),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     listOf("20Hz", "100Hz", "1kHz", "10kHz", "20kHz").forEach { label ->
@@ -769,66 +850,173 @@ private fun FrequencyResponseSection(eqState: EqState) {
     }
 }
 
-private fun LazyListScope.manualPeqItems(
+@Composable
+private fun PreampControlCard(
     eqState: EqState,
-    callbacks: ParametricEqCallbacks,
-    onRequestSavePreset: () -> Unit
+    onSetAutoPreamp: (Boolean) -> Unit,
+    onSetPreampOffsetDb: (Double) -> Unit,
+    onSetManualPreampDb: (Double) -> Unit
 ) {
-    // Preamp control card
-    item(key = "manual_preamp", contentType = "manual_preamp") {
-        Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer
+    val effectivePeakDb = eqState.peakGainDb + eqState.effectivePreampDb
+    val isExceedingZero = eqState.activeBands.isNotEmpty() && effectivePeakDb > 0.05
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("eq_preamp_control_card"),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "自动前级衰减",
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            text = "根据峰值提升自动防削波（当前 ${formatDb(eqState.effectivePreampDb)}）",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "自动前级衰减",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium
+                    )
+                    val subtitle = if (eqState.autoPreampEnabled) {
+                        if (abs(eqState.preampOffsetDb) >= 0.05) {
+                            "自动 ${formatDb(eqState.autoPreampDb)} + 偏移 ${formatDb(eqState.preampOffsetDb)} = ${formatDb(eqState.effectivePreampDb)}"
+                        } else {
+                            "自动防削波 ${formatDb(eqState.autoPreampDb)}，可叠加手动偏移调节响度"
+                        }
+                    } else {
+                        "已关闭自动防削波，当前手动前级 ${formatDb(eqState.effectivePreampDb)}"
                     }
-                    Switch(
-                        checked = eqState.autoPreampEnabled,
-                        onCheckedChange = callbacks.onSetAutoPreamp,
-                        modifier = Modifier.testTag("eq_auto_preamp_switch")
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                Switch(
+                    checked = eqState.autoPreampEnabled,
+                    onCheckedChange = onSetAutoPreamp,
+                    modifier = Modifier.testTag("eq_auto_preamp_switch")
+                )
+            }
 
-                if (!eqState.autoPreampEnabled) {
-                    Spacer(modifier = Modifier.height(6.dp))
+            if (eqState.autoPreampEnabled) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "手动偏移",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text("手动前级增益", style = MaterialTheme.typography.labelMedium)
+                        if (abs(eqState.preampOffsetDb) >= 0.05) {
+                            Surface(
+                                onClick = { onSetPreampOffsetDb(0.0) },
+                                shape = RoundedCornerShape(100.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier.testTag("eq_preamp_offset_reset")
+                            ) {
+                                Text(
+                                    text = "归零",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                         Text(
-                            formatDb(eqState.manualPreampDb),
+                            text = formatDb(eqState.preampOffsetDb),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("eq_preamp_offset_value")
+                        )
+                    }
+                }
+                Slider(
+                    value = eqState.preampOffsetDb.toFloat().coerceIn(-12f, 12f),
+                    onValueChange = { raw ->
+                        val snapped = (raw * 10f).roundToInt() / 10.0
+                        onSetPreampOffsetDb(if (abs(snapped) < 0.05) 0.0 else snapped)
+                    },
+                    valueRange = -12f..12f,
+                    modifier = Modifier.testTag("eq_preamp_offset_slider")
+                )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "手动前级增益",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (abs(eqState.manualPreampDb) >= 0.05) {
+                            Surface(
+                                onClick = { onSetManualPreampDb(0.0) },
+                                shape = RoundedCornerShape(100.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier.testTag("eq_manual_preamp_reset")
+                            ) {
+                                Text(
+                                    text = "归零",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = formatDb(eqState.manualPreampDb),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
-                    Slider(
-                        value = eqState.manualPreampDb.toFloat().coerceIn(-18f, 0f),
-                        onValueChange = { callbacks.onSetManualPreampDb(it.toDouble()) },
-                        valueRange = -18f..0f,
-                        modifier = Modifier.testTag("eq_manual_preamp_slider")
-                    )
                 }
+                Slider(
+                    value = eqState.manualPreampDb.toFloat().coerceIn(-18f, 12f),
+                    onValueChange = { raw ->
+                        val snapped = (raw * 10f).roundToInt() / 10.0
+                        onSetManualPreampDb(if (abs(snapped) < 0.05) 0.0 else snapped)
+                    },
+                    valueRange = -18f..12f,
+                    modifier = Modifier.testTag("eq_manual_preamp_slider")
+                )
+            }
+
+            if (isExceedingZero) {
+                Text(
+                    text = "当前实际峰值约 ${formatDb(effectivePeakDb)}，超过 0 dB 部分将由软限幅器平滑保护",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("eq_clipping_headroom_hint")
+                )
             }
         }
     }
+}
 
+private fun LazyListScope.manualPeqItems(
+    eqState: EqState,
+    callbacks: ParametricEqCallbacks,
+    onRequestSavePreset: () -> Unit
+) {
     // User presets row
     item(key = "manual_user_presets", contentType = "manual_user_presets") {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

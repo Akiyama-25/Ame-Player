@@ -433,4 +433,42 @@ class ParametricEqUiTest {
         composeTestRule.onNodeWithTag("eq_source_opra").performClick()
         assertEquals(Akari.NCM.player.core.eq.EqCatalogSource.OPRA, switchedSource)
     }
+
+    @Test
+    fun preampControlCard_isVisibleInMatchModeSupportsOffsetResetAndClippingHint() {
+        var offsetSetTo: Double? = null
+        var autoSetTo: Boolean? = null
+
+        render(
+            state = EqState(
+                isEnabled = true,
+                mode = EqMode.HEADPHONE_MATCH,
+                activeBands = listOf(EqBand(FilterType.LOW_SHELF, 80.0, 6.5, 0.71, true)),
+                autoPreampEnabled = true,
+                autoPreampDb = -7.0,
+                preampOffsetDb = 4.0,
+                effectivePreampDb = -3.0,
+                peakGainDb = 6.5,
+                hasHighBoostWarning = true,
+                selectedHeadphoneA = presetA,
+                selectedHeadphoneB = presetB
+            ),
+            callbacks = ParametricEqCallbacks(
+                onSetAutoPreamp = { autoSetTo = it },
+                onSetPreampOffsetDb = { offsetSetTo = it }
+            )
+        )
+
+        composeTestRule.onNodeWithTag("eq_preamp_control_card").assertIsDisplayed()
+        composeTestRule.onNodeWithText("自动 -7.0 dB + 偏移 +4.0 dB = -3.0 dB").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("eq_preamp_offset_slider").assertIsDisplayed()
+        composeTestRule.onNodeWithText("+4.0 dB").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("eq_clipping_headroom_hint").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("eq_preamp_offset_reset").performClick()
+        assertEquals(0.0, offsetSetTo!!, 1e-6)
+
+        composeTestRule.onNodeWithTag("eq_auto_preamp_switch").performClick()
+        assertEquals(false, autoSetTo)
+    }
 }

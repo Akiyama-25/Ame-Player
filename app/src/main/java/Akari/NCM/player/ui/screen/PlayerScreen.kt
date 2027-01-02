@@ -314,6 +314,7 @@ fun PlayerScreen(
             onSetMode = { playerController.setEqMode(it) },
             onUpdateManualBands = { playerController.updateManualEqBands(it) },
             onSetAutoPreamp = { playerController.setEqAutoPreamp(it) },
+            onSetPreampOffsetDb = { playerController.setEqPreampOffsetDb(it) },
             onSetManualPreampDb = { playerController.setEqManualPreampDb(it) },
             onSelectHeadphoneA = { playerController.selectOpraHeadphoneA(it) },
             onSelectHeadphoneB = { playerController.selectOpraHeadphoneB(it) },
