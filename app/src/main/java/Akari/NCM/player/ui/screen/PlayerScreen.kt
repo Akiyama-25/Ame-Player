@@ -186,7 +186,8 @@ fun PlayerScreen(
     dynamicBgController: PlayerDynamicBgController? = null,
     floatingLyricController: FloatingLyricController? = null,
     eqStateOverride: Akari.NCM.player.core.eq.EqState? = null,
-    eqCallbacksOverride: Akari.NCM.player.ui.component.ParametricEqCallbacks? = null
+    eqCallbacksOverride: Akari.NCM.player.ui.component.ParametricEqCallbacks? = null,
+    onOpenRelatedPlaylist: ((Akari.NCM.player.core.OnlinePlaylistTarget) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -333,6 +334,8 @@ fun PlayerScreen(
         )
     }
     var showParametricEqSheet by remember { mutableStateOf(false) }
+    var showSongWikiSheet by remember { mutableStateOf(false) }
+    var showSongCommentSheet by remember { mutableStateOf(false) }
     val audioFormatInfo by playerState.audioFormatInfo.collectAsState()
     val playlistSourceType by playerState.playlistSourceType.collectAsState()
 
@@ -352,6 +355,14 @@ fun PlayerScreen(
             playlistSourceType = playlistSourceType,
             downloadedSongId = matchedDownloadRecord?.songId
         )
+    }
+    val wikiOrCommentSongId = remember(activeTrack, candidateNcmSongId) {
+        if (activeTrack is PlayableMedia.Online && activeTrack.isCloudUnmatched) {
+            null
+        } else {
+            Akari.NCM.player.core.wiki.resolveNeteaseSongIdForWikiOrComments(activeTrack)
+                ?: candidateNcmSongId?.toLongOrNull()?.takeIf { it > 0L }
+        }
     }
 
     LaunchedEffect(
@@ -634,6 +645,12 @@ fun PlayerScreen(
                     expandListenTogetherOnQuickOpen = true
                     showQuickFunctionsPage = true
                 },
+                canOpenComments = wikiOrCommentSongId != null,
+                onOpenCommentsClick = {
+                    if (wikiOrCommentSongId != null) {
+                        showSongCommentSheet = true
+                    }
+                },
                 listenTogetherState = listenTogetherState,
                 onLongPressCover = {
                     if (!showPlayQueuePage && !showQuickFunctionsPage && !coverUrl.isNullOrBlank()) {
@@ -742,6 +759,15 @@ fun PlayerScreen(
                         onToggleCanvasBg = onToggleCanvasBg,
                         onToggleBlurCoverBg = {
                             ThemePrefs.playerBlurCoverBackground = !blurCoverBg
+                        },
+                        canOpenWikiOrComments = wikiOrCommentSongId != null,
+                        onOpenSongWiki = {
+                            showQuickFunctionsPage = false
+                            showSongWikiSheet = true
+                        },
+                        onOpenSongComments = {
+                            showQuickFunctionsPage = false
+                            showSongCommentSheet = true
                         }
                     )
                 }
@@ -795,6 +821,15 @@ fun PlayerScreen(
                 onToggleCanvasBg = onToggleCanvasBg,
                 onToggleBlurCoverBg = {
                     ThemePrefs.playerBlurCoverBackground = !blurCoverBg
+                },
+                canOpenWikiOrComments = wikiOrCommentSongId != null,
+                onOpenSongWiki = {
+                    showQuickFunctionsPage = false
+                    showSongWikiSheet = true
+                },
+                onOpenSongComments = {
+                    showQuickFunctionsPage = false
+                    showSongCommentSheet = true
                 }
             )
         }
@@ -804,6 +839,44 @@ fun PlayerScreen(
                 eqState = effectiveEqState,
                 callbacks = effectiveEqCallbacks,
                 onDismiss = { showParametricEqSheet = false }
+            )
+        }
+
+        if (showSongWikiSheet && wikiOrCommentSongId != null && activeTrack != null) {
+            Akari.NCM.player.ui.component.SongWikiSheet(
+                songId = wikiOrCommentSongId,
+                title = activeTrack.title,
+                artist = activeTrack.artist,
+                album = activeTrack.album,
+                coverUrl = activeTrack.coverUrl,
+                ncmApi = ncmApi,
+                onDismiss = { showSongWikiSheet = false },
+                onOpenComments = { showSongCommentSheet = true },
+                onPlaySimilarSong = { similar ->
+                    showSongWikiSheet = false
+                    playerController.load(similar)
+                    playerController.play()
+                },
+                onOpenRelatedPlaylist = onOpenRelatedPlaylist?.let { openPl ->
+                    { target ->
+                        showSongWikiSheet = false
+                        openPl(target)
+                    }
+                }
+            )
+        }
+
+        if (showSongCommentSheet && wikiOrCommentSongId != null && activeTrack != null) {
+            Akari.NCM.player.ui.component.SongCommentSheet(
+                songId = wikiOrCommentSongId,
+                title = activeTrack.title,
+                artist = activeTrack.artist,
+                ncmApi = ncmApi,
+                onDismiss = { showSongCommentSheet = false },
+                onSeekToMs = { posMs ->
+                    playerController.seekTo(posMs)
+                },
+                onOpenWiki = { showSongWikiSheet = true }
             )
         }
 
@@ -971,6 +1044,8 @@ private fun PlayerMainContentView(
     onOpenQueueClick: () -> Unit,
     onOpenQuickFunctionsClick: () -> Unit,
     onOpenListenTogetherClick: () -> Unit = onOpenQuickFunctionsClick,
+    canOpenComments: Boolean = false,
+    onOpenCommentsClick: () -> Unit = {},
     listenTogetherState: Akari.NCM.player.core.together.ListenTogetherUiState = Akari.NCM.player.core.together.ListenTogetherUiState(),
     onLongPressCover: () -> Unit = {},
     onNavigateToArtist: ((NcmArtistBrief) -> Unit)? = null,
@@ -1548,6 +1623,26 @@ private fun PlayerMainContentView(
                                             palette.playedLyricColor
                                         }
                                     )
+                            )
+                        }
+                    }
+                }
+
+                if (canOpenComments) {
+                    Surface(
+                        onClick = onOpenCommentsClick,
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color.Transparent,
+                        modifier = Modifier
+                            .size(btnSize)
+                            .testTag("btn_open_comments")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Rounded.ChatBubbleOutline,
+                                "评论",
+                                tint = bottomIconColor,
+                                modifier = Modifier.size(iconSize)
                             )
                         }
                     }
@@ -3905,7 +4000,10 @@ private fun SaltQuickFunctionsView(
     onToggleLoudness: () -> Unit,
     onOpenParametricEq: () -> Unit = {},
     onToggleCanvasBg: () -> Unit = {},
-    onToggleBlurCoverBg: () -> Unit
+    onToggleBlurCoverBg: () -> Unit,
+    canOpenWikiOrComments: Boolean = false,
+    onOpenSongWiki: () -> Unit = {},
+    onOpenSongComments: () -> Unit = {}
 ) {
     val coverUrl = displayedTrack?.coverUrl
     val headerDraggableState = rememberDraggableState { deltaY ->
@@ -4076,7 +4174,10 @@ private fun SaltQuickFunctionsView(
                     onToggleLoudness = onToggleLoudness,
                     onOpenParametricEq = onOpenParametricEq,
                     onToggleCanvasBg = onToggleCanvasBg,
-                    onToggleBlurCoverBg = onToggleBlurCoverBg
+                    onToggleBlurCoverBg = onToggleBlurCoverBg,
+                    canOpenWikiOrComments = canOpenWikiOrComments,
+                    onOpenSongWiki = onOpenSongWiki,
+                    onOpenSongComments = onOpenSongComments
                 )
                 Spacer(Modifier.height(navBarBottom + 24.dp))
             }
@@ -4111,7 +4212,10 @@ private fun QuickFunctionsCards(
     onToggleLoudness: () -> Unit,
     onOpenParametricEq: () -> Unit = {},
     onToggleCanvasBg: () -> Unit = {},
-    onToggleBlurCoverBg: () -> Unit
+    onToggleBlurCoverBg: () -> Unit,
+    canOpenWikiOrComments: Boolean = false,
+    onOpenSongWiki: () -> Unit = {},
+    onOpenSongComments: () -> Unit = {}
 ) {
     val surfaceColor = palette.cardSurfaceColor.copy(alpha = 0.85f)
     val cardText = ensureContrast(palette.primaryTextColor, palette.cardSurfaceColor, 4.5f)
@@ -4697,6 +4801,72 @@ private fun QuickFunctionsCards(
                         )
                     }
                 }
+            }
+        }
+    }
+
+    if (canOpenWikiOrComments) {
+        Surface(
+            onClick = onOpenSongWiki,
+            shape = RoundedCornerShape(20.dp),
+            color = surfaceColor,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("quick_card_song_wiki")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Rounded.AutoStories,
+                    contentDescription = null,
+                    tint = palette.playedLyricColor,
+                    modifier = Modifier.size(24.dp)
+                )
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = "歌曲百科",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = cardText,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        Surface(
+            onClick = onOpenSongComments,
+            shape = RoundedCornerShape(20.dp),
+            color = surfaceColor,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("quick_card_song_comments")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Rounded.ChatBubbleOutline,
+                    contentDescription = null,
+                    tint = palette.playedLyricColor,
+                    modifier = Modifier.size(24.dp)
+                )
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = "查看评论",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = cardText,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }

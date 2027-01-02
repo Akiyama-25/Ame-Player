@@ -199,6 +199,10 @@ fun MainScreen(
     var isSavingPlaylistInfo by remember { mutableStateOf(false) }
     var showPlaylistSortSheet by remember { mutableStateOf(false) }
     var showDownloadQueueSheet by remember { mutableStateOf(false) }
+    var showCloudDriveScreen by remember { mutableStateOf(false) }
+    var showMainCloudUploadQueue by remember { mutableStateOf(false) }
+    var wikiTargetMedia by remember { mutableStateOf<PlayableMedia?>(null) }
+    var commentTargetMedia by remember { mutableStateOf<PlayableMedia?>(null) }
 
     LaunchedEffect(openPlayerCount) {
         if (openPlayerCount > 0 && currentMedia != null) {
@@ -216,12 +220,13 @@ fun MainScreen(
             showLogScreen = false
             showWebLoginScreen = false
             showPlayerScreen = false
+            showCloudDriveScreen = false
             showQueueBottomSheet = false
             showSearchScreen = true
         }
     }
 
-    // AOSP 预见性返回手势状态：按优先级响应日志页、网页登录页、设置页、搜索页、播放页、在线歌单详情页与本地歌单详情页
+    // AOSP 预见性返回手势状态：按优先级响应日志页、网页登录页、设置页、搜索页、播放页、音乐云盘、在线歌单详情页与本地歌单详情页
     val logBackState = rememberPredictiveBackState(enabled = showLogScreen) {
         showLogScreen = false
     }
@@ -234,7 +239,7 @@ fun MainScreen(
         showSettingsScreen = false
     }
 
-    val searchBackState = rememberPredictiveBackState(enabled = showSearchScreen && !showQueueBottomSheet && !showPlayerScreen && !showSettingsScreen && !showLogScreen && !showWebLoginScreen) {
+    val searchBackState = rememberPredictiveBackState(enabled = showSearchScreen && !showQueueBottomSheet && !showPlayerScreen && !showCloudDriveScreen && !showSettingsScreen && !showLogScreen && !showWebLoginScreen) {
         showSearchScreen = false
     }
 
@@ -244,14 +249,20 @@ fun MainScreen(
         showPlayerScreen = false
     }
 
+    val cloudDriveBackState = rememberPredictiveBackState(
+        enabled = showCloudDriveScreen && !showPlayerScreen && !showSettingsScreen && !showLogScreen && !showWebLoginScreen
+    ) {
+        showCloudDriveScreen = false
+    }
+
     val onlinePlaylistBackState = rememberPredictiveBackState(
-        enabled = selectedOnlinePlaylist != null && selectedTab == 0 && !showPlayerScreen && !showSettingsScreen && !showSearchScreen && !showLogScreen && !showWebLoginScreen
+        enabled = selectedOnlinePlaylist != null && selectedTab == 0 && !showPlayerScreen && !showCloudDriveScreen && !showSettingsScreen && !showSearchScreen && !showLogScreen && !showWebLoginScreen
     ) {
         selectedOnlinePlaylist = null
     }
 
     val playlistDetailBackState = rememberPredictiveBackState(
-        enabled = selectedPlaylistForDetail != null && selectedTab == 1 && !showPlayerScreen && !showSettingsScreen && !showSearchScreen && !showLogScreen && !showWebLoginScreen
+        enabled = selectedPlaylistForDetail != null && selectedTab == 1 && !showPlayerScreen && !showCloudDriveScreen && !showSettingsScreen && !showSearchScreen && !showLogScreen && !showWebLoginScreen
     ) {
         selectedPlaylistForDetail = null
     }
@@ -289,6 +300,7 @@ fun MainScreen(
     val searchHistoryManager = remember { SearchHistoryManager(context) }
     val localFolderManager = remember { LocalFolderManager(context, sessionManager, playlistManager, ncmApi) }
     val audioDownloadManager = remember { AudioDownloadManager(context, ncmApi, sessionManager, playlistManager) }
+    val cloudUploadManager = remember { Akari.NCM.player.data.cloud.CloudUploadManager(context, ncmApi) }
     var pendingDownloadSong by remember { mutableStateOf<PlayableMedia.Online?>(null) }
     var mediaToEmbedMetadata by remember { mutableStateOf<PlayableMedia.LocalNcm?>(null) }
     var localMatchFailureIssues by remember { mutableStateOf<List<LocalScanFolderIssue>>(emptyList()) }
@@ -340,9 +352,19 @@ fun MainScreen(
         }
     }
     val apiBaseUrl by sessionManager.apiBaseUrlState.collectAsState()
+    val sessionCookie by sessionManager.cookieState.collectAsState()
     val hasApi = apiBaseUrl.isNotBlank()
-    val isLoggedIn = sessionManager.isLoggedIn()
-    
+    val isLoggedIn = sessionCookie.contains("MUSIC_U") || sessionCookie.isNotBlank()
+
+    LaunchedEffect(sessionCookie) {
+        Akari.NCM.player.api.NcmWikiCommentApi.clearWikiCache()
+        if (!isLoggedIn) {
+            cloudUploadManager.clearAll()
+            showCloudDriveScreen = false
+            showMainCloudUploadQueue = false
+        }
+    }
+
     LaunchedEffect(hasApi) {
         if (!hasApi && selectedTab == 0) {
             selectedTab = 1
@@ -875,6 +897,7 @@ fun MainScreen(
                                                                 },
                                                                 onOpenProfileEdit = { showProfileEditDialog = true },
                                                                 onOpenLogin = { showWebLoginScreen = true },
+                                                                onOpenCloudDrive = { showCloudDriveScreen = true },
                                                                 applyNavBarBottomInset = useNavRail
                                                             )
                                                         }
@@ -1750,6 +1773,7 @@ fun MainScreen(
                                                                 },
                                                                 onOpenProfileEdit = { showProfileEditDialog = true },
                                                                 onOpenLogin = { showWebLoginScreen = true },
+                                                                onOpenCloudDrive = { showCloudDriveScreen = true },
                                                                 applyNavBarBottomInset = useNavRail
                                                             )
                                                         }
@@ -1854,9 +1878,47 @@ fun MainScreen(
             }
         }
 
-        // 搜索页悬浮迷你播放条（位于 SearchScreen 上方，低于 PlayerScreen / SettingsScreen / PlayQueueDrawer）
         AnimatedVisibility(
-            visible = showSearchScreen && !showPlayerScreen && !showSettingsScreen && !showLogScreen && !showWebLoginScreen && !isSearchInputInProgress,
+            visible = showCloudDriveScreen,
+            enter = slideInHorizontally(initialOffsetX = { it }, animationSpec = tween(400)) + fadeIn(tween(300)),
+            exit = if (cloudDriveBackState.isDismissedByGesture) {
+                ExitTransition.None
+            } else {
+                slideOutHorizontally(targetOffsetX = { it }, animationSpec = tween(320)) + fadeOut(tween(250))
+            },
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .predictiveBackForeground(state = cloudDriveBackState, pullDownDp = 12f)
+            ) {
+                CloudDriveScreen(
+                    ncmApi = ncmApi,
+                    uploadManager = cloudUploadManager,
+                    audioDownloadManager = audioDownloadManager,
+                    currentPlayingId = currentMedia?.id,
+                    onBack = { showCloudDriveScreen = false },
+                    onPlayTracks = { tracks, startIndex, sourceType ->
+                        playerEngine.loadPlaylist(tracks, startIndex, sourceType)
+                        playerEngine.play()
+                    },
+                    onInsertPlayNext = { media ->
+                        playerEngine.insertAsNext(media)
+                    },
+                    onOpenWiki = { media ->
+                        wikiTargetMedia = media
+                    },
+                    onOpenComments = { media ->
+                        commentTargetMedia = media
+                    }
+                )
+            }
+        }
+
+        // 搜索页与音乐云盘悬浮迷你播放条（位于 SearchScreen / CloudDriveScreen 上方，低于 PlayerScreen / SettingsScreen / PlayQueueDrawer）
+        AnimatedVisibility(
+            visible = (showSearchScreen || showCloudDriveScreen) && !showPlayerScreen && !showSettingsScreen && !showLogScreen && !showWebLoginScreen && !(showSearchScreen && isSearchInputInProgress),
             enter = slideInVertically(initialOffsetY = { it }, animationSpec = tween(300, easing = FastOutSlowInEasing)) + fadeIn(tween(240)),
             exit = slideOutVertically(targetOffsetY = { it }, animationSpec = tween(240, easing = FastOutSlowInEasing)) + fadeOut(tween(200)),
             modifier = Modifier
@@ -1964,7 +2026,13 @@ fun MainScreen(
                     dynamicBgController = dynamicBgController,
                     floatingLyricController = floatingLyricController,
                     eqStateOverride = eqState,
-                    eqCallbacksOverride = eqCallbacks
+                    eqCallbacksOverride = eqCallbacks,
+                    onOpenRelatedPlaylist = { target ->
+                        showPlayerScreen = false
+                        showCloudDriveScreen = false
+                        selectedTab = 0
+                        selectedOnlinePlaylist = target
+                    }
                 )
             }
         }
@@ -2213,6 +2281,10 @@ fun MainScreen(
         val latestActionPlaylist = actionPlaylistContext?.let { ctx ->
             customPlaylists.find { it.id == ctx.id } ?: ctx
         }
+        val wikiCommentEligibleId = remember(targetActionMedia) {
+            Akari.NCM.player.core.wiki.resolveNeteaseSongIdForWikiOrComments(targetActionMedia)
+        }
+        val uploadLocalCandidate = targetActionMedia as? PlayableMedia.LocalNcm
         SongActionBottomSheet(
             media = targetActionMedia,
             currentPlaylist = latestActionPlaylist,
@@ -2223,6 +2295,9 @@ fun MainScreen(
             isDownloading = isCurrentlyDownloading,
             showEmbedMetadataAction = hasApi && localEmbedCandidate != null,
             hasEmbeddedMetadata = localEmbedCandidate?.hasEmbeddedNcmMetadata == true,
+            showWikiAction = hasApi && wikiCommentEligibleId != null,
+            showCommentsAction = hasApi && wikiCommentEligibleId != null,
+            showUploadToCloudAction = hasApi && isLoggedIn && uploadLocalCandidate != null,
             onDismiss = {
                 actionMedia = null
                 actionPlaylistContext = null
@@ -2253,6 +2328,24 @@ fun MainScreen(
             onAddToPlaylist = {
                 songToAddToPlaylist = targetActionMedia
             },
+            onWikiClick = {
+                wikiTargetMedia = targetActionMedia
+            },
+            onCommentsClick = {
+                commentTargetMedia = targetActionMedia
+            },
+            onUploadToCloudClick = {
+                uploadLocalCandidate?.let { localTrack ->
+                    val added = cloudUploadManager.enqueueLocalMedia(localTrack)
+                    if (added > 0) {
+                        val hint = if (localTrack.isNcm) "已加入云盘上传队列（将流式解密 NCM 后上传）" else "已加入云盘上传队列"
+                        Toast.makeText(context, hint, Toast.LENGTH_SHORT).show()
+                        showMainCloudUploadQueue = true
+                    } else {
+                        Toast.makeText(context, "该文件已在云盘上传队列中", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
             onWatchMv = if (targetActionMedia is PlayableMedia.Online && targetActionMedia.mvId > 0L) {
                 {
                     context.startActivity(
@@ -2272,6 +2365,68 @@ fun MainScreen(
                 localEmbedCandidate?.let { mediaToEmbedMetadata = it }
             },
             onRemoveFromCurrentPlaylist = actionRemoveCallback
+        )
+    }
+
+    wikiTargetMedia?.let { target ->
+        val resolvedId = Akari.NCM.player.core.wiki.resolveNeteaseSongIdForWikiOrComments(target)
+        if (resolvedId != null) {
+            Akari.NCM.player.ui.component.SongWikiSheet(
+                songId = resolvedId,
+                title = target.title,
+                artist = target.artist,
+                album = target.album,
+                coverUrl = target.coverUrl,
+                ncmApi = ncmApi,
+                onDismiss = { wikiTargetMedia = null },
+                onOpenComments = {
+                    wikiTargetMedia = null
+                    commentTargetMedia = target
+                },
+                onPlaySimilarSong = { similar ->
+                    wikiTargetMedia = null
+                    playerEngine.load(similar)
+                    playerEngine.play()
+                },
+                onOpenRelatedPlaylist = { plTarget ->
+                    wikiTargetMedia = null
+                    showCloudDriveScreen = false
+                    showSearchScreen = false
+                    selectedTab = 0
+                    selectedOnlinePlaylist = plTarget
+                }
+            )
+        } else {
+            wikiTargetMedia = null
+        }
+    }
+
+    commentTargetMedia?.let { target ->
+        val resolvedId = Akari.NCM.player.core.wiki.resolveNeteaseSongIdForWikiOrComments(target)
+        if (resolvedId != null) {
+            Akari.NCM.player.ui.component.SongCommentSheet(
+                songId = resolvedId,
+                title = target.title,
+                artist = target.artist,
+                ncmApi = ncmApi,
+                onDismiss = { commentTargetMedia = null },
+                onSeekToMs = if (currentMedia?.id == target.id) {
+                    { posMs -> playerEngine.seekTo(posMs) }
+                } else null,
+                onOpenWiki = {
+                    commentTargetMedia = null
+                    wikiTargetMedia = target
+                }
+            )
+        } else {
+            commentTargetMedia = null
+        }
+    }
+
+    if (showMainCloudUploadQueue) {
+        Akari.NCM.player.ui.component.CloudUploadQueueSheet(
+            uploadManager = cloudUploadManager,
+            onDismiss = { showMainCloudUploadQueue = false }
         )
     }
 
@@ -2793,6 +2948,7 @@ private fun PlaylistsView(
     onSyncPlaylistOrder: (List<Long>) -> Unit = {},
     onOpenProfileEdit: () -> Unit,
     onOpenLogin: () -> Unit,
+    onOpenCloudDrive: () -> Unit = {},
     applyNavBarBottomInset: Boolean = false
 ) {
     val context = LocalContext.current
@@ -3165,7 +3321,24 @@ private fun PlaylistsView(
                                 Text("编辑资料", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                             }
 
-                            if (!isLoggedIn && hasApi) {
+                            if (isLoggedIn && hasApi) {
+                                FilledTonalButton(
+                                    onClick = onOpenCloudDrive,
+                                    shapes = ButtonDefaults.shapes(),
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 34.dp)
+                                        .testTag("btn_my_cloud_drive")
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Cloud,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("音乐云盘", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            } else if (!isLoggedIn && hasApi) {
                                 FilledTonalButton(
                                     onClick = onOpenLogin,
                                     shape = RoundedCornerShape(20.dp),

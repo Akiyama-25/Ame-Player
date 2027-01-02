@@ -10,6 +10,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
@@ -43,12 +46,18 @@ fun SongActionBottomSheet(
     isDownloading: Boolean = false,
     showEmbedMetadataAction: Boolean = false,
     hasEmbeddedMetadata: Boolean = false,
+    showWikiAction: Boolean = false,
+    showCommentsAction: Boolean = false,
+    showUploadToCloudAction: Boolean = false,
     onDismiss: () -> Unit,
     onPlayNext: () -> Unit,
     onToggleFavorite: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onDownloadClick: (() -> Unit)? = null,
     onEmbedMetadataClick: (() -> Unit)? = null,
+    onWikiClick: (() -> Unit)? = null,
+    onCommentsClick: (() -> Unit)? = null,
+    onUploadToCloudClick: (() -> Unit)? = null,
     onWatchMv: (() -> Unit)? = null,
     onRemoveFromCurrentPlaylist: (() -> Unit)? = null
 ) {
@@ -70,12 +79,18 @@ fun SongActionBottomSheet(
             isDownloading = isDownloading,
             showEmbedMetadataAction = showEmbedMetadataAction,
             hasEmbeddedMetadata = hasEmbeddedMetadata,
+            showWikiAction = showWikiAction,
+            showCommentsAction = showCommentsAction,
+            showUploadToCloudAction = showUploadToCloudAction,
             onDismiss = onDismiss,
             onPlayNext = onPlayNext,
             onToggleFavorite = onToggleFavorite,
             onAddToPlaylist = onAddToPlaylist,
             onDownloadClick = onDownloadClick,
             onEmbedMetadataClick = onEmbedMetadataClick,
+            onWikiClick = onWikiClick,
+            onCommentsClick = onCommentsClick,
+            onUploadToCloudClick = onUploadToCloudClick,
             onWatchMv = onWatchMv,
             onRemoveFromCurrentPlaylist = onRemoveFromCurrentPlaylist
         )
@@ -93,12 +108,18 @@ internal fun SongActionSheetContent(
     isDownloading: Boolean = false,
     showEmbedMetadataAction: Boolean = false,
     hasEmbeddedMetadata: Boolean = false,
+    showWikiAction: Boolean = false,
+    showCommentsAction: Boolean = false,
+    showUploadToCloudAction: Boolean = false,
     onDismiss: () -> Unit,
     onPlayNext: () -> Unit,
     onToggleFavorite: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onDownloadClick: (() -> Unit)? = null,
     onEmbedMetadataClick: (() -> Unit)? = null,
+    onWikiClick: (() -> Unit)? = null,
+    onCommentsClick: (() -> Unit)? = null,
+    onUploadToCloudClick: (() -> Unit)? = null,
     onWatchMv: (() -> Unit)? = null,
     onRemoveFromCurrentPlaylist: (() -> Unit)? = null
 ) {
@@ -211,6 +232,41 @@ internal fun SongActionSheetContent(
             )
         }
 
+        if (showWikiAction && onWikiClick != null) {
+            SongActionItem(
+                icon = Icons.Rounded.AutoStories,
+                title = "歌曲百科",
+                modifier = Modifier.testTag("song_action_wiki"),
+                onClick = {
+                    onDismiss()
+                    onWikiClick()
+                }
+            )
+        }
+
+        if (showCommentsAction && onCommentsClick != null) {
+            SongActionItem(
+                icon = Icons.Rounded.ChatBubbleOutline,
+                title = "查看评论",
+                modifier = Modifier.testTag("song_action_comments"),
+                onClick = {
+                    onDismiss()
+                    onCommentsClick()
+                }
+            )
+        }
+
+        if (showUploadToCloudAction && onUploadToCloudClick != null) {
+            SongActionItem(
+                icon = Icons.Rounded.CloudUpload,
+                title = "上传到网易云云盘",
+                modifier = Modifier.testTag("song_action_upload_cloud"),
+                onClick = {
+                    onDismiss()
+                    onUploadToCloudClick()
+                }
+            )
+        }
 
         if (onWatchMv != null && media is PlayableMedia.Online && media.mvId > 0L) {
             SongActionItem(

@@ -24,6 +24,7 @@ import javax.inject.Singleton
 class UserSessionManager @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
+    internal val appContext: Context get() = context
     private val prefs: SharedPreferences = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 

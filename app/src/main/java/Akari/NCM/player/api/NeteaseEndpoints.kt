@@ -179,5 +179,48 @@ internal object NeteaseEndpoints {
     // Anti-cheat Dun v3 checkToken endpoint
     const val URL_DUN_CHECK_TOKEN_V3 = "https://ac.dun.163yun.com/v3/b?pn=YD00000558929251"
 
+    // XEAPI host & anti-crawler device security key registration
+    const val HOST_XEAPI = "https://interface3.music.163.com"
+    const val URL_XEAPI_SECURITY_KEY_GET = "$HOST_SERVICE/api/gorilla/anti/crawler/security/key/get"
+
+    // Song Wiki (Encyclopedia), Creators & Chorus endpoints
+    const val URL_WEAPI_SONG_WIKI_SUMMARY = "$HOST_DEFAULT/weapi/song/play/about/block/page"
+    const val URL_WEAPI_SONG_CREATORS = "$HOST_DEFAULT/weapi/song/creators"
+    const val URL_WEAPI_ARTIST_DETAIL_PREFIX = "$HOST_DEFAULT/weapi/v1/artist/"
+    const val PATH_EAPI_SONG_CHORUS = "/api/song/chorus"
+    const val URL_EAPI_SONG_CHORUS = "$HOST_SERVICE/eapi/song/chorus"
+
+    // Comments (read v2, floor replies, v1 fallback, like/unlike, XEAPI add/reply/delete)
+    const val URL_WEAPI_COMMENTS_V2 = "$HOST_DEFAULT/weapi/v2/resource/comments"
+    const val URL_WEAPI_COMMENT_FLOOR = "$HOST_DEFAULT/weapi/resource/comment/floor/get"
+    const val PATH_EAPI_COMMENTS_V1_PREFIX = "/api/v1/resource/comments/"
+    const val URL_EAPI_COMMENTS_V1_PREFIX = "$HOST_SERVICE/eapi/v1/resource/comments/"
+    const val URL_WEAPI_COMMENT_LIKE = "$HOST_DEFAULT/weapi/v1/comment/like"
+    const val URL_WEAPI_COMMENT_UNLIKE = "$HOST_DEFAULT/weapi/v1/comment/unlike"
+    const val PATH_XEAPI_COMMENT_LIKE = "/api/v1/comment/like"
+    const val URL_XEAPI_COMMENT_LIKE = "$HOST_XEAPI/xeapi/v1/comment/like"
+    const val PATH_XEAPI_COMMENT_UNLIKE = "/api/v1/comment/unlike"
+    const val URL_XEAPI_COMMENT_UNLIKE = "$HOST_XEAPI/xeapi/v1/comment/unlike"
+    const val PATH_XEAPI_COMMENT_ADD = "/api/resource/comments/add"
+    const val URL_XEAPI_COMMENT_ADD = "$HOST_XEAPI/xeapi/resource/comments/add"
+    const val PATH_XEAPI_COMMENT_REPLY = "/api/v1/resource/comments/reply"
+    const val URL_XEAPI_COMMENT_REPLY = "$HOST_XEAPI/xeapi/v1/resource/comments/reply"
+    const val PATH_XEAPI_COMMENT_DELETE = "/api/resource/comments/delete"
+    const val URL_XEAPI_COMMENT_DELETE = "$HOST_XEAPI/xeapi/resource/comments/delete"
+
+    // NetEase Cloud Drive (Private Cloud) endpoints
+    const val URL_WEAPI_CLOUD_GET = "$HOST_DEFAULT/weapi/v1/cloud/get"
+    const val URL_WEAPI_CLOUD_BY_IDS = "$HOST_DEFAULT/weapi/v1/cloud/get/byids"
+    const val URL_WEAPI_CLOUD_DEL = "$HOST_DEFAULT/weapi/cloud/del"
+    const val URL_WEAPI_CLOUD_MATCH = "$HOST_DEFAULT/weapi/cloud/user/song/match"
+    // Note: server path spelling is intentionally "dowonload"
+    const val PATH_EAPI_CLOUD_DOWNLOAD = "/api/cloud/dowonload"
+    const val URL_EAPI_CLOUD_DOWNLOAD = "$HOST_SERVICE/eapi/cloud/dowonload"
+    const val URL_WEAPI_CLOUD_UPLOAD_CHECK = "$HOST_DEFAULT/weapi/cloud/upload/check"
+    const val URL_WEAPI_CLOUD_INFO_V2 = "$HOST_DEFAULT/weapi/upload/cloud/info/v2"
+    const val URL_WEAPI_CLOUD_PUB_V2 = "$HOST_DEFAULT/weapi/cloud/pub/v2"
+    const val URL_NOS_LBS = "https://wanproxy.127.net/lbs"
+    const val NOS_CLOUD_AUDIO_BUCKET = "jd-musicrep-privatecloud-audio-public"
+
     const val QR_LOGIN_URL_PREFIX = "https://music.163.com/login?codekey="
 }

@@ -42,7 +42,10 @@ sealed class PlayableMedia {
         val matchedLyric: String? = null,
         val albumId: Long = 0L,
         val artistsList: List<NcmArtistBrief> = emptyList(),
-        val mvId: Long = 0L
+        val mvId: Long = 0L,
+        val isCloudDrive: Boolean = false,
+        val isCloudUnmatched: Boolean = false,
+        val cloudFileId: Long = 0L
     ) : PlayableMedia()
 
     val isLocal: Boolean get() = this is LocalNcm

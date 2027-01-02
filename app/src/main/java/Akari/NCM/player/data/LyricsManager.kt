@@ -102,9 +102,9 @@ class LyricsManager(
             }
         }
 
-        // 第 2 优先：按精确云端歌曲 ID 读取云端歌词（严禁按歌曲名搜索）
+        // 第 2 优先：按精确云端歌曲 ID 读取云端歌词（严禁按歌曲名搜索；未匹配云盘私有曲目跳过正版 ID 查询）
         val onlineSongId: String? = when (media) {
-            is PlayableMedia.Online -> media.id
+            is PlayableMedia.Online -> if (media.isCloudUnmatched) null else media.id
             is PlayableMedia.LocalNcm -> {
                 val idAsLong = media.id.toLongOrNull()
                 if (idAsLong != null && idAsLong > 0L) {

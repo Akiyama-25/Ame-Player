@@ -1628,7 +1628,22 @@ class AmePlayerEngine @Inject constructor(
         val deferred = scope.async(Dispatchers.IO) {
             try {
                 val targetQuality = sessionManager.getEffectiveQualityLevel()
-                val details = ncmApi.getSongUrlDetails(media, quality = targetQuality)
+                var details = ncmApi.getSongUrlDetails(media, quality = targetQuality)
+                if (details == null && media.isCloudDrive) {
+                    val original = Akari.NCM.player.api.NcmCloudDriveApi.getCloudOriginalFile(
+                        ncmApi = ncmApi,
+                        playSongId = media.id.toLongOrNull() ?: 0L,
+                        cloudFileId = media.cloudFileId
+                    ).getOrNull()
+                    if (original != null) {
+                        details = Akari.NCM.player.api.ResolvedSongUrl(
+                            url = original.url,
+                            formatType = original.extension,
+                            level = if (original.extension == "flac" || original.extension == "wav") "lossless" else "exhigh",
+                            size = original.fileSizeBytes.takeIf { it > 0L }
+                        )
+                    }
+                }
                 if (details != null) {
                     resolvedUrlCache[media.id] = details.url
                     resolvedDetailsCache[media.id] = details
@@ -2687,7 +2702,7 @@ class AmePlayerEngine @Inject constructor(
                             }
                             AppLogger.i("[AME_ONLINE_PLAY]", "Resolved cloud-playlist cover for ${currentMedia.title}: $finalCoverUrl")
                         }
-                    } else if (currentMedia is PlayableMedia.Online && finalCoverUrl.isNullOrBlank()) {
+                    } else if (currentMedia is PlayableMedia.Online && !currentMedia.isCloudUnmatched && finalCoverUrl.isNullOrBlank()) {
                         val exactId = currentMedia.id.takeIf { (it.toLongOrNull() ?: 0L) > 0L }
                         if (exactId != null) {
                             finalCoverUrl = runCatching {

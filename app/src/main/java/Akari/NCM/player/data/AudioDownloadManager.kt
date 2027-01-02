@@ -320,6 +320,188 @@ class AudioDownloadManager(
         return true
     }
 
+    /**
+     * 下载网易云云盘原始上传文件到本地（优先走 `/eapi/cloud/dowonload` 原文件直链，失败回退常规音质链接）。
+     */
+    fun enqueueCloudOriginalDownload(
+        song: PlayableMedia.Online,
+        fallbackFileName: String? = null,
+        onComplete: ((Result<DownloadedTrackRecord>) -> Unit)? = null
+    ): Boolean {
+        if (isDownloading(song.id)) return false
+        val targetQuality = QualityLevel.LOSSLESS
+        taskInputs[song.id] = song to targetQuality
+        updateTask(
+            DownloadTaskState(
+                songId = song.id,
+                title = song.title,
+                artist = song.artist,
+                targetQuality = targetQuality,
+                status = DownloadStatus.QUEUED
+            )
+        )
+        syncDownloadedPlaylist(_downloadedTracks.value)
+        val job = scope.launch {
+            val result = downloadSemaphore.withPermit {
+                downloadCloudOriginalBlocking(song, fallbackFileName = fallbackFileName)
+            }
+            taskJobs.remove(song.id)
+            refreshQueueProgress()
+            syncDownloadedPlaylist(_downloadedTracks.value)
+            if (onComplete != null) {
+                withContext(Dispatchers.Main) {
+                    onComplete(result)
+                }
+            }
+        }
+        taskJobs[song.id] = job
+        return true
+    }
+
+    suspend fun downloadCloudOriginalBlocking(
+        song: PlayableMedia.Online,
+        fallbackFileName: String? = null
+    ): Result<DownloadedTrackRecord> = withContext(Dispatchers.IO) {
+        val targetQuality = QualityLevel.LOSSLESS
+        updateTask(
+            DownloadTaskState(
+                songId = song.id,
+                title = song.title,
+                artist = song.artist,
+                targetQuality = targetQuality,
+                status = DownloadStatus.DOWNLOADING
+            )
+        )
+        var tempFile: File? = null
+        try {
+            val original = Akari.NCM.player.api.NcmCloudDriveApi.getCloudOriginalFile(
+                ncmApi = ncmApi,
+                playSongId = song.id.toLongOrNull() ?: 0L,
+                cloudFileId = song.cloudFileId
+            ).getOrNull()
+
+            val downloadUrl: String
+            val expectedSize: Long
+            val ext: String
+            if (original != null) {
+                downloadUrl = original.url
+                expectedSize = original.fileSizeBytes
+                ext = original.extension.ifBlank {
+                    fallbackFileName?.substringAfterLast('.', "")?.lowercase().orEmpty().ifBlank { "mp3" }
+                }
+            } else {
+                val resolved = ncmApi.getSongUrlDetails(song, targetQuality)
+                    ?: throw IOException("未能获取云盘文件下载链接，请检查登录状态")
+                downloadUrl = resolved.url
+                expectedSize = resolved.size ?: 0L
+                ext = resolveFileExtension(resolved, targetQuality)
+            }
+
+            val mimeType = mimeForExtension(ext)
+            val fileName = buildSafeFileName(song, ext)
+            val tmpDir = File(context.cacheDir, "download_tmp").apply { if (!exists()) mkdirs() }
+            tempFile = File(tmpDir, "cloud_${song.id}_${System.currentTimeMillis()}.$ext.part")
+            if (tempFile.exists()) tempFile.delete()
+
+            val downloadedBytes = downloadUrlToFile(
+                url = downloadUrl,
+                destFile = tempFile,
+                expectedSize = expectedSize
+            ) { written, total ->
+                updateTask(
+                    DownloadTaskState(
+                        songId = song.id,
+                        title = song.title,
+                        artist = song.artist,
+                        targetQuality = targetQuality,
+                        status = DownloadStatus.DOWNLOADING,
+                        bytesDownloaded = written,
+                        totalBytes = total
+                    )
+                )
+            }
+            if (downloadedBytes <= 0L || !tempFile.exists() || tempFile.length() <= 0L) {
+                throw IOException("下载的云盘音频文件为空")
+            }
+
+            val finalSizeBytes = tempFile.length()
+            val formatEnum = if (ext.equals("flac", ignoreCase = true)) AudioFormat.FLAC else AudioFormat.MP3
+            val inspected = LocalAudioFileInspector.inspectFile(
+                file = tempFile,
+                isNcm = false,
+                fallbackFormat = formatEnum,
+                knownDurationMs = song.durationMs
+            )
+
+            val existingRecord = _downloadedTracks.value.firstOrNull { it.songId == song.id }
+            if (existingRecord != null) {
+                deleteRecordFile(existingRecord)
+            }
+
+            val savedTarget = persistTempFileToConfiguredPath(
+                tempFile = tempFile,
+                fileName = fileName,
+                mimeType = mimeType
+            )
+
+            val record = DownloadedTrackRecord(
+                songId = song.id,
+                title = song.title,
+                artist = song.artist,
+                album = song.album,
+                albumId = song.albumId,
+                artistsList = song.artistsList,
+                coverUrl = song.coverUrl,
+                durationMs = song.durationMs,
+                filePath = savedTarget.filePath,
+                uri = savedTarget.uriString,
+                format = formatEnum.name,
+                requestedQuality = "cloud_original",
+                actualQualityLevel = if (formatEnum == AudioFormat.FLAC) "lossless" else "exhigh",
+                bitrateKbps = inspected?.bitrateKbps ?: 0,
+                sampleRateHz = inspected?.sampleRateHz ?: 0,
+                bitDepthBits = inspected?.bitDepthBits ?: 16,
+                channels = inspected?.channels ?: 2,
+                mimeType = inspected?.mimeType ?: mimeType,
+                fileSizeBytes = finalSizeBytes,
+                hasEmbeddedNcmMetadata = false,
+                downloadedAt = System.currentTimeMillis()
+            )
+
+            upsertRecord(record)
+            updateTask(
+                DownloadTaskState(
+                    songId = song.id,
+                    title = song.title,
+                    artist = song.artist,
+                    targetQuality = targetQuality,
+                    status = DownloadStatus.COMPLETED,
+                    bytesDownloaded = finalSizeBytes,
+                    totalBytes = finalSizeBytes
+                )
+            )
+            Result.success(record)
+        } catch (e: CancellationException) {
+            removeTask(song.id)
+            throw e
+        } catch (e: Exception) {
+            val message = e.message ?: "云盘文件下载失败"
+            updateTask(
+                DownloadTaskState(
+                    songId = song.id,
+                    title = song.title,
+                    artist = song.artist,
+                    targetQuality = targetQuality,
+                    status = DownloadStatus.FAILED,
+                    errorMessage = message
+                )
+            )
+            Result.failure(e)
+        } finally {
+            runCatching { tempFile?.delete() }
+        }
+    }
+
     fun cancelTask(songId: String) {
         taskJobs.remove(songId)?.cancel()
         taskStartTimesMs.remove(songId)
