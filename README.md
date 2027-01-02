@@ -27,10 +27,10 @@
 
 ## 提出建议
 
-你可以在 [issue 页面](https://github.com/Akiyama-25/Ame-Player/issues)给本项目提建议 / 报告你发现的问题
+你可以在 [issues 页面](https://github.com/Akiyama-25/Ame-Player/issues) 给本项目提建议 / 报告你发现的问题
 
 > [!NOTE]
-> GitHub Issue 需要登录 GitHub 帐户后才能提交
+> GitHub issues 需要登录 GitHub 帐户后才能提交
 
 ---
 
